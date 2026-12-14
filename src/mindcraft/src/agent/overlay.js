@@ -7,6 +7,7 @@
 // viewer/front services on the VM.
 import fs from 'fs';
 import path from 'path';
+import { writeAtomic, appendAsync } from '../../../bot/runtime/atomic-write.js'; // ATOMIC_WRITE_V1
 import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot, getSurvivalSkill } from './commands/survival.js';
 
 const COOKED = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato'];
@@ -55,8 +56,8 @@ export function attachOverlay(agent) {
                     lag: agent.actions?.lagStats?.() || null,
                     hp: bot.health, food: bot.food, tod: bot.time?.timeOfDay ?? null,
                     pos: bot.entity ? [bot.entity.position.x, bot.entity.position.y, bot.entity.position.z] : null };
-                const tmp = path.join(dir, 'mindcraft-heartbeat.json.tmp');
-                fs.writeFileSync(tmp, JSON.stringify(hb)); fs.renameSync(tmp, path.join(dir, 'mindcraft-heartbeat.json'));
+                // ATOMIC_WRITE_V1: async, unique tmp, latest wins (was writeFileSync+renameSync every 2s)
+                writeAtomic(path.join(dir, 'mindcraft-heartbeat.json'), JSON.stringify(hb));
             } catch {}
         },
         publish() {
@@ -84,9 +85,7 @@ export function attachOverlay(agent) {
                         offhandMismatch: !!dec && off?.name !== dec.name })).map(m => m.id) };
                 bot.museOffhand = fw.offhand;
                 bot.museGoal = bot.museGoal || '主線通關打龍｜全成就挑戰';
-                const tmp = path.join(dir, 'mindcraft-state.json.tmp');
-                fs.writeFileSync(tmp, JSON.stringify(fw));
-                fs.renameSync(tmp, path.join(dir, 'mindcraft-state.json'));
+                writeAtomic(path.join(dir, 'mindcraft-state.json'), JSON.stringify(fw)); // ATOMIC_WRITE_V1
                 agent.memory_bank?.saveFile();
             } catch {}
         },
@@ -130,7 +129,7 @@ export function attachOverlay(agent) {
                 const entry = { at: new Date().toISOString(), lag: agent.actions?.lagStats?.(),
                     audit: agent.actions?.audit, brain: (agent.actions?.brainLog || []).slice(-5),
                     hp: bot.health, food: bot.food, phase: nightRiskCalc(bot.time?.timeOfDay ?? 0).level };
-                fs.appendFileSync(path.join(dir, 'brain-audit.jsonl'), JSON.stringify(entry) + '\n');
+                appendAsync(path.join(dir, 'brain-audit.jsonl'), JSON.stringify(entry) + '\n'); // ATOMIC_WRITE_V1
             } catch {}
         },
     };

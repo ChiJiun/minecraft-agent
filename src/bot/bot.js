@@ -16,6 +16,8 @@ if (!bot.pathfinder) bot.loadPlugin(pathfinder)
 // FAST_FIND_V1: bot.findBlocks built a Block per cell (~4096/section); snapshot 11-type scan cost ~300ms sync at shorelines.
 // Same octahedron/palette/stop rule on raw state ids; function matchers fall back to the original. See runtime/fast-find-blocks.js.
 try { require('./runtime/fast-find-blocks').installFastFindBlocks(bot) } catch (e) { console.log('[fastFindBlocks] 安裝失敗', e.message) }
+// ATOMIC_WRITE_V1: async coalesced tmp+rename writes for every periodic state file
+const { writeAtomic } = require('./runtime/atomic-write')
 // ===== 技能包整合 2026-12-13（pin 版本、授權見 imported-skills.md）=====
 // mineflayer-armor-manager@2.0.1 MIT：撿到盔甲自動穿戴升級
 // mineflayer-tool@1.2.0 MIT：依方塊/附魔選最佳工具
@@ -342,16 +344,15 @@ function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;�
   _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow() }, 500)
 }
 function _saveMemoryNow () {
-  try {
-    const tmp = MEMORY_FILE + '.tmp-' + process.pid
-    fs.writeFile(tmp, JSON.stringify(memory, null, 2), () => { try { fs.renameSync(tmp, MEMORY_FILE) } catch {} })
-    if (Date.now() - _memBakAt > 60000) { _memBakAt = Date.now(); try { fs.copyFileSync(MEMORY_FILE, MEMORY_FILE + '.bak') } catch {} }
-  } catch (e) { log('[記憶寫入失敗]', e.message) }
+  // ATOMIC_WRITE_V1: one write in flight, latest content wins, unique tmp per write (two saves used to share MEMORY_FILE.tmp-pid)
+  writeAtomic(MEMORY_FILE, () => JSON.stringify(memory, null, 2), { onDone: err => {
+    if (!err && Date.now() - _memBakAt > 60000) { _memBakAt = Date.now(); fs.copyFile(MEMORY_FILE, MEMORY_FILE + '.bak', () => {}) }
+  } })
 }
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
 function readDeathsFloor () { try { const d = JSON.parse(fs.readFileSync(DEATHS_FLOOR_FILE, 'utf8')); return typeof d.deaths === 'number' ? d.deaths : 0 } catch { return 0 } }
-function writeDeathsFloor () { try { const tmp = DEATHS_FLOOR_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ deaths: memory.metrics.deaths, at: new Date().toISOString() })); fs.renameSync(tmp, DEATHS_FLOOR_FILE) } catch {} }
+function writeDeathsFloor () { writeAtomic(DEATHS_FLOOR_FILE, JSON.stringify({ deaths: memory.metrics.deaths, at: new Date().toISOString() })) } // ATOMIC_WRITE_V1
 const SKILLS = {
   gatherWood: { requires: '附近有樹', provides: '原木' },
   craftChain: { requires: '原木/木板/鵝卵石', provides: '工具與工作台' },
@@ -1018,12 +1019,12 @@ let idleEventAt = 0
 function recordEvent (type, detail = {}, trigger = false) {
   const ev = eventBus.publish(type, detail) // 即時分發反射/佇列訂閱者+jsonl+socket廣播,量測dispatchMs
   recentEvents.push(ev); while (recentEvents.length > 40) recentEvents.shift()
-  try { fs.writeFileSync(EVENTS_FILE, JSON.stringify({ updatedAt: ev.at, events: recentEvents }, null, 2)) } catch {}
+  writeAtomic(EVENTS_FILE, () => JSON.stringify({ updatedAt: new Date().toISOString(), events: recentEvents }, null, 2)) // ATOMIC_WRITE_V1: was writeFileSync on every event
   if (trigger) { try { writeStateSnapshot() } catch {} } // 事件即時快照，規劃者讀到最新狀態
   const triggerDebounceMs = ['death', 'low_hp', 'damage', 'kicked', 'watchdog_restart'].includes(type) ? 30 * 1000 : 90 * 1000 // 規劃即時喚醒:原5min去抖,hook每10s輪詢
   if (trigger && Date.now() - lastTriggerAt > triggerDebounceMs) {
     lastTriggerAt = Date.now()
-    try { fs.writeFileSync(TRIGGER_FILE, JSON.stringify({ at: ev.at, type, detail, acked: false }, null, 2)) } catch {}
+    writeAtomic(TRIGGER_FILE, JSON.stringify({ at: ev.at, type, detail, acked: false }, null, 2)) // ATOMIC_WRITE_V1
     log('[事件觸發規劃]', type, JSON.stringify(detail).slice(0, 160))
   }
   return ev
@@ -1114,7 +1115,7 @@ function metricsSnapshot () {
     score: (() => { try { const adv = readAdvancements(); const sr = m.attempts ? m.successes / m.attempts : 0; return { total: +(adv.doneCount * 2 + sr * 30 - m.deaths * 5 + (memory.nightsHp15 || 0) * 3).toFixed(1), advancements: adv.doneCount, successRate: +sr.toFixed(3), deaths: m.deaths, formula: '成就*2+成功率*30-死亡*5+安穩夜*3 (Kradle/MineCollab式複合評測)' } } catch { return null } })(),
     perTask, taskFlow: taskFlowState(), startedAt: m.startedAt }
 }
-function writeMetrics () { try { const tmp = METRICS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(metricsSnapshot(), null, 2)); fs.renameSync(tmp, METRICS_FILE); saveMemory() } catch {} } // metrics 持久化不因重啟歸零
+function writeMetrics () { try { const snap = metricsSnapshot(); writeAtomic(METRICS_FILE, () => JSON.stringify(snap, null, 2)); saveMemory() } catch {} } // ATOMIC_WRITE_V1 // metrics 持久化不因重啟歸零
 // 核准技能格式:首行 // coder-skill {"id":..,"requires":..,"provides":..} + 沙盒程式體
 // 只解析 metadata,不再 require 進主程序;每次執行走 coder-sandbox 子程序(白名單API/逾時/無fs-net)
 const APPROVED_SKILLS = {}
@@ -1697,7 +1698,7 @@ function writeStateSnapshot () {
     }
     bot.museSheltered = !!(sheltered || isEnclosedNow())
     try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse 全成就挑戰 Day ${_day}｜成就 ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
-    const _stmp = STATE_FILE + '.tmp-' + process.pid + '-' + (++_stateTmpSeq); fs.writeFile(_stmp, JSON.stringify(snap), () => { try { fs.renameSync(_stmp, STATE_FILE) } catch {} })
+    ++_stateTmpSeq; writeAtomic(STATE_FILE, () => JSON.stringify(snap)) // ATOMIC_WRITE_V1: one write in flight, latest wins (async fs.writeFile + renameSync could land out of order)
     const _snapMs = Date.now() - _snapT0; if (_snapMs > 200) log('[狀態快照慢]', _snapMs, 'ms lag=', globalThis.__loopLagMs || 0, 'skill=', currentSkill || 'none')
   } catch (e) { log('[狀態快照失敗]', e.message) } finally { _snapshotBusy = false }
 }

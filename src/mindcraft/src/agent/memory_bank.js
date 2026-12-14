@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { writeAtomic } from '../../../bot/runtime/atomic-write.js'; // ATOMIC_WRITE_V1
 
 // Native MemoryBank: stock places + survival memory (base/bed/chest, food
 // reserve, night risk, offhand, task commitment/checkpoint, lessons,
@@ -77,10 +78,9 @@ export class MemoryBank {
 	saveFile() {
 		if (!this.file) return;
 		try {
-			fs.mkdirSync(path.dirname(this.file), { recursive: true });
-			const tmp = this.file + '.tmp';
-			fs.writeFileSync(tmp, JSON.stringify(this.getJson(), null, 2));
-			fs.renameSync(tmp, this.file);
+			// ATOMIC_WRITE_V1: called on every action start/end (setCommitment); async, coalesced, unique tmp
+			if (!this._dirReady) { fs.mkdirSync(path.dirname(this.file), { recursive: true }); this._dirReady = true; }
+			writeAtomic(this.file, () => JSON.stringify(this.getJson(), null, 2));
 		} catch {}
 	}
 
