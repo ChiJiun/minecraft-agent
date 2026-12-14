@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks';
+import assert from 'assert';
 const actionContext = new AsyncLocalStorage();
 export class ActionManager {
     constructor(agent) {
@@ -26,7 +27,7 @@ export class ActionManager {
     // Enqueue work on the single execution slot. Reflex priority jumps
     // the queue (but never preempts a running reflex). Returns a promise
     // resolving with the action result.
-    enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0, dedupe = true } = {}) {
+    enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0, dedupe = true, resume = false } = {}) {
         // EXEC_SINGLE_V3: nested call inside the running action runs inline
         // (queueing it behind itself deadlocked); every external caller --
         // modes, commands, plan, adopted, autopilot, coder -- shares one
@@ -41,7 +42,7 @@ export class ActionManager {
         }
         this._reserved.add(actionLabel);
         return new Promise((resolve) => {
-            const entry = { actionLabel, actionFn, timeout, priority, minMs, queuedAt: Date.now(), resolve };
+            const entry = { actionLabel, actionFn, timeout, priority, minMs, resume, queuedAt: Date.now(), resolve };
             if (priority === 'reflex') {
                 for (const q of this.queue.filter(q => q.priority === 'reflex')) { this._reserved.delete(q.actionLabel); q.resolve({ success: false, message: 'superseded reflex', interrupted: true, timedout: false }); }
                 this.queue = this.queue.filter(q => q.priority !== 'reflex');
@@ -58,8 +59,12 @@ export class ActionManager {
         try {
             while (this.queue.length) {
                 const entry = this.queue.shift();
-                try { entry.resolve(await actionContext.run({ pump: true }, () => this.runAction(entry.actionLabel, entry.actionFn, entry))); }
+                // EXEC_SLOT_V1: the pump context carries its entry; a timer that leaks this
+                // context after the entry is done no longer counts as "from the pump".
+                this._pumpEntry = entry;
+                try { entry.resolve(await actionContext.run({ pump: entry }, () => this.runAction(entry.actionLabel, entry.actionFn, entry))); }
                 catch (e) { entry.resolve({ success: false, message: String(e), interrupted: false, timedout: false }); }
+                finally { this._pumpEntry = null; }
                 this._reserved.delete(entry.actionLabel);
                 await new Promise(r => setImmediate(r)); // yield between actions
             }
@@ -85,16 +90,33 @@ export class ActionManager {
         try { this.agent.memory_bank?.addBrainLog(entry); } catch {}
     }
 
-    async resumeAction(actionFn, timeout) {
-        return this._executeResume(actionFn, timeout);
+    // EXEC_SLOT_V1: agent 'idle' -> resumeAction() used to call _executeAction
+    // directly, beside the queue. It now waits its turn like everything else.
+    async resumeAction(actionLabel = null, actionFn = null, timeout = 10) {
+        if (actionFn == null && this.resume_func == null) return { success: false, message: null, interrupted: false, timedout: false };
+        const label = actionLabel || this.resume_name || 'resume';
+        return this.enqueue(label, actionFn, { timeout, resume: true });
     }
 
-    async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0 } = {}) { this._minMs = minMs;
-        if (!actionContext.getStore()?.pump && !actionContext.getStore()) return this.enqueue(actionLabel, actionFn, { timeout, minMs });
+    async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0, priority = 'normal' } = {}) {
+        const store = actionContext.getStore();
+        const fromPump = !!(store?.pump && store.pump === this._pumpEntry);
+        if (!fromPump) {
+            // EXEC_SLOT_V1: a nested call from the action that is still running runs
+            // inline. Before, any ALS store (even a stale one from a finished action)
+            // skipped the queue and called _executeAction, whose stop() then waited
+            // up to 15s on the caller itself and returned "skipped".
+            if (store?.label && store.id === this._currentEntryId && this.executing) {
+                await actionFn();
+                return { success: true, message: 'inline', interrupted: !!this.agent.bot.interrupt_code, timedout: false };
+            }
+            return this.enqueue(actionLabel, actionFn, { timeout, minMs, resume, priority });
+        }
+        this._minMs = minMs;
         if (resume) {
-            return this._executeResume(actionLabel, actionFn, timeout);
+            return this._executeResume(actionFn ? actionLabel : null, actionFn, timeout, priority);
         } else {
-            return this._executeAction(actionLabel, actionFn, timeout);
+            return this._executeAction(actionLabel, actionFn, timeout, priority);
         }
     }
 
@@ -110,12 +132,10 @@ export class ActionManager {
             while (this.executing && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
             return !this.executing;
         })();
-        try { return await this._stopping; } finally { this._stopping = null; }
-        if (this.executing) {
-            console.log(`[ActionManager] interrupt abandoned, "${this.currentActionLabel}" still executing; not killing process`);
-            return false;
-        }
-        return true;
+        let stopped;
+        try { stopped = await this._stopping; } finally { this._stopping = null; }
+        if (!stopped) console.log(`[ActionManager] interrupt abandoned, "${this.currentActionLabel}" still executing; not killing process`);
+        return stopped;
     }
 
     cancelResume() {
@@ -123,7 +143,7 @@ export class ActionManager {
         this.resume_name = null;
     }
 
-    async _executeResume(actionLabel = null, actionFn = null, timeout = 10) {
+    async _executeResume(actionLabel = null, actionFn = null, timeout = 10, priority = 'normal') {
         const new_resume = actionFn != null;
         if (new_resume) { // start new resume
             this.resume_func = actionFn;
@@ -132,7 +152,7 @@ export class ActionManager {
         }
         if (this.resume_func != null && (this.agent.isIdle() || new_resume) && (!this.agent.self_prompter.isActive() || new_resume)) {
             this.currentActionLabel = this.resume_name;
-            let res = await this._executeAction(this.resume_name, this.resume_func, timeout);
+            let res = await this._executeAction(this.resume_name, this.resume_func, timeout, priority);
             this.currentActionLabel = '';
             return res;
         } else {
@@ -140,8 +160,9 @@ export class ActionManager {
         }
     }
 
-    async _executeAction(actionLabel, actionFn, timeout = 10) {
+    async _executeAction(actionLabel, actionFn, timeout = 10, priority = 'normal') {
         let TIMEOUT;
+        this.timedout = false; // was never reset: one timeout marked every later action timedout
         try {
             if (this.last_action_time > 0) {
                 let time_diff = Date.now() - this.last_action_time;
@@ -190,7 +211,15 @@ export class ActionManager {
             }
 
             // start the action
-            this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1); await actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn);
+            // EXEC_SLOT_V1: run inside the process-wide slot shared with the survival
+            // runtime (autopilot, reflexes), so Mindcraft actions and runtime skills
+            // never drive pathfinder/digging at the same time.
+            this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1);
+            const entryId = this._currentEntryId;
+            const runIt = () => actionContext.run({ label: actionLabel, id: entryId }, actionFn);
+            const slot = globalThis.__museExecSlot;
+            if (slot && !slot.inEntry()) await slot.run('mc:' + actionLabel, runIt, { reflex: priority === 'reflex', external: true });
+            else await runIt();
 
             // mark action as finished + cleanup
             if (this.agent.bot.interrupt_code) {
