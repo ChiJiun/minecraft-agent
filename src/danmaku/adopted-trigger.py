@@ -12,10 +12,9 @@
 import argparse, json, os, shlex, subprocess, sys, time
 from datetime import datetime, timezone
 
-SSH = ["ssh", "-i", os.path.expanduser(os.environ.get("SSH_KEY_PATH", "~/.ssh/id_ed25519")),
-       "-o", f"ProxyCommand=python3 {os.environ.get('CONNECT_PROXY_SCRIPT', 'scripts/connect-proxy.py')} %h %p",
+SSH = ["ssh", "-i", os.environ.get("SSH_KEY_PATH", "~/.ssh/id_ed25519"),
        "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes",
-       f"{os.environ.get('GAME_VM_USER', 'ubuntu')}@{os.environ['GAME_VM_HOST']}"]
+       os.environ.get("GAME_VM_SSH", "user@game-vm")]  # set GAME_VM_SSH/SSH_KEY_PATH; add ProxyCommand via ~/.ssh/config if needed
 
 DIRECT_TASKS = {'eat','escapeWater','sealShelter','nightShelter','sleep','placeTorch','craftTorches','equipArmor','collectDrops','gatherWood','mineStone','craftChain','huntFood','cookFood','mineCoal','mineIron','explore','unstuck','organizeInventory','discardJunk'}
 REMOTE_DIRECT = r'''
@@ -97,6 +96,16 @@ def main():
     }
     tasks = detail["suggestedTasks"]
     direct = bool(tasks) and len(tasks) <= 3 and all(t in DIRECT_TASKS for t in tasks)
+    # DANMAKU_NEWACTION_V1: FIFO reply first, then classify. Simple adopted
+    # suggestions run predefined whitelist skills directly; complex ones go
+    # to Muse planner, which may generate sandbox code (!newAction/coder
+    # queue) -- danmaku text itself is never executed as code. Critic checks
+    # inventory/state delta, task-commitment schedules it, result feeds back
+    # to danmaku reply + experience library.
+    detail["route"] = "predefined_skill" if direct else "claude_newaction_candidate"
+    detail["critic"] = "verify inventory/state delta before claiming success"
+    detail["commitment"] = "task-commitment slot; emergency interrupt then resume"
+    detail["feedback"] = "report outcome to danmaku + record taskExperience"
     if direct:
         payload = {
             "id": "adopted-direct-" + now.strftime("%Y%m%d%H%M%S") + "-" + str(int(t0 * 1000) % 100000),
@@ -126,7 +135,7 @@ def main():
               "triggerWriteSecs": elapsed, **result}
     if a.comment_ts:
         record["commentToTriggerSecs"] = round(t0 - a.comment_ts / 1000, 1)
-    log_path = os.environ.get("ADOPTED_LATENCY_LOG", "adopted-latency.jsonl")
+    log_path = os.path.expanduser("~/workspace/minecraft/adopted-latency/latency.jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "a") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")

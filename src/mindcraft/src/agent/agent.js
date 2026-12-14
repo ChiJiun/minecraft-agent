@@ -278,9 +278,12 @@ export class Agent {
                 }
                 this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
                 if (user_command_name === '!newAction') {
-                    // all user-initiated commands are ignored by the bot except for this one
-                    // add the preceding message to the history to give context for newAction
+                    // Muse overlay: danmaku/viewer/user chat must not trigger
+                    // code generation directly. Record as context only; Muse
+                    // planner decides (adopted FIFO -> skill or sandbox code).
                     this.history.add(source, message);
+                    this.routeResponse(source, '*newAction noted as suggestion; Muse planner decides*');
+                    return true;
                 }
                 let execute_res = await executeCommand(this, message);
                 if (execute_res) 

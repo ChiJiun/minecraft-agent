@@ -4,7 +4,7 @@
 `src/mindcraft/LICENSE-Mindcraft`）為主體——Agent、ActionManager 單一執行槽、
 modes 反射、SelfPrompter、MemoryBank、History、commands、skills/world library、
 Prompter。模型呼叫全部換成 Muse（`src/mindcraft/src/models/muse.js` 檔案佇列
-provider），不接外部 LLM API；其餘 provider 已移除。`!newAction` 任意寫碼停用。
+provider），不接外部 LLM API；其餘 provider 已移除。`!newAction` 由 Muse 產生程式、sandbox 受控執行。
 
 只疊加 Mindcraft 沒有的必要流程（overlay：`src/mindcraft/src/agent/overlay.js`
 與既有模組）：

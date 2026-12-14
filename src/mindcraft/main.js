@@ -1,7 +1,7 @@
 // Mindcraft-main entry: Mindcraft Agent/ActionManager/modes/memory/skills are
 // the framework; Muse is the only model (file queue); overlay adds livestream,
-// danmaku queues, food/night/offhand/task-commitment state. No external LLM API,
-// no insecure coding, no new public port (viewer stays on VIEWER_PORT).
+// danmaku queues, food/night/offhand/task-commitment state. No external LLM API;
+// !newAction code is Muse-generated and sandbox-only; no new public port.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -27,9 +27,9 @@ setSettings({
     chat_ingame: false,
     language: 'en',
     render_bot_view: false, // overlay starts prismarine-viewer on VIEWER_PORT
-    allow_insecure_coding: false,
+    allow_insecure_coding: true, // Muse provider + sandbox only (coder.js)
     allow_vision: false,
-    blocked_actions: ['!newAction', '!checkBlueprint', '!checkBlueprintLevel', '!getBlueprint', '!getBlueprintLevel'],
+    blocked_actions: ['!checkBlueprint', '!checkBlueprintLevel', '!getBlueprint', '!getBlueprintLevel'],
     code_timeout_mins: 5,
     relevant_docs_count: 5,
     max_messages: 15,
@@ -60,6 +60,8 @@ function attachRuntime() {
         const runtimePath = process.env.MUSE_RUNTIME_PATH || path.join(here, '../bot/bot.js');
         const runtime = require(runtimePath);
         setSurvivalExecutor(agent, async (id, args) => runtime.dispatchSurvival(id, args));
+        agent.survivalCoder = async (code, timeoutMs) => runtime.dispatchCoder(code, timeoutMs);
+        if (agent.bot) agent.bot.survivalCoder = agent.survivalCoder;
         for (const m of ['self_preservation', 'cowardice', 'self_defense', 'unstuck', 'hunting', 'torch_placing', 'item_collecting', 'elbow_room']) {
             try { agent.bot.modes.setOn(m, false); } catch {}
         }

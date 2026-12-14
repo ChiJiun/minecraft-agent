@@ -14,6 +14,10 @@
 | Self-prompter | Mindcraft | 重寫 | Muse planner idle 注入小目標 | ✅ |
 | Preflight selector | DEPS/JARVIS | 重寫 | `preflightTask` 缺前置延後不盲跑 | ✅ |
 | 依賴圖 skill graph | Plan4MC | 移植演算法概念 | `SKILL_GRAPH/graphPlan/graphFrontier` | ✅ |
+| 迭代寫碼 iterative coding | Voyager/Mindcraft !newAction | Muse provider + 自建 sandbox | Muse 產生程式→受控子程序/vm（無 fs/network/process、白名單 api、timeout）→錯誤回饋最多 3 次；彈幕不能直接觸發 | ✅ |
+| 彈幕分類路由 | 自建 + Mindcraft | 整合 | FIFO 回覆後分類：簡單→預定義技能直達；複雜→Muse !newAction/coder queue，critic delta 驗證、任務承諾排程、結果回饋彈幕與經驗庫 | ✅ |
+| 執行序列化 | Mindcraft modes/commands | 自建修復 | EXEC_SERIAL_V1 單一執行槽 promise chain + reflex 去重，定位併發 dispatch 卡死（#45/#46）後才切換 | ✅ 待切換 soak |
+| 語意技能檢索 | Voyager/JARVIS | 本地 embedding | Muse provider 本地 hashing embedding + 成功率檢索，無外部 API | ✅ |
 | 模型呼叫 | 全部 | **換 Muse** | planner/reviewer/critic 皆 Muse，無外部 LLM API | ✅ |
 
 ## 獨有優點（保留）

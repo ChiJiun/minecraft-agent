@@ -5444,19 +5444,52 @@ bot.on('end', () => { log('連線結束，交給 systemd 重啟'); process.exit(
 // skill's sleep); normal skills wait for the autopilot task boundary and
 // hold __externalTaskPending so mainLoop yields the single execution slot.
 const REFLEX_SKILLS = new Set(['fleeOrFight', 'escapeWater', 'eat', 'nightShelter', 'sealShelter', 'sleep', 'unstuck'])
+// EXEC_SERIAL_V1: Mindcraft modes+commands+autopilot concurrent dispatch
+// suspected in pathfinder sync hang (death #45/#46). Non-reflex external
+// work now runs through one promise chain; same reflex deduped in-flight.
+let __execChain = Promise.resolve()
+const __reflexInFlight = new Map()
+function enqueueExec (label, fn) {
+  const run = __execChain.then(fn, fn)
+  __execChain = run.then(() => {}, () => {})
+  return run
+}
 async function dispatchSurvival (id, args = {}) {
   const n = args && typeof args === 'object' ? (args.count ?? args.n) : args
   if (id === 'fleeOrFight') return fleeOrFight()
   const fn = PLAN_TASKS[id]
   if (!fn) return false
-  if (REFLEX_SKILLS.has(id)) return fn(Number(n) || undefined)
-  globalThis.__externalTaskPending = true
-  try {
-    const t0 = Date.now()
-    while (currentSkill && Date.now() - t0 < 30000) await sleep(400)
-    if (currentSkill) { log('[Mindcraft] command dispatch timeout, autopilot busy', id, currentSkill); return false }
-    log('[Mindcraft] command dispatch', id, 'count=', n ?? 'default')
-    return await fn(Number(n) || undefined)
-  } finally { globalThis.__externalTaskPending = false }
+  if (REFLEX_SKILLS.has(id)) {
+    if (__reflexInFlight.has(id)) return __reflexInFlight.get(id)
+    const p = Promise.resolve().then(() => fn(Number(n) || undefined))
+      .finally(() => __reflexInFlight.delete(id))
+    __reflexInFlight.set(id, p)
+    return p
+  }
+  return enqueueExec(id, async () => {
+    globalThis.__externalTaskPending = true
+    try {
+      const t0 = Date.now()
+      while (currentSkill && Date.now() - t0 < 60000) await sleep(400)
+      if (currentSkill) { log('[Mindcraft] command dispatch timeout, autopilot busy', id, currentSkill); return false }
+      log('[Mindcraft] command dispatch', id, 'count=', n ?? 'default')
+      return await fn(Number(n) || undefined)
+    } finally { globalThis.__externalTaskPending = false }
+  })
 }
-module.exports = { bot, PLAN_TASKS, SKILLS, dispatchSurvival, embedded: EMBEDDED, framework: EMBEDDED ? 'mindcraft' : 'standalone', currentSkill: () => currentSkill }
+// !newAction sandbox code joins the same single execution slot.
+async function dispatchCoder (code, timeoutMs) {
+  return enqueueExec('newAction', async () => {
+    globalThis.__externalTaskPending = true
+    try {
+      const t0 = Date.now()
+      while (currentSkill && Date.now() - t0 < 60000) await sleep(400)
+      if (currentSkill) return { ok: false, error: 'autopilot_busy:' + currentSkill }
+      log('[Mindcraft] newAction sandbox dispatch bytes=', Buffer.byteLength(String(code || '')))
+      const r = await runCoderCode(code, timeoutMs)
+      recordEvent(r.ok ? 'task_complete' : 'task_failed', { task: 'newAction', error: r.error || null }, !r.ok)
+      return r
+    } finally { globalThis.__externalTaskPending = false }
+  })
+}
+module.exports = { bot, PLAN_TASKS, SKILLS, dispatchSurvival, dispatchCoder, runCoderCode, embedded: EMBEDDED, framework: EMBEDDED ? 'mindcraft' : 'standalone', currentSkill: () => currentSkill }

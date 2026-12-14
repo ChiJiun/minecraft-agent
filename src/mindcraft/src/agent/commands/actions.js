@@ -34,14 +34,15 @@ export const actionsList = [
         },
         perform: async function(agent, prompt) {
             // just ignore prompt - it is now in context in chat history
-            if (!settings.allow_insecure_coding) { 
-                agent.openChat('newAction is disabled. Enable with allow_insecure_coding=true in settings.js');
-                return "newAction not allowed! Code writing is disabled in settings. Notify the user.";
+            if (!settings.allow_insecure_coding) {
+                return "newAction disabled in settings (allow_insecure_coding=false).";
             }
+            // Muse overlay: code comes from Muse provider and runs only in
+            // the restricted sandbox (see coder.js); danmaku cannot call this.
             let result = "";
             const actionFn = async () => {
                 try {
-                    result = await agent.coder.generateCode(agent.history);
+                    result = await agent.coder.generateCode(agent.history, prompt);
                 } catch (e) {
                     result = 'Error generating code: ' + e.toString();
                 }
