@@ -1209,7 +1209,8 @@ async function waterHostileEscape (h) {
   try { bot.stopDigging() } catch {}
   if (d0 >= 2 && typeof placeBarrierToward === 'function') { try { await placeBarrierToward(h) } catch {} }
   if (bot.health <= 0) return false
-  const lands = await findLandCandidates(32).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
+  // audit0025 P0死亡#52: await優先序使Promise.filter拋錯,水中敵對逃生中斷被drowned打死 (merged from live ada9db26)
+  const lands = (await findLandCandidates(32)).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
   if (lands.length) { log('[水中敵對] 朝乾岸衝刺游泳目標', lands[0].toString(), '距', lands[0].distanceTo(bot.entity.position).toFixed(1)); await swimToward(lands[0], 6000) }
   else if (!await tryPillarEscape()) {
     const dx = bot.entity.position.x - h.position.x; const dz = bot.entity.position.z - h.position.z; const len = Math.hypot(dx, dz) || 1
@@ -2470,9 +2471,11 @@ async function craftManualOnce (name, recipe, table) {
 
 async function craft (name, times = 1, table = null) {
   if (handUseBusy && handUseBusy !== 'craftWindow') { log('[互斥] 合成延後,主手使用中=', handUseBusy); return false }
-  { const off = bot.inventory.slots[45]; if (off && !['shield', 'totem_of_undying'].includes(off.name)) { const empty = bot.inventory.slots.findIndex((it, idx) => !it && idx >= 9 && idx <= 44); if (empty >= 0) { try { await bot.moveSlotItem(45, empty); log('[副手] 合成前', off.name, '移回背包'); ensureOffhand('合成後重判定').catch(() => {}) } catch {} } } }
-  const _prevHandUse = handUseBusy; handUseBusy = 'craftWindow'
-  try { return await craftInner(name, times, table) } finally { handUseBusy = _prevHandUse }
+  const _prevHandUse = handUseBusy; handUseBusy = 'craftWindow' // audit0055:先佔手再移副手,防 ensureOffhand 競態把材料移回副手致無配方 (merged from live ada9db26)
+  try {
+    { const off = bot.inventory.slots[45]; if (off && !['shield', 'totem_of_undying'].includes(off.name)) { const empty = bot.inventory.slots.findIndex((it, idx) => !it && idx >= 9 && idx <= 44); if (empty >= 0) { try { await bot.moveSlotItem(45, empty); log('[副手] 合成前', off.name, '移回背包') } catch {} } } }
+    return await craftInner(name, times, table)
+  } finally { handUseBusy = _prevHandUse; ensureOffhand('合成後重判定').catch(() => {}) }
 }
 async function craftInner (name, times = 1, table = null) {
   // 審計0555:殘留工作台視窗下做2x2合成,win=bot.inventory 與實際視窗格位錯位,合成格永遠空
