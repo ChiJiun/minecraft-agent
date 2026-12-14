@@ -190,7 +190,10 @@ export class ActionManager {
             }
 
             // start the action
-            this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1); await actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn);
+            this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1);
+            globalThis.__museActionDepth = (globalThis.__museActionDepth || 0) + 1; // NO_BLOCK_V1: bot runSkill sees it is inside the single slot
+            try { await actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn); }
+            finally { globalThis.__museActionDepth = Math.max(0, (globalThis.__museActionDepth || 1) - 1); }
 
             // mark action as finished + cleanup
             if (this.agent.bot.interrupt_code) {

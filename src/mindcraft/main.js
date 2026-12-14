@@ -45,6 +45,39 @@ setSettings({
 });
 process.env.MUSE_SURVIVAL_RUNTIME = '1'; // set before overlay attaches
 process.env.MUSE_MEMORY_BANK_FILE = process.env.MUSE_MEMORY_BANK_FILE || '/srv/minecraft/bot/memory-bank.json';
+// NO_BLOCK_V1 cpu-prof diagnostics: watchdog SIGUSR2 previously had NO
+// handler, so Node's default action killed the process instead of
+// diagnosing. Now: write a diagnostic snapshot + 10s CPU profile.
+// Also auto-profile 5s when event-loop lag spikes >800ms (rate-limited),
+// which captures the recurring sync blocking point after it recovers.
+import inspector from 'inspector';
+let _profiling = false, _lastProfileAt = 0;
+function cpuProfile(reason, secs = 10) {
+    if (_profiling || Date.now() - _lastProfileAt < 600000) return;
+    _profiling = true; _lastProfileAt = Date.now();
+    try {
+        const dir = process.env.MUSE_PROFILE_DIR || '/srv/minecraft/mindcraft/profiles';
+        fs.mkdirSync(dir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        fs.writeFileSync(path.join(dir, `diag-${stamp}.json`), JSON.stringify({
+            reason, at: stamp, pid: process.pid, skill: globalThis.__currentSkill || null,
+            loopLagMs: globalThis.__loopLagMs || 0, actionDepth: globalThis.__museActionDepth || 0,
+            memory: process.memoryUsage(),
+        }, null, 2));
+        const session = new inspector.Session();
+        session.connect();
+        session.post('Profiler.enable', () => session.post('Profiler.start', () => {
+            setTimeout(() => session.post('Profiler.stop', (err, { profile }) => {
+                try { if (!err) fs.writeFileSync(path.join(dir, `cpu-${reason}-${stamp}.cpuprofile`), JSON.stringify(profile)); } catch {}
+                try { session.disconnect(); } catch {}
+                _profiling = false;
+                console.log('[cpu-prof] wrote profile reason=', reason);
+            }), secs * 1000);
+        }));
+    } catch (e) { _profiling = false; console.error('[cpu-prof] failed', e.message); }
+}
+process.on('SIGUSR2', () => cpuProfile('sigusr2', 10));
+setInterval(() => { if ((globalThis.__loopLagMs || 0) > 800) cpuProfile('lag-spike', 5); }, 5000).unref?.();
 const agent = new Agent();
 const origStart = agent.start.bind(agent);
 // MINDCRAFT_EMBEDDED_V1: after spawn, attach the survival runtime to the
@@ -56,6 +89,9 @@ function attachRuntime() {
     try {
         globalThis.__museBot = agent.bot;
         globalThis.__mindcraftActions = agent.actions; // NATIVE_DISPATCH_V1 single queue
+        // NO_BLOCK_V1 dual-mutex merge: bot runtime skills (autopilot +
+        // reflex intervals) enqueue here instead of a second private queue.
+        globalThis.__museEnqueue = (label, fn, opts) => agent.actions.enqueue(label, fn, opts);
         process.env.MUSE_EMBEDDED = '1';
         process.env.MUSE_SURVIVAL_RUNTIME = '1';
         const require = createRequire(import.meta.url);

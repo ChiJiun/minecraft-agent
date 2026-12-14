@@ -1,0 +1,6 @@
+[Unit]
+Description=Muse Mindcraft freeze watchdog (heartbeat stale -> diagnose/restart/rollback)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/minecraft/mindcraft/mindcraft-watchdog.sh

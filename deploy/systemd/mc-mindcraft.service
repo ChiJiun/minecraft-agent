@@ -1,0 +1,21 @@
+[Unit]
+Description=Muse Minecraft bot (Mindcraft framework, Muse model)
+After=mc-server.service
+Requires=mc-server.service
+Conflicts=mc-bot.service
+
+[Service]
+User=<user>
+WorkingDirectory=/srv/minecraft/mindcraft
+Environment=PATH=/opt/node/bin:/usr/bin:/bin
+Environment=MC_HOST=127.0.0.1
+Environment=MC_PORT=25565
+Environment=MUSE_RUNTIME_PATH=/srv/minecraft/bot/bot.js
+ExecStart=/opt/node/bin/node /srv/minecraft/mindcraft/main.js
+Restart=always
+RestartSec=5
+CPUQuota=150%
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

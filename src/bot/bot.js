@@ -28,7 +28,7 @@ for (const [name, present, load] of [
 ]) { try { if (!present()) load() } catch (e) { console.log('[技能包載入失敗]', name, e.message) } }
 
 // EXEC_SINGLE_V3: bot.lookAt force=true 同步卡死 event loop (audit1723/實測86s watchdog重啟);全域改非force+800ms逾時
-if (!bot.__lookAtGuarded) { bot.__lookAtGuarded = true; const _origLookAt = bot.lookAt.bind(bot);
+if (!bot.__lookAtGuarded && typeof bot.lookAt === 'function') { bot.__lookAtGuarded = true; const _origLookAt = bot.lookAt.bind(bot);
   bot.lookAt = (point, force = false) => Promise.race([_origLookAt(point, false), new Promise(r => setTimeout(r, 800))]); }
 // 採納緊急計畫插隊：低優先任務的 sleep 檢查中斷旗標，拋政策取消（不計失敗/熔斷）
 let currentSkill = ''
@@ -54,6 +54,23 @@ const sleep = async ms => {
     await new Promise(r => setTimeout(r, Math.min(remain, 200))) // 分片檢查中斷旗標,長sleep不延遲反射
   }
 }
+// NO_BLOCK_V1: synchronous scans (land candidates 65x65x7 blockAt, digIn
+// soft-column scan, snapshot findBlocks x22) starved the event loop for
+// seconds on the shared VM -> heartbeat stale -> watchdog rollback.
+// Chunk every scan: work in <=4ms slices, then yield to the event loop.
+const yieldLoop = () => new Promise(r => setImmediate(r))
+async function chunkedScan (items, fn, budgetMs = 4) {
+  let sliceStart = Date.now()
+  for (const item of items) {
+    fn(item)
+    if (Date.now() - sliceStart >= budgetMs) { await yieldLoop(); sliceStart = Date.now() }
+  }
+}
+// Event-loop lag monitor: snapshot/scan work sheds itself when lag is high.
+globalThis.__loopLagMs = 0
+{ let _lagExpected = Date.now() + 1000
+  setInterval(() => { const now = Date.now(); globalThis.__loopLagMs = Math.max(0, now - _lagExpected); _lagExpected = now + 1000
+    if (globalThis.__loopLagMs > 1000) console.log(new Date().toISOString(), '[event-loop lag]', globalThis.__loopLagMs, 'ms skill=', currentSkill || 'none') }, 1000).unref?.() }
 const LOGS = ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log', 'mangrove_log', 'cherry_log', 'pale_oak_log']
 const PLANKS = LOGS.map(l => l.replace('_log', '_planks'))
 const FOODS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton', 'cooked_rabbit', 'cooked_cod', 'cooked_salmon', 'bread', 'baked_potato', 'carrot', 'apple', 'sweet_berries', 'melon_slice', 'dried_kelp', 'beef', 'porkchop', 'mutton', 'rabbit', 'chicken', 'cod', 'salmon', 'rotten_flesh']
@@ -766,6 +783,28 @@ function _pumpSkills () {
 }
 async function runSkill (name, fn, verify) {
   if (_skillContext.getStore()) return runSkillLegacy(name, fn, verify)
+  // NO_BLOCK_V1 dual-mutex merge: in embedded mode the Mindcraft
+  // ActionManager is the ONLY outer queue. Autopilot and reflex intervals
+  // used to run on this private queue in parallel with modes/commands.
+  // Delegate unless already inside an ActionManager action (dispatchSurvival)
+  // or inside a delegated skill (ALS context set by _pumpSkills).
+  if (EMBEDDED && globalThis.__museEnqueue && !(globalThis.__museActionDepth > 0)) {
+    if (_REFLEX_SKILLS.has(name)) {
+      if (name === 'fleeOrFight') globalThis.__combatReflex = true
+      if (name === 'escapeWater') globalThis.__waterReflex = true
+      globalThis.__policyCancel = true
+      try { bot.pathfinder.setGoal(null) } catch {}
+      try { bot.stopDigging() } catch {}
+    }
+    let innerResult = false, innerRan = false
+    const r = await globalThis.__museEnqueue('skill:' + name, async () => {
+      innerRan = true
+      innerResult = await runSkill(name, fn, verify) // depth>0 now: private queue serializes vs nested dispatch
+      return innerResult
+    }, { priority: _REFLEX_SKILLS.has(name) ? 'reflex' : 'normal' })
+    if (!innerRan) { log('[單一執行槽] ActionManager去重/滿,跳過', name, r?.message || ''); return false }
+    return innerResult
+  }
   const existing = _skillByName.get(name)
   if (existing) { log('[單一執行槽] 去重', name, '已在執行/排隊,共用結果'); return existing.promise }
   let resolve, reject
@@ -1150,7 +1189,7 @@ async function waterHostileEscape (h) {
   try { bot.stopDigging() } catch {}
   if (d0 >= 2 && typeof placeBarrierToward === 'function') { try { await placeBarrierToward(h) } catch {} }
   if (bot.health <= 0) return false
-  const lands = findLandCandidates(32).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
+  const lands = await findLandCandidates(32).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
   if (lands.length) { log('[水中敵對] 朝乾岸衝刺游泳目標', lands[0].toString(), '距', lands[0].distanceTo(bot.entity.position).toFixed(1)); await swimToward(lands[0], 6000) }
   else if (!await tryPillarEscape()) {
     const dx = bot.entity.position.x - h.position.x; const dz = bot.entity.position.z - h.position.z; const len = Math.hypot(dx, dz) || 1
@@ -1208,14 +1247,21 @@ async function swimSurface (ms = 3000) {
   log('[水中自救] 浮出水面嘗試 oxygen', startO2, '→', bot.oxygenLevel, 'eyeWater=', eyeInWater(), posStr())
   return !eyeInWater()
 }
-function findLandCandidates (maxR = 32) {
+async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync blockAt (~29k) per escapeWater round
   const base = bot.entity.position.floored(); const out = []
-  for (let dx = -maxR; dx <= maxR; dx++) for (let dz = -maxR; dz <= maxR; dz++) {
-    if (Math.max(Math.abs(dx), Math.abs(dz)) % 2) continue
-    for (let dy = 3; dy >= -3; dy--) {
-      const b = bot.blockAt(base.offset(dx, dy, dz)); const a1 = bot.blockAt(base.offset(dx, dy + 1, dz)); const a2 = bot.blockAt(base.offset(dx, dy + 2, dz))
-      if (b?.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name) && a1?.name === 'air' && a2?.name === 'air') { out.push(base.offset(dx, dy + 1, dz)); break }
+  for (let r = 0; r <= maxR; r += 2) {
+    const ring = []
+    for (let dx = -r; dx <= r; dx += 2) for (let dz = -r; dz <= r; dz += 2) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
+      ring.push([dx, dz])
     }
+    await chunkedScan(ring, ([dx, dz]) => {
+      for (let dy = 3; dy >= -3; dy--) {
+        const b = bot.blockAt(base.offset(dx, dy, dz)); const a1 = bot.blockAt(base.offset(dx, dy + 1, dz)); const a2 = bot.blockAt(base.offset(dx, dy + 2, dz))
+        if (b?.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name) && a1?.name === 'air' && a2?.name === 'air') { out.push(base.offset(dx, dy + 1, dz)); break }
+      }
+    })
+    if (out.length >= 8) break // nearest rings first: enough candidates, stop scanning
   }
   return out.sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position)).slice(0, 8)
 }
@@ -1238,7 +1284,7 @@ async function swimToward (target, ms = 4500) {
   return progress
 }
 async function boatToShore () { // 審計0655:上船後朝岸划+下船驗證落地,船上乾等=被溺屍打+watchdog誤殺
-  const lands = findLandCandidates(32)
+  const lands = await findLandCandidates(32)
   if (lands.length) {
     const land = lands[0]
     log('[水中自救] 船上朝岸', land.toString(), '距', land.distanceTo(bot.entity.position).toFixed(1))
@@ -1450,7 +1496,7 @@ async function escapeWater () {
       if (!physicallyInWater() && !bot.vehicle) break
       if (await tryBoatEscape()) break
       if (!physicallyInWater() && !bot.vehicle) break
-      const lands = findLandCandidates(32)
+      const lands = await findLandCandidates(32)
       let progressed = false
       for (const land of lands.slice(0, 3)) {
         log('[水中自救] 朝岸游泳 round=', round, '目標', land.toString(), '距', land.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
@@ -1541,6 +1587,20 @@ async function craftTorches (target = 16) {
   return count('torch') > before || count('torch') >= target
 }
 // ===== World 查詢 27（Kradle world 函式對應）：規劃者讀 state.world 結果，核准技能 ctx.world 可呼叫 =====
+// NO_BLOCK_V1: nearby-block scan cache. findBlocks radius32 x11 types is the
+// heaviest synchronous work in the snapshot path; cache 12s per 8-block
+// position bucket and shed the scan entirely while event-loop lag is high.
+let _nearbyBlocksCache = { at: 0, bucket: '', data: {} }
+function nearbyBlocksCached () {
+  const p = bot.entity.position
+  const bucket = `${Math.floor(p.x / 16)},${Math.floor(p.y / 16)},${Math.floor(p.z / 16)}`
+  if (_nearbyBlocksCache.bucket === bucket && Date.now() - _nearbyBlocksCache.at < 20000) return _nearbyBlocksCache.data
+  if ((globalThis.__loopLagMs || 0) > 500 && _nearbyBlocksCache.at) return _nearbyBlocksCache.data
+  const out = {}
+  try { for (const n of ['oak_log','birch_log','iron_ore','deepslate_iron_ore','coal_ore','deepslate_coal_ore','crafting_table','furnace','chest','water','lava']) { const f = bot.findBlocks({ matching: bot.registry.blocksByName[n]?.id, maxDistance: 24, count: 3 }); if (f?.length) out[n] = f.map(v => [v.x, v.y, v.z]) } } catch {}
+  _nearbyBlocksCache = { at: Date.now(), bucket, data: out }
+  return out
+}
 const WORLD_QUERIES = {
   getPosition: () => { const p = bot.entity.position; return [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)] },
   getHealth: () => bot.health,
@@ -1557,7 +1617,7 @@ const WORLD_QUERIES = {
   getNearbyEntities: () => Object.values(bot.entities || {}).filter(e => e?.position && e !== bot.entity && e.position.distanceTo(bot.entity.position) < 24).slice(0, 20).map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(bot.entity.position).toFixed(1) })),
   getNearbyHostiles: () => Object.values(bot.entities || {}).filter(e => HOSTILES.includes(e.name) && e?.position && e.position.distanceTo(bot.entity.position) < 24).map(e => ({ name: e.name, dist: +e.position.distanceTo(bot.entity.position).toFixed(1) })).sort((a, b) => a.dist - b.dist),
   getNearestHostile: () => { const h = WORLD_QUERIES.getNearbyHostiles(); return h[0] || null },
-  getNearbyBlocks: () => { const out = {}; for (const n of ['oak_log','birch_log','iron_ore','deepslate_iron_ore','coal_ore','deepslate_coal_ore','crafting_table','furnace','chest','water','lava']) { try { const f = bot.findBlocks({ matching: bot.registry.blocksByName[n]?.id, maxDistance: 32, count: 3 }); if (f?.length) out[n] = f.map(v => [v.x, v.y, v.z]) } catch {} } return out },
+  getNearbyBlocks: () => nearbyBlocksCached(), // NO_BLOCK_V1 shared cache
   getBlockAtFeet: () => bot.blockAt(bot.entity.position)?.name || null,
   getBlockBelow: () => bot.blockAt(bot.entity.position.offset(0, -1, 0))?.name || null,
   getBlockAboveHead: () => bot.blockAt(bot.entity.position.offset(0, 2, 0))?.name || null,
@@ -1571,16 +1631,18 @@ const WORLD_QUERIES = {
   getThreat: () => { const h = WORLD_QUERIES.getNearbyHostiles(); return { count: h.length, nearest: h[0] || null, creeperClose: h.some(e => e.name === 'creeper' && e.dist < 8), level: h.some(e => e.dist < 6) ? 'high' : h.some(e => e.dist < 14) ? 'medium' : h.length ? 'low' : 'none' } }
 }
 function runWorldQueries () { const out = {}; for (const [k, fn] of Object.entries(WORLD_QUERIES)) { try { out[k] = fn() } catch (e) { out[k] = { error: String(e.message || e) } } } return out }
+let _snapshotBusy = false, _snapshotLastAt = 0
 function writeStateSnapshot () {
+  const _snapT0 = Date.now()
+  if (_snapshotBusy || _snapT0 - _snapshotLastAt < 4000) return // NO_BLOCK_V1 throttle: events+interval stacked snapshots
+  _snapshotBusy = true; _snapshotLastAt = _snapT0
   try {
     if (!bot.entity) return
     const pos = bot.entity.position
     const nearbyEntities = Object.values(bot.entities || {})
       .filter(e => e && e.position && e !== bot.entity && e.position.distanceTo(pos) < 24)
       .slice(0, 20).map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] }))
-    const interesting = ['oak_log','birch_log','iron_ore','deepslate_iron_ore','coal_ore','deepslate_coal_ore','crafting_table','furnace','chest','water','lava']
-    const nearbyBlocks = {}
-    try { for (const n of interesting) { const found = bot.findBlocks({ matching: bot.registry.blocksByName[n]?.id, maxDistance: 32, count: 3 }); if (found && found.length) nearbyBlocks[n] = found.map(v => [v.x, v.y, v.z]) } } catch {}
+    const nearbyBlocks = nearbyBlocksCached() // NO_BLOCK_V1: one cached scan shared with world query (was 11+11 findBlocks radius32 every snapshot)
     const invMap = {}; for (const i of inv()) invMap[i.name] = (invMap[i.name] || 0) + i.count
     const slots = bot.inventory.slots.map((i, idx) => i ? { slot: idx, name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null } : null)
     const hostiles = nearbyEntities.filter(e => HOSTILES.includes(e.name)).sort((a, b) => a.dist - b.dist)
@@ -1611,13 +1673,14 @@ function writeStateSnapshot () {
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
       skills: memory.skills || {}, blocks43: BLOCKS43, parallelActions: PARALLEL_ACTIONS, handUseBusy, worldQueryCount: Object.keys(WORLD_QUERIES).length, world: runWorldQueries(),
-      humanTechniques: KNOWLEDGE.humanTechniques ? Object.fromEntries(Object.entries(KNOWLEDGE.humanTechniques.categories || {}).map(([k, v]) => [k, v.rules])) : null,
+      humanTechniques: KNOWLEDGE.humanTechniques ? { categories: Object.keys(KNOWLEDGE.humanTechniques.categories || {}).length, rules: Object.values(KNOWLEDGE.humanTechniques.categories || {}).reduce((a, c) => a + (c.rules || []).length, 0) } : null, // NO_BLOCK_V1: full rules live in knowledge.json; serializing 340 rules every snapshot blocked the loop
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
     bot.museSheltered = !!(sheltered || isEnclosedNow())
     try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse 全成就挑戰 Day ${_day}｜成就 ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
     const _stmp = STATE_FILE + '.tmp-' + process.pid + '-' + (++_stateTmpSeq); fs.writeFile(_stmp, JSON.stringify(snap), () => { try { fs.renameSync(_stmp, STATE_FILE) } catch {} })
-  } catch (e) { log('[狀態快照失敗]', e.message) }
+    const _snapMs = Date.now() - _snapT0; if (_snapMs > 200) log('[狀態快照慢]', _snapMs, 'ms lag=', globalThis.__loopLagMs || 0, 'skill=', currentSkill || 'none')
+  } catch (e) { log('[狀態快照失敗]', e.message) } finally { _snapshotBusy = false }
 }
 // 安全閘門：只允許白名單任務、參數夾限、計畫新鮮度、失敗熔斷、夜晚限制
 const PLAN_TASKS = {
@@ -4374,8 +4437,9 @@ async function digInNow (reason = '') {
     const SOFT = ['grass_block','dirt','coarse_dirt','rooted_dirt','sand','red_sand','gravel','clay','snow_block','moss_block','mud','podzol','mycelium']
     const bp = bot.entity.position.floored()
     const cands = []
-    for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
-      if (!dx && !dz) continue
+    const _softCells = []; for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) _softCells.push([dx, dz])
+    await chunkedScan(_softCells, ([dx, dz]) => { // NO_BLOCK_V1 chunked (was 13x13x6 sync + fluid checks)
+      if (!dx && !dz) return
       for (let dy = 2; dy >= -3; dy--) {
         const ground = bot.blockAt(bp.offset(dx, dy - 1, dz))
         const feet = bot.blockAt(bp.offset(dx, dy, dz)); const head = bot.blockAt(bp.offset(dx, dy + 1, dz)); const under = bot.blockAt(bp.offset(dx, dy - 2, dz))
@@ -4383,7 +4447,7 @@ async function digInNow (reason = '') {
           cands.push({ x: bp.x + dx, y: bp.y + dy, z: bp.z + dz, d: Math.hypot(dx, dz) }); break
         }
       }
-    }
+    })
     cands.sort((a, b) => a.d - b.d)
     for (const c of cands.filter(c => c.d <= 3).slice(0, 3)) {
       log('[挖洞封閉] 手動移到軟土柱', c.x, c.y, c.z, '距離', c.d.toFixed(1))
@@ -5223,7 +5287,7 @@ async function mainLoop () {
   while (true) {
     try {
       if (bot.health <= 0) { await sleep(3000); continue }
-      if (globalThis.__externalTaskPending) { await sleep(400); continue } // MINDCRAFT_EMBEDDED_V1: Mindcraft command 執行中,autopilot 讓位單一執行槽
+      if (globalThis.__externalTaskPending || (EMBEDDED && globalThis.__museActionDepth > 0 && !currentSkill)) { await sleep(400); continue } // NO_BLOCK_V1: 外部ActionManager action執行中,autopilot直呼digIn/escapeWater也不得平行
       if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && !globalThis.__digInBusy && !globalThis.__reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[啟動危險] 重啟後敵對/低血/夜間暴露先封洞,不跑規劃任務 hp=', bot.health, '敵對=', _h ? _h.name : '無') } await digInNow('啟動危險先封洞'); await sleep(300); continue } }
       if (waterReflexBusy || reflexBusy) { await sleep(500); continue } // 自救/戰鬥反射進行中,主迴圈不搶控制(審計0225死亡#15:避開溺屍後mineCoal立刻覆蓋逃跑)
       if (reflexPending) { log('[事件匯流排] 任務邊界處理pending反射', reflexPending); reflexPending = null }
