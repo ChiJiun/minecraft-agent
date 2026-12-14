@@ -16,6 +16,10 @@ if (!bot.pathfinder) bot.loadPlugin(pathfinder)
 // FAST_FIND_V1: bot.findBlocks built a Block per cell (~4096/section); snapshot 11-type scan cost ~300ms sync at shorelines.
 // Same octahedron/palette/stop rule on raw state ids; function matchers fall back to the original. See runtime/fast-find-blocks.js.
 try { require('./runtime/fast-find-blocks').installFastFindBlocks(bot) } catch (e) { console.log('[fastFindBlocks] 安裝失敗', e.message) }
+// ASTAR_BUDGET_V1: total synchronous A* per 50ms window capped (catch-up physics ticks used to run 4 x tickTimeout back to back)
+const _pfBudget = require('./runtime/pathfinder-budget')
+try { _pfBudget.installAStarBudget(require('mineflayer-pathfinder/lib/astar'), { budgetMs: Number(process.env.MUSE_ASTAR_BUDGET_MS || 12) }) } catch (e) { console.log('[A*預算] 安裝失敗', e.message) }
+const { createYielder } = require('./runtime/yield')
 // ===== 技能包整合 2026-12-13（pin 版本、授權見 imported-skills.md）=====
 // mineflayer-armor-manager@2.0.1 MIT：撿到盔甲自動穿戴升級
 // mineflayer-tool@1.2.0 MIT：依方塊/附魔選最佳工具
@@ -1150,7 +1154,7 @@ async function waterHostileEscape (h) {
   try { bot.stopDigging() } catch {}
   if (d0 >= 2 && typeof placeBarrierToward === 'function') { try { await placeBarrierToward(h) } catch {} }
   if (bot.health <= 0) return false
-  const lands = findLandCandidates(32).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
+  const lands = (await findLandCandidates(32)).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
   if (lands.length) { log('[水中敵對] 朝乾岸衝刺游泳目標', lands[0].toString(), '距', lands[0].distanceTo(bot.entity.position).toFixed(1)); await swimToward(lands[0], 6000) }
   else if (!await tryPillarEscape()) {
     const dx = bot.entity.position.x - h.position.x; const dz = bot.entity.position.z - h.position.z; const len = Math.hypot(dx, dz) || 1
@@ -1208,9 +1212,11 @@ async function swimSurface (ms = 3000) {
   log('[水中自救] 浮出水面嘗試 oxygen', startO2, '→', bot.oxygenLevel, 'eyeWater=', eyeInWater(), posStr())
   return !eyeInWater()
 }
-function findLandCandidates (maxR = 32) {
-  const base = bot.entity.position.floored(); const out = []
+// YIELD_V1: was a synchronous 65x65x7 blockAt scan (x3 per cell) called every escapeWater round; now yields every ~4ms
+async function findLandCandidates (maxR = 32) {
+  const base = bot.entity.position.floored(); const out = []; const _y = createYielder(4)
   for (let dx = -maxR; dx <= maxR; dx++) for (let dz = -maxR; dz <= maxR; dz++) {
+    if (dz === -maxR) await _y()
     if (Math.max(Math.abs(dx), Math.abs(dz)) % 2) continue
     for (let dy = 3; dy >= -3; dy--) {
       const b = bot.blockAt(base.offset(dx, dy, dz)); const a1 = bot.blockAt(base.offset(dx, dy + 1, dz)); const a2 = bot.blockAt(base.offset(dx, dy + 2, dz))
@@ -1238,7 +1244,7 @@ async function swimToward (target, ms = 4500) {
   return progress
 }
 async function boatToShore () { // 審計0655:上船後朝岸划+下船驗證落地,船上乾等=被溺屍打+watchdog誤殺
-  const lands = findLandCandidates(32)
+  const lands = await findLandCandidates(32)
   if (lands.length) {
     const land = lands[0]
     log('[水中自救] 船上朝岸', land.toString(), '距', land.distanceTo(bot.entity.position).toFixed(1))
@@ -1450,7 +1456,7 @@ async function escapeWater () {
       if (!physicallyInWater() && !bot.vehicle) break
       if (await tryBoatEscape()) break
       if (!physicallyInWater() && !bot.vehicle) break
-      const lands = findLandCandidates(32)
+      const lands = await findLandCandidates(32)
       let progressed = false
       for (const land of lands.slice(0, 3)) {
         log('[水中自救] 朝岸游泳 round=', round, '目標', land.toString(), '距', land.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
@@ -1826,6 +1832,7 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
   __gotoActive = { seq: __myGoto, label }
   try {
     bot.pathfinder.tickTimeout = label === '逃跑' ? 20 : 8 // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
+    { const _lim = _pfBudget.searchLimitsFor(goal, bot.entity.position); bot.pathfinder.searchRadius = _lim.searchRadius; bot.pathfinder.thinkTimeout = label === '逃跑' ? Math.min(_lim.thinkTimeout, 1500) : _lim.thinkTimeout } // ASTAR_BUDGET_V1: 近目標小半徑短思考,不可達目標不再搜滿96格/2s
     const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== '逃跑' && !globalThis.__inCombatReflex && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
@@ -1889,7 +1896,7 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
     if (count >= 2) log('[熔斷啟動] goto', label, '連續失敗2次冷卻90s換區')
     log('[goto失敗]', label, e.message, posStr())
     return false
-  }
+  } finally { if (__gotoSeq === __myGoto) { bot.pathfinder.searchRadius = 96; bot.pathfinder.thinkTimeout = 2000 } } // ASTAR_BUDGET_V1: restore defaults for Mindcraft skills
 }
 const gotoNear = (p, range = 2, ms, toolNames) => goto(new goals.GoalNear(p.x, p.y, p.z, range), ms, `前往 ${p}`, toolNames)
 
@@ -4373,8 +4380,9 @@ async function digInNow (reason = '') {
     // 原地挖不了(石頭無鎬/懸空/樹冠):找附近可徒手挖的軟土柱,短距離移動後再挖;不回基地不開箱
     const SOFT = ['grass_block','dirt','coarse_dirt','rooted_dirt','sand','red_sand','gravel','clay','snow_block','moss_block','mud','podzol','mycelium']
     const bp = bot.entity.position.floored()
-    const cands = []
+    const cands = []; const _y = createYielder(4) // YIELD_V1: 13x13x6 soft-column scan sliced so physics/heartbeat keep running
     for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
+      if (dz === -6) await _y()
       if (!dx && !dz) continue
       for (let dy = 2; dy >= -3; dy--) {
         const ground = bot.blockAt(bp.offset(dx, dy - 1, dz))
