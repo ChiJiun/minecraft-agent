@@ -27,3 +27,13 @@ provider），不接外部 LLM API；其餘 provider 已移除。`!newAction` �
 
 驗證：`node tests/test-mindcraft.js`（provider fallback、無外部 provider、
 insecure coding 封鎖、overlay 介面）；全檔 `node --check`。
+
+## 正式切換狀態（2026-12-14）
+
+- `MINDCRAFT_EMBEDDED_V1`：Mindcraft Agent 建立 bot，生存 runtime 嵌入同一
+  實例，46 commands + 8 surv modes dispatch 到 `PLAN_TASKS` executor；
+  stock 重疊 modes 關閉，SelfPrompter 關閉（Muse plan-queue + runtime
+  autopilot 單一執行槽）。
+- 正式 unit `mc-mindcraft.service`（Conflicts=mc-bot）已啟用，舊 mc-bot
+  停用保留回滾。viewer 3008（front 3007 流量保護不變）。
+- 分支：`main` = 外部整合版（Mindcraft 主體）；`self-built` = 自建完整版。

@@ -32,7 +32,7 @@
   "name": "minecraft-agent",
   "scripts": {
     "start": "node src/bot/bot.js",
-    "test": "node tests/test-integration.js && node tests/test-source-port.js && node tests/test-mindcraft.js",
+    "test": "node tests/test-integration.js && node tests/test-source-port.js && node tests/test-mindcraft.js && node tests/test-survival-commands.js",
     "start:mindcraft": "node src/mindcraft/main.js"
   },
   "type": "commonjs",

@@ -4,6 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import prismarineViewer from 'prismarine-viewer';
+import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot } from './commands/survival.js';
 
 const COOKED = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato'];
 export function nightRiskCalc(tod, weather = 'clear') {
@@ -30,6 +31,23 @@ export function offhandDecision(bot) {
 export function attachOverlay(agent) {
     const bot = agent.bot;
     const dir = process.env.MUSE_BOT_DIR || process.cwd();
+    // MINDCRAFT_EMBEDDED_V1: survival runtime owns viewer(3008)/state.json/
+    // HUD/eat/offhand/plan queues; overlay only publishes framework state
+    // so the two never fight over port or state file.
+    if (process.env.MUSE_SURVIVAL_RUNTIME === '1') {
+        setInterval(() => {
+            try {
+                const fw = { at: new Date().toISOString(), framework: 'mindcraft',
+                    survivalExecutorWired: !!resolveSurvivalExecutor(agent),
+                    currentAction: agent.actions?.currentActionLabel || '',
+                    modes: (bot.modes?.getMiniDocs?.() || '').split('\n').filter(l => l.includes('(ON)')).map(l => l.replace(/^- |\(ON\)/g, '').trim()),
+                    survivalModesActive: bot.entity ? evaluateSurvivalModes(snapshotFromBot(bot)).map(m => m.id) : [] };
+                fs.writeFileSync(path.join(dir, 'mindcraft-state.json.tmp'), JSON.stringify(fw));
+                fs.renameSync(path.join(dir, 'mindcraft-state.json.tmp'), path.join(dir, 'mindcraft-state.json'));
+            } catch {}
+        }, 5000);
+        return;
+    }
     bot.once('spawn', () => {
         try { prismarineViewer.mineflayer(bot, { port: Number(process.env.VIEWER_PORT || 3007), firstPerson: true, viewDistance: 5 }); } catch (e) { console.log('[overlay] viewer', e.message); }
         setInterval(() => { // HUD/status + state.json for planner/audit/brain-log
@@ -42,7 +60,13 @@ export function attachOverlay(agent) {
                     foodReserve: foodReserve(bot), offhand: off ? { name: off.name, count: off.count, ...offhandDecision(bot) } : { name: null, purpose: '空' },
                     goal: agent.self_prompter?.prompt || '', currentAction: agent.actions?.currentActionLabel || '',
                     taskCommit: { current: agent.actions?.executing ? { label: agent.actions.currentActionLabel } : null },
-                    inventory: inv };
+                    inventory: inv,
+                    survivalExecutorWired: !!resolveSurvivalExecutor(agent),
+                    survivalModesActive: evaluateSurvivalModes(snapshotFromBot(bot,
+                        { nightMustShelter: nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter,
+                          extra: { offhandMismatch: (() => { const d = offhandDecision(bot);
+                              return !!d && bot.inventory.slots[45]?.name !== d.name; })() } }))
+                        .map(m => m.id) };
                 bot.museGoal = `Muse 全成就挑戰｜${state.goal || state.currentAction || '生存推進'}`;
                 bot.museOffhand = state.offhand;
                 fs.writeFileSync(path.join(dir, 'state.json.tmp'), JSON.stringify(state));

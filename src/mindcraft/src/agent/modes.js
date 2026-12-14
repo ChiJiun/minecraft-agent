@@ -3,6 +3,32 @@ import * as world from './library/world.js';
 import * as mc from '../utils/mcdata.js';
 import settings from './settings.js'
 import convoManager from './conversation.js';
+import { SURVIVAL_MODES, dispatchSurvivalSkill, resolveSurvivalExecutor, snapshotFromBot } from './commands/survival.js';
+
+// Survival reflexes (bot.js modes/offhand/anti-circle) in priority order.
+// Names are surv_* to avoid colliding with the stock modes above; each is
+// inert (update returns immediately) until a survival executor is
+// injected via setSurvivalExecutor -- it never fakes execution. When an
+// executor is wired, disable overlapping stock modes (self_preservation,
+// cowardice, self_defense, unstuck) with !setMode to avoid double reflexes.
+const survival_modes_list = SURVIVAL_MODES.map(m => ({
+    name: m.name,
+    description: m.description,
+    interrupts: m.interrupts,
+    on: m.on,
+    active: false,
+    update: async function (agent) {
+        const executor = resolveSurvivalExecutor(agent);
+        if (!executor) return; // not wired: registered, not executed
+        const snapshot = snapshotFromBot(agent.bot);
+        if (!m.when(snapshot)) return;
+        execute(this, agent, async () => {
+            const r = await dispatchSurvivalSkill(m.skillId, executor,
+                { agent, snapshotBefore: snapshot, getSnapshot: () => snapshotFromBot(agent.bot) });
+            say(agent, `survival mode ${m.id}: ${r.status}`);
+        });
+    }
+}));
 
 async function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
@@ -22,6 +48,7 @@ async function say(agent, message) {
 // while update functions are async, they should *not* be awaited longer than ~100ms as it will block the update loop
 // to perform longer actions, use the execute function which won't block the update loop
 const modes_list = [
+    ...survival_modes_list,
     {
         name: 'self_preservation',
         description: 'Respond to drowning, burning, and damage at low health. Interrupts all actions.',

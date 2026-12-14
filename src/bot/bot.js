@@ -5,23 +5,27 @@ const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
 const { mineflayer: viewer } = require('prismarine-viewer')
 const Vec3 = require('vec3')
 
-const bot = mineflayer.createBot({
+// MINDCRAFT_EMBEDDED_V1: Mindcraft Agent creates the bot; this runtime
+// attaches to the same instance as the survival executor (commands/modes
+// dispatch into PLAN_TASKS). Standalone mode unchanged.
+const EMBEDDED = process.env.MUSE_EMBEDDED === '1' && !!globalThis.__museBot
+const bot = EMBEDDED ? globalThis.__museBot : mineflayer.createBot({
   host: process.env.MC_HOST || '127.0.0.1', port: Number(process.env.MC_PORT || 25565), username: process.env.MC_USERNAME || process.env.BOT_NAME || 'muse', version: process.env.MC_VERSION || '1.21.4', auth: process.env.MC_AUTH || 'offline'
 })
-bot.loadPlugin(pathfinder)
+if (!bot.pathfinder) bot.loadPlugin(pathfinder)
 // ===== 技能包整合 2026-12-13（pin 版本、授權見 imported-skills.md）=====
 // mineflayer-armor-manager@2.0.1 MIT：撿到盔甲自動穿戴升級
 // mineflayer-tool@1.2.0 MIT：依方塊/附魔選最佳工具
 // mineflayer-collectblock@1.6.0 MIT：礦脈整串採集、背包滿存箱
 // mineflayer-pvp@1.3.2 MIT：追擊走位、攻擊冷卻、盾擋 creeper
 // minecrafthawkeye@1.3.9 ISC：弓/弩拋物線瞄準
-for (const [name, load] of [
-  ['armor-manager', () => bot.loadPlugin(require('mineflayer-armor-manager'))],
-  ['tool', () => bot.loadPlugin(require('mineflayer-tool').plugin)],
-  ['collectblock', () => bot.loadPlugin(require('mineflayer-collectblock').plugin)],
-  ['pvp', () => bot.loadPlugin(require('mineflayer-pvp').plugin)],
-  ['hawkeye', () => bot.loadPlugin(require('minecrafthawkeye').default)]
-]) { try { load() } catch (e) { console.log('[技能包載入失敗]', name, e.message) } }
+for (const [name, present, load] of [
+  ['armor-manager', () => !!bot.armorManager, () => bot.loadPlugin(require('mineflayer-armor-manager'))],
+  ['tool', () => !!bot.tool, () => bot.loadPlugin(require('mineflayer-tool').plugin)],
+  ['collectblock', () => !!bot.collectBlock, () => bot.loadPlugin(require('mineflayer-collectblock').plugin)],
+  ['pvp', () => !!bot.pvp, () => bot.loadPlugin(require('mineflayer-pvp').plugin)],
+  ['hawkeye', () => !!bot.hawkEye, () => bot.loadPlugin(require('minecrafthawkeye').default)]
+]) { try { if (!present()) load() } catch (e) { console.log('[技能包載入失敗]', name, e.message) } }
 
 // 採納緊急計畫插隊：低優先任務的 sleep 檢查中斷旗標，拋政策取消（不計失敗/熔斷）
 let currentSkill = ''
@@ -5089,6 +5093,7 @@ async function mainLoop () {
   while (true) {
     try {
       if (bot.health <= 0) { await sleep(3000); continue }
+      if (globalThis.__externalTaskPending) { await sleep(400); continue } // MINDCRAFT_EMBEDDED_V1: Mindcraft command 執行中,autopilot 讓位單一執行槽
       if (waterReflexBusy || reflexBusy) { await sleep(500); continue } // 自救/戰鬥反射進行中,主迴圈不搶控制(審計0225死亡#15:避開溺屍後mineCoal立刻覆蓋逃跑)
       if (reflexPending) { log('[事件匯流排] 任務邊界處理pending反射', reflexPending); reflexPending = null }
       if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) { await escapeWater(); continue } // 溺斃修復:主迴圈亦先自救
@@ -5335,7 +5340,7 @@ async function mainLoop () {
   }
 }
 
-bot.once('spawn', () => {
+function onSpawnInit () {
   viewer(bot, { port: Number(process.env.VIEWER_PORT || 3007), firstPerson: true, viewDistance: 5 })
   const movements = new Movements(bot)
   movements.canDig = false // 禁止 pathfinder 挖穿庇護所/地形；脫困用 escapeIfEnclosed 手動挖
@@ -5371,7 +5376,8 @@ bot.once('spawn', () => {
     log('[區塊載入完成]', posStr())
     mainLoop()
   })()
-})
+}
+if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn', onSpawnInit)
 
 bot.on('death', () => {
   memory.metrics.deaths++; writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
@@ -5409,7 +5415,7 @@ bot.on('chat', (user, msg) => {
 let lastPhysicsAt = Date.now()
 let watchdogArmed = false
 bot.on('physicsTick', () => { lastPhysicsAt = Date.now() })
-bot.once('spawn', () => { watchdogArmed = true; lastPhysicsAt = Date.now() })
+if (EMBEDDED && bot.entity) { watchdogArmed = true; lastPhysicsAt = Date.now() } else bot.once('spawn', () => { watchdogArmed = true; lastPhysicsAt = Date.now() })
 let vehicleSince = 0
 setInterval(() => {
   if (!watchdogArmed) return
@@ -5432,3 +5438,24 @@ setInterval(() => {
 bot.on('kicked', r => { recordEvent('kicked', { reason: String(r).slice(0, 120) }, true); log('被踢出：', r) })
 bot.on('error', e => log('錯誤：', e.message))
 bot.on('end', () => { log('連線結束，交給 systemd 重啟'); process.exit(1) })
+
+// MINDCRAFT_EMBEDDED_V1 executor: Mindcraft commands/modes dispatch here.
+// Reflex skills bypass the queue (runtime interrupt flags stop the current
+// skill's sleep); normal skills wait for the autopilot task boundary and
+// hold __externalTaskPending so mainLoop yields the single execution slot.
+const REFLEX_SKILLS = new Set(['fleeOrFight', 'escapeWater', 'eat', 'nightShelter', 'sealShelter', 'sleep', 'unstuck'])
+async function dispatchSurvival (id, args = {}) {
+  const n = args && typeof args === 'object' ? (args.count ?? args.n) : args
+  if (id === 'fleeOrFight') return fleeOrFight()
+  const fn = PLAN_TASKS[id]
+  if (!fn) return false
+  if (REFLEX_SKILLS.has(id)) return fn(Number(n) || undefined)
+  globalThis.__externalTaskPending = true
+  try {
+    const t0 = Date.now()
+    while (currentSkill && Date.now() - t0 < 180000) await sleep(400)
+    log('[Mindcraft] command dispatch', id, 'count=', n ?? 'default')
+    return await fn(Number(n) || undefined)
+  } finally { globalThis.__externalTaskPending = false }
+}
+module.exports = { bot, PLAN_TASKS, SKILLS, dispatchSurvival, embedded: EMBEDDED, framework: EMBEDDED ? 'mindcraft' : 'standalone', currentSkill: () => currentSkill }
