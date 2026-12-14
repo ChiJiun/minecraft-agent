@@ -1,0 +1,13 @@
+[Unit]
+Description=Muse Minecraft vision watcher
+After=mc-bot.service
+
+[Service]
+User=<user>
+WorkingDirectory=/srv/minecraft/bot/vision
+ExecStart=/opt/node/bin/node /srv/minecraft/bot/vision/vision-watcher.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

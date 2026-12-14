@@ -1,0 +1,2 @@
+// coder-skill {"id":"inventoryReport","requires":"無","provides":"背包摘要回報"}
+const inv = await api.invSummary(); const p = await api.pos(); console.log('inv keys', Object.keys(inv).length); return { skill: { id: 'inventoryReport', requires: '無', provides: '背包摘要回報' }, inv, p, hp: await api.hp() }

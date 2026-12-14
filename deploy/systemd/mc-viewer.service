@@ -1,0 +1,14 @@
+[Unit]
+Description=Muse Minecraft livestream front (static/HLS/danmaku/status cache, proxy to bot viewer)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/minecraft/viewer
+Environment=PATH=/opt/node/bin:/usr/bin:/bin
+ExecStart=/opt/node/bin/node /srv/minecraft/viewer/front.js
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

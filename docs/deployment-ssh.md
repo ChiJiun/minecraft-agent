@@ -34,6 +34,21 @@ MC_PORT=25565
 VIEWER_PORT=3007
 ```
 
+## 互動模式（狀態回傳 / 任務佇列 / 直播彈幕）
+
+- **規劃**：Muse planner 讀 bot 回傳的 `state.json`（座標、hp/food、背包、佇列、
+  小目標承諾、威脅、夜間風險），經 SSH 寫入 `plan-queue.json`；
+  bot 拾取執行，結果寫 `plan-result.json`。同時只有一個 active 小目標，
+  緊急中斷後 checkpoint 恢復，planner 不覆蓋進行中任務。
+- **審計**：Muse 定期經 SSH 讀 log、截圖直播畫面，發現問題就修並部署，
+  部署走 deploy-guard（見下），修好就上、不等批次。
+- **彈幕**：觀眾留言進 viewer 佇列，Muse reviewer 以 FIFO 依序回覆
+  （回覆≠採納）；採納的白名單簡單任務經 `adopted-queue.json` 直注 bot，
+  複雜建議非同步送 planner，不阻塞下一則回覆。留言永遠不能直接控制 bot。
+- **直播**：viewer 是唯一對外入口（第一/三人稱、HUD、彈幕、流量上限）；
+  Paper、bot 內部 port 只聽 localhost，不公開。
+- 完整複製步驟見 [replication.md](replication.md)。
+
 ## deploy-guard 流程
 
 部署一律走守門腳本，不手打 restart：

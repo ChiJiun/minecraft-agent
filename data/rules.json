@@ -1,0 +1,383 @@
+{
+  "method": "WALL-E/WALL-EVE rule learning: predict -> compare actual -> induce/refine/prune rules",
+  "pruning": "Keep <=20 rules; merge duplicates; drop rules with 0 hits for 7 days (maximum-coverage style, WALL-EVE)",
+  "rules": [
+    {
+      "id": "R1-no-pickaxe-no-mine",
+      "condition": "no pickaxe in inventory",
+      "prediction": "mineStone/staircase/smelting chain fails",
+      "actualEvidence": "restored 2026-12-13T16:05Z after accidental <=20 slice dropped it; original hits2",
+      "rule": "Never queue mining/smelting chain until a pickaxe is verified in inventory; fix crafting first",
+      "action": "craftChain/gatherWood first, verify pickaxe delta",
+      "hits": 2,
+      "source": "restored by hook planner"
+    },
+    {
+      "action": "nightShelter internal queue; at dawn explore/escape to surface first, then bed/food",
+      "actualEvidence": "2026-12-13 11:10-11:11 log: goto (-66,72,948) No path, breaker cooldown, repeated goal switching bed/creeper",
+      "condition": "pos.y <= 45 underground and bed is on surface far away",
+      "hits": 4,
+      "id": "R2-underground-bed-unreachable",
+      "prediction": "goto bed / sleep will fail with No path to the goal",
+      "rule": "Underground at night: shelter in place, do not queue sleep/goto-bed until a surface route exists",
+      "source": "WALL-E prediction-vs-actual conflict; DEPS explainer"
+    },
+    {
+      "action": "Skip tasks whose requires are unmet; queue the prerequisite-gathering task instead",
+      "actualEvidence": "2026-12-13 11:04: huntFood, cookFood, getWoolBed all failed in <1s underground; 11:08 smeltIron 0s fail | 2026-12-13T12:18:54Z plan-1949 hunt/cook instant fail, no animals/raw meat/furnace in inventory at surface hp18 | 2026-12-13T17:21Z cook/craftTorches fail no meat/coal inv-verified",
+      "condition": "task precondition missing (no animals, no raw meat, no wool, no raw iron)",
+      "hits": 6,
+      "id": "R3-precondition-check",
+      "prediction": "huntFood/cookFood/getWoolBed/smeltIron fail instantly (0s)",
+      "rule": "Planner must check state.json inventory/nearbyEntities against task requires before queueing",
+      "source": "DEPS Describe/Explain; GITM subgoal preconditions"
+    },
+    {
+      "action": "dawn chain: surface -> huntFood -> cookFood -> eat -> craftChain -> mine",
+      "actualEvidence": "2026-12-13 11:11 state: hp9.5 food14, inventory has no food, goal thrashing near creepers",
+      "condition": "hp < 12 and food < 15 and no edible item in inventory",
+      "hits": 2,
+      "id": "R4-low-hp-no-food-no-mine",
+      "prediction": "mining/exploring risks death; hp will not regenerate (needs food >= 18)",
+      "rule": "Survival first: shelter at night, hunt/cook at dawn before mining",
+      "source": "JARVIS-1 memory of death causes; mastery rules"
+    },
+    {
+      "action": "After craftChain, read state.json inventory; if no pickaxe, move to surface/table and retry once, then switch subgoal",
+      "actualEvidence": "craftChain consecutive failures=4 by 11:09, breaker cooldown; earlier wooden/stone pickaxe output verification failures | 2026-12-13T15:03:34Z+15:04:26Z craftChain ok inv-delta0 (seeds6 wooden_pickaxe dirt planks15 stick10, no cobble/stone tool/furnace) | 2026-12-13T15:35-15:38Z eat ok x3 food/hp delta0 (food17 hp4.7), collectDrops ok delta0; ok flag != food gained | 15:39:31Z organizeInventory discarded rotten_flesh x2 (collected food) at hp4.7 food17 no other food; eat had not consumed it | 2026-12-13T16:21Z plan1620 unstuck ok pos-delta0.4 gather log-delta0 leaf No-path hunt breaker-skip food-delta0 canopy hp9 food16 minNight4.2; seal-hold queued",
+      "condition": "craftChain reports success/failure inconsistently",
+      "hits": 11,
+      "id": "R5-craft-output-verify",
+      "prediction": "pickaxe may not enter inventory if crafting window not closed properly",
+      "rule": "Verify crafted item delta in inventory, not task return value; on repeat failure change method/location; never queue organizeInventory before eat verified when rotten_flesh is only food (discardJunk drops it)",
+      "source": "Voyager critic + WALL-E rule refinement"
+    },
+    {
+      "id": "R6-hunt-surface-animals",
+      "condition": "pos.y < 60 or no passive animals in nearbyEntities",
+      "prediction": "huntFood and cookFood will fail even at dawn",
+      "actualEvidence": "2026-12-13 11:22 dawn plan at y47-56: huntFood ok=false, cookFood ok=false, eat ok=true but food 14->13; 2026-12-13 11:24-11:28 surface hunt chicken/cow/sheep succeeded x4, cookFood succeeded, hp9.5->20 | 2026-12-13T12:18:54Z plan-1949 hunt/cook instant fail, no animals/raw meat/furnace in inventory at surface hp18 | 2026-12-13T15:38:25Z huntFood 0s fail at shelter surface, no passive animals nearby, hp4.7 food17 | 2026-12-13T15:55:26Z dawn hp3.67 hunt instant-fail x2 no animals + explore drift, plan1555 returnBase/chest | 2026-12-13T16:14Z dawn autonomous hunt sheep47.3 unreachable breaker60s before surface/scan, hp11 food17 underground escape | 2026-12-13T16:16:32Z plan1615 scan ok but huntFood 64blk no animal breaker3 to16:19:33Z, surface frame161718 no animal, hp11 food17 food delta0; escape ok=false yet surface reached (verify pos/frame not ok flag) | 2026-12-13T16:21Z plan1620 unstuck ok pos-delta0.4 gather log-delta0 leaf No-path hunt breaker-skip food-delta0 canopy hp9 food16 minNight4.2; seal-hold queued | 2026-12-13T16:54:05Z dawn autonomous hunt chicken40.6 unreachable breaker180s, explore No-path high cobble platform y79 hp9 food16 frame165425 no animal | 2026-12-13T18:38-18:42Z ocean plan1838/1840 all fail policy-cancel/no animals/no surface coal frame184204",
+      "rule": "Queue explore/escape to surface and confirm animals nearby before huntFood chain",
+      "action": "explore -> check state nearbyEntities for pig/cow/sheep/chicken -> huntFood -> cookFood -> eat",
+      "hits": 17,
+      "source": "WALL-E prediction conflict, induced 2026-12-13 critic round"
+    },
+    {
+      "id": "R7-trigger-staleness-check",
+      "condition": "planner-trigger damage/low_hp but current state hp>=18 and food>=15",
+      "prediction": "emergency food chain unnecessary; bot reflex/autonomous queue already recovered",
+      "actualEvidence": "2026-12-13 trigger hp9.5 at 11:22:45Z spawn, state 11:28 hp20 food18 after hunt/cook/eat",
+      "rule": "Always compare trigger hp/at against current state before queueing emergency chain; if recovered proceed to next milestone",
+      "action": "ack trigger, queue milestone chain (iron) instead of hunt/cook/eat",
+      "hits": 1,
+      "source": "WALL-E prediction conflict, induced 2026-12-13 planner round"
+    },
+    {
+      "id": "R8-staircase-completion-not-iron",
+      "condition": "staircaseMine completes or stone_pickaxe durability<30 before mining",
+      "prediction": "completion may yield only coal/cobblestone, no raw_iron; low-durability pickaxe breaks mid-descent; goto-surface may No path",
+      "actualEvidence": "2026-12-13 11:29:41 staircaseMine complete y49 coal4->13 raw_iron0, stone_pickaxe gone, goto (-174,65,1051) No path, stuck y54 dusk",
+      "rule": "Verify raw_iron inventory delta not task completion; craft spare stone_pickaxe before staircaseMine when durability<30; do not queue smeltIron/craftIronGear until raw_iron verified or as conditional tail",
+      "action": "craftChain -> verify stone_pickaxe -> staircaseMine -> check raw_iron delta -> smelt/craft",
+      "hits": 2,
+      "source": "WALL-E prediction conflict + Voyager critic, induced 2026-12-13 planner round"
+    },
+    {
+      "id": "R9-night-head-truncates-plan",
+      "condition": "dusk/night and plan head task not in sleep/cookFood/eat/organizeInventory",
+      "prediction": "head night_deferred and rest of plan dropped, not postponed",
+      "actualEvidence": "oldown180s; nightShelter then succeeded sheltered=true hp20 | 2026-12-13T16:04:58Z plan1605 all ok then autonomous nightShelter/staircaseMine/cookFood dug y82->74 hp11 food17 no torch; planner night gate does not stop autonomous underground work, requeue night-allowed seal hold and verify pos/hp/threat | 2026-12-13T16:14Z dawn autonomous hunt sheep47.3 unreachable breaker60s before surface/scan, hp11 food17 underground escape | 2026-12-13T16:21Z plan1620 unstuck ok pos-delta0.4 gather log-delta0 leaf No-path hunt breaker-skip food-delta0 canopy hp9 food16 minNight4.2; seal-hold queued | 2026-12-13T17:19:29Z plan1713 returnBase path-timeout fail, others ok hp20; plan1716 long chain minToNight5.8 follow-on night-allowed head queued | 2026-12-13T17:26:51Z plan1727 scan/organize/collectDrops all night_deferred despite skill-ref night-allowed list; reflex holds, do not requeue filler at night | 2026-12-13T17:28Z plan1727 scan/organize/collectDrops x2 all night_deferred; bot.js:712 night-allowed only sleep/cookFood/eat/placeTorch/nightShelter/sealShelter/equipArmor/discardJunk/craftTorches/escapeWater | 2026-12-13T17:45Z plan1737 mineCoal/craftTorches verify-fail across nightfall, mineIron/smelt/gear night_deferred dropped, equipArmor ok; dawn reissue adjacent-ore chain",
+      "rule": "At night queue ONLY bot.js night-allowed: sleep/cookFood/eat/placeTorch/nightShelter/sealShelter/equipArmor/discardJunk/craftTorches/escapeWater (scan/organize/collectDrops/returnBase are night_deferred despite stale skill-ref); day chain must fit minutesToNight",
+      "action": "Night underground sheltered: nightShelter (nightWork digging); dawn replan surface->mineCoal->craftTorches->hunt/cook->iron",
+      "hits": 14,
+      "source": "WALL-E prediction conflict, induced 2026-12-13 planner round"
+    },
+    {
+      "id": "R10-cook-smelt-needs-furnace-verified",
+      "condition": "cookFood/smeltIron queued but no furnace in inventory and none in nearbyBlocks",
+      "prediction": "task fails validation instantly even with raw food/iron + fuel present",
+      "actualEvidence": "2026-12-13 11:33 night plan cookFood ok=false (breaker: validation failed, y52, mutton2 coal13, no furnace); furnace only crafted 11:43 dawn craftChain; smeltGeneric code requires has(furnace) in inventory | 2026-12-13T12:18:54Z plan-1949 hunt/cook instant fail, no animals/raw meat/furnace in inventory at surface hp18 | 2026-12-13T13:24:27Z cookFood ok=true 0s but porkchop/beef still raw, cooked_chicken unchanged (furnace not adjacent/no fuel false success) | 2026-12-13T17:21Z cook/craftTorches fail no meat/coal inv-verified",
+      "rule": "Verify furnace placed adjacent + fuel before cookFood/smeltIron; cookFood ok=true in 0s with no cooked delta is false success (R5), requeue only at furnace location with fuel",
+      "action": "craftChain -> verify furnace -> cookFood/smeltIron",
+      "hits": 4,
+      "source": "WALL-E prediction conflict, induced 2026-12-13 dawn planner round"
+    },
+    {
+      "id": "R11-staircase-cave-mob-exposure",
+      "condition": "staircaseMine at y<=40 near open cave/mineshaft signs (rail/chest_minecart in nearbyEntities, hostiles within 24, creeper avoidance at start) without armor/shield",
+      "prediction": "strip-mining exposes bot to mob attack; hp can crash 20->0 in ~30s while mining; iron_ore dig may timeout yielding only coal",
+      "actualEvidence": "2026-12-13 11:45-11:47 plan dawn-iron: iron_ore dig timeout, coal strip-mine east to (-150,35,1061), hp20 11:47:15 -> 5.3 11:47:45 -> death 11:47:49, inventory lost, staircaseMine 0/2 success",
+      "rule": "Do not queue staircaseMine into cave/mineshaft areas without armor/shield + cooked food>=3 + threat none; adjacent iron_ore does not make it safe",
+      "action": "Surface hunt/cook + stone tools first; staircaseMine only with food reserve, full hp, no hostiles/mineshaft signs; verify raw_iron delta R8",
+      "hits": 1,
+      "source": "WALL-E prediction conflict, induced 2026-12-13 death critic"
+    },
+    {
+      "id": "R12-dawn-exit-plan-pickup-latency",
+      "condition": "dawn shelter exit underground y<60, hostiles/water within 24, threat low",
+      "prediction": "hp>=15 safe exit",
+      "actualEvidence": "2026-12-13T15:27-15:28Z skeleton23.6->1.4 arrows into sheltered pit hp20->5.3->death#8 respawn empty; plan2326 tasks ok but prediction hp>=18 FAILED | 2026-12-13 dawn seal held hp20 to dawn but autonomous gather/explore drifted (0.6,71,824)->(-19.7,76,816) shaded skeleton2.0 hp20->4.7 by15:35Z; planner reading delay ~70s missed dawn boundary | 2026-12-13T15:55:26Z dawn hp3.67 hunt instant-fail x2 no animals + explore drift, plan1555 returnBase/chest | 2026-12-13T16:14Z dawn autonomous hunt sheep47.3 unreachable breaker60s before surface/scan, hp11 food17 underground escape",
+      "rule": "Threat low != safe; queue dawn chain before first dawn task boundary (reading/frame delay counts); autonomous gather/explore drift can reach shaded skeleton, seal no-LOS when skeleton close+goto breaker; never predict hp from threat alone",
+      "action": "queue dawn chain pre-dawn/night-head; bot fix pending: damage source log + abort explore/hunt on rapid hp drop; night pit: sealShelter/full seal when hostile within 24blk, eat at hp<15, do not scan/organize exposed",
+      "hits": 6,
+      "addedAt": "2026-12-13T12:46:24Z"
+    },
+    {
+      "id": "R13-lowhp-no-mountain-explore",
+      "condition": "hp<6, empty inventory, food<18 (no regen), steep/high terrain y>90",
+      "prediction": "explore/gather fallback recovers",
+      "actualEvidence": "hp2.7->0.7 explore mountain, death 12:41:04Z (-207.3,136,930.4); breaker fallback explore moved 52-64 blocks repeatedly",
+      "rule": "hp<6: no explore/hunt into steep/high terrain; gather nearest low tree only, breaker fallback explore must be distance/height capped and abort on hp drop",
+      "action": "planner: gatherWood nearest only, no explore head when hp<6; bot fix pending",
+      "hits": 1,
+      "addedAt": "2026-12-13T12:46:24Z"
+    },
+    {
+      "id": "R14-breaker-blocks-recovery",
+      "condition": "after death, gather/craft/hunt/cook circuit_breaker counts persist",
+      "prediction": "recovery chain executes",
+      "actualEvidence": "plan-2038 and plan-2044 tasks mostly circuit_breaker instant fail incl. with spruce_log5 verified; eat ok=true no food | 2026-12-13T13:14:55Z plan-2115 craftChain head circuit_breaker though cooldown expired in ~10s at write time; autonomous craftChain 54s success after plan | plan-2154 all circuit_breaker incl head gatherWood cooldown not expired at pickup | 2026-12-13T14:13-14:21Z plans 2213/2217/2220 all failed: gather circuit_breaker despite cooldown expired (autonomous re-armed), head instant-fail collapsed chain, death#6 low-hp explore | 2026-12-13T16:14Z dawn autonomous hunt sheep47.3 unreachable breaker60s before surface/scan, hp11 food17 underground escape | 2026-12-13T16:18:49Z plan1618 returnBase/collectSeeds No-path instant-fail filler did not burn hunt breaker cooldown, hunt circuit_breaker, hp9 food16 stuck(26.5,74,810.5); filler must be long/successful or wait past cooldownUntil | 2026-12-13T16:21Z plan1620 unstuck ok pos-delta0.4 gather log-delta0 leaf No-path hunt breaker-skip food-delta0 canopy hp9 food16 minNight4.2; seal-hold queued",
+      "rule": "Check failureBreaker cooldownUntil before writing chain; head task cooldown must already be expired >60s at write time, else expect circuit_breaker at pickup; verify by inventory delta not ok flags (R5)",
+      "action": "planner reads breaker state; bot fix pending: reset/soften breakers on death respawn",
+      "hits": 10,
+      "addedAt": "2026-12-13T12:46:24Z"
+    },
+    {
+      "id": "R15-craft-needs-flat-mine-needs-pickaxe",
+      "condition": "steep slope/no flat ground to place crafting_table, or mineStone queued with no pickaxe in inventory",
+      "prediction": "craftChain loops explore/unstuck goto No path ~77s and fails; hand-mining stone ~9.5s/block yields zero cobblestone",
+      "actualEvidence": "2026-12-13T12:55-12:58Z rerun plan-2044 at (-43.5,72,912.5): craftChain fail 77s table no flat ground, explore No path x3, mineStone hand-dig stone inv unchanged dirt5 stick8 table1 planks12 | 2026-12-13T13:04:33Z returnBase instant fail 19ms at spawn (-43.5,64,912.5), craft/mine night_deferred after old-plan hand-dig delay + restart into night | 2026-12-13T14:00-14:03Z returnBase SUCCEEDED twice (69s from (-23.7,63,777) to base (-26,84,902); rerun after other-agent restart 14:02:38Z also ok) - instant-fail not deterministic, depends on path/chunk state | 2026-12-13T14:56Z dawn respawn slope (-2.3,69.2,825): mineStone goto(-6,67,826) path timeout, descent>4 abort cobble0 despite wooden_pickaxe; craftChain goto crafting_table(-2,71,823) ~3blk timeout fail; stone under grass (-2,66,826) aim blocked by grass_block | 2026-12-13T14:58:43-15:01Z plan-2258 collectSeeds aim loop short_grass(-5,71,822) crosshair dirt/grass_block(-5,69,823) pos static seeds0 >2min, superseded by unstuck-head plan-2301; do not use collectSeeds as breaker-cooldown filler at this slope/pit | 2026-12-13T15:03:23Z+15:04:10Z mineStone instant-cancel dusk-return-bed priority x2 cobble0 breaker60s; night straight-down shaft dig stone/dirt drops not in inv (dirt10 cobble0) frame dark no torch lava y49",
+      "rule": "Move to known flat base/table location (returnBase) before craftChain; never queue mineStone until pickaxe verified (extends R1); returnBase instant-fail check memory.base/chunk-load before relying on it, and account old-plan execution time in minutesToNight (R9/R12) ; on slope, table/stone a few blocks away can still be goto-unreachable (y-diff/grass cover): retry mineStone aim once, if 2nd fail explore to exposed cliff stone instead of repeating craftChain with cobble0 Do not schedule mineStone at dusk (cancel counts as failure/breaker); night shaft: collectDrops+sealShelter hold, mine at dawn.",
+      "action": "returnBase -> craftChain -> verify wooden_pickaxe delta (R5) -> mineStone(12) -> craftChain",
+      "hits": 8,
+      "source": "WALL-E prediction conflict, planner round 2026-12-13T12:59Z"
+    },
+    {
+      "id": "R16-lowhp-deadlock-returnbase",
+      "condition": "hp<6, food<18 (no regen), empty inventory, no reachable tree/animal nearby, gatherWood breaker + explore low-hp cancelled loop",
+      "prediction": "autonomous queue deadlocks in place (gather fail -> explore cancelled -> repeat), hp never recovers",
+      "actualEvidence": "2026-12-13T13:55-14:00Z hp3.35 food17 dirt8 at (-23.7,63,777) water edge, oak y77-79 cliff, loop every ~7s; plan returnBase->huntFood->eat: returnBase ok 69s to base, hunt instant fail, eat ok no-food false success, autonomous gather then birch_log+1 at base | 2026-12-13T14:13-14:21Z plans 2213/2217/2220 all failed: gather circuit_breaker despite cooldown expired (autonomous re-armed), head instant-fail collapsed chain, death#6 low-hp explore",
+      "rule": "Low-hp deadlock: queue returnBase to known base (trees/table) instead of gather/explore/hunt in place; exclude breaker tasks (taskFailures>=2) from plan; verify log/food delta not eat/hunt ok flags",
+      "action": "returnBase -> (autonomous gather/craft at base) -> huntFood only with animals confirmed -> cookFood at furnace R10",
+      "hits": 3,
+      "addedAt": "2026-12-13T14:04:15Z",
+      "source": "WALL-E prediction conflict, planner round 2026-12-13T14:00Z"
+    },
+    {
+      "id": "R17-lowhp-explore-drift-plan-latency",
+      "condition": "hp<6 food<18 and autonomous explore continues (even capped 20blk), or plan written for pre-death context picked up after respawn",
+      "prediction": "explore drift to mountain/fall/hostile kills at hp2.35; stale plan executes in wrong context and fails",
+      "actualEvidence": "2026-12-13 plan1600 arrived16:00:13 not picked up >1min, autonomous gatherWood canopy leaf/goto failures while hp11 food17; plan1558 hunt/eat success hp3.67->11 | 2026-12-13T17:58-18:02Z plan1757 mineCoal ok 185s drift (25,69,850)->(-36,63,764) ~90blk to water edge, adjacent iron(22,65,853) precondition stale, mineIron/smelt/gear/hunt all fail coal3 torch16 adv6/105",
+      "rule": "hp<6: planner must not rely on autonomous explore; queue only short confirmed-target chains (animal <15blk verified) or nightShelter/returnBase; assume plan pickup latency 20s+ and context may invalidate (death/dusk) - re-check state before writing, keep chains short at low hp; bot fix pending: disable explore when hp<6 or food<18, record damage source, drop stale plan on death; restart mid-plan = plan void, replan from fresh state, do not assume queue persists; head-task drift: if first task takes >3min or displaces >30blk, re-verify ore/animal adjacency before chained tasks, do not assume start-of-plan nearbyBlocks still hold",
+      "action": "low-hp: huntFood only confirmed nearby -> eat -> returnBase/nightShelter; never explore/gather/mine chains",
+      "hits": 8,
+      "addedAt": "2026-12-13T14:23:24Z",
+      "source": "WALL-E prediction conflict, planner round 2026-12-13T14:13Z"
+    },
+    {
+      "id": "R18-water-no-exposed-stone",
+      "condition": "bot in/near water (nearbyBlocks.water adjacent, frame shows sea/seagrass) and mineStone logs no exposed stone",
+      "prediction": "mineStone degenerates into repeated explore/cliff-avoid loops, cobblestone delta=0, daylight burned",
+      "actualEvidence": "2026-12-13T14:39-14:42Z plan-2239 mineStone(12): repeated no-exposed-stone -> explore 27blk loops (55,62,739)->(-14,62,692), cobble stayed 2, hp12.97 food17, frame-144034Z sea/seagrass, cod nearby, minToNight 7.2->2.8 | 2026-12-13T14:44:48Z plan-2239 done mine fail/craft ok inv-delta0/hunt+cook instant fail cobble2; blocks43 escapeWater fail 23s moved -25.7->-1.8 still water frame sea/seagrass dusk hp12.97; autonomous mineStone re-fail breaker60s | 2026-12-13T18:38-18:42Z ocean plan1838/1840 all fail policy-cancel/no animals/no surface coal frame184204",
+      "rule": "In water/coast with no exposed stone, do not queue mineStone head; escapeWater/return to land first, verify dry land + stone/cliff nearby, then mineStone->craftChain",
+      "action": "escapeWater (approved skill if present) or explore to land -> verify pos dry -> mineStone(12)->craftChain->huntFood only if animals verified R6",
+      "hits": 5,
+      "source": "WALL-E prediction conflict + visual frame, hook planner 2026-12-13"
+    },
+    {
+      "id": "R19-nightshelter-noblock-loop",
+      "condition": "night, empty inventory no placeable blocks, sheltered=false enclosed<17",
+      "prediction": "nightShelter retries every ~3.7s despite 180s breaker, attempts inflate ~16/min, successRate collapses, hp still drops from hostiles",
+      "actualEvidence": "2026-12-13T14:25-14:33Z fails65+ placed0 enclosed3/17 hp18.83->12.97 inv sapling only attempts176->284 rate0.301->0.194; other agent deployed 20s backoff 14:31Z",
+      "rule": "Planner night empty-inv: queue night-allowed hold only, do not expect shelter success without blocks; verify backoff by attempts/min; dawn stage0 tools then food",
+      "action": "organizeInventory hold -> dawn gather/craft/mine -> hunt only animals verified",
+      "hits": 2,
+      "addedAt": "2026-12-13T14:43:45Z",
+      "source": "WALL-E prediction conflict, cron planner 2026-12-13T14:28Z"
+    },
+    {
+      "id": "R20-water-spawn-seal-no-face",
+      "condition": "in open water (y~59-62) at dusk/night, hp<15, no adjacent solid reference face OR on tree canopy/leaves elevated with no solid reference face adjacent",
+      "prediction": "sealShelter fails instantly (no reference face), escapeWater 0s verify-fail does not move bot; hp crashes to death within seconds",
+      "actualEvidence": ":15 deaths9 inv lost | 2026-12-13T17:06Z plan1705 returnBase to surface base at night empty-inv, stationary scan/organize filler while skeleton/spider/zombie closed 2-6blk, hp20->0 death2 17:06:49 deaths10; chestStore instant-fail from respawn | 2026-12-13T17:08Z canopy birch_leaves emergency-hole aborted, nightShelter fail x4 breaker180s empty inv, plan1707 chest/equip/eat vacuous-fail | 2026-12-13T17:09-17:12Z plan1709 returnBed/sleep/chestStore fail far anchors, skeleton ranged hp18.3->0 death12 empty inv, emergency-hole dig aim fail, frame171156 skeleton front; planner latency > survival window | 2026-12-13T17:13-17:15Z hostile zombie5.4 emergency-hole goto timeout sheltered=false, other-agent restarts, death17:15:40 empty inv, plan1713 prediction falsified | 2026-12-13T17:23:57Z sealShelter fail no reference face (10,71,859) breaker count2, reflex night-underground digging kept hp20 | 2026-12-13T18:04-18:07Z plan1805 escape/night/seal fail placeTorch ok, water-edge reflex dig loop sheltered=false hp20; danmaku staircase deferred night-gate/food<8 | 2026-12-13T18:08:42Z plan1806 escapeWater28s fail stationary in water oxygen2 hp20->0 drowned deaths14, seal/placeTorch/craftTorches empty-inv fail; escapeWater must verify oxygen/pos movement, abort to pillar/boat before hp crash | 2026-12-13T18:38-18:42Z ocean plan1838/1840 all fail policy-cancel/no animals/no surface coal frame184204",
+      "rule": "Night empty-inv: do not queue far returnBed/chestStore or stationary filler; move only to near anchor/dawn bridge, then stage0 gatherWood->craftChain verify pickaxe before food/iron; ranged hostile + dig-aim fail = flee reflection only, plan cannot save",
+      "action": "dusk: escapeWater verify dry-land pos before nightfall; night water: no seal chain, dawn stage0 rebuild after respawn",
+      "hits": 21,
+      "source": "WALL-E prediction-vs-actual conflict plan-2245; DEPS explain"
+    },
+    {
+      "id": "R-parallel-actions",
+      "condition": "waiting (smelt/cook/cooldown) or moving hungry or eating in water",
+      "prediction": "idle sleep/scan wastes time; eating stationary in water sinks/drowns",
+      "actualEvidence": "2026-12-14 parallel-actions expansion; deaths in water eating/stationary",
+      "rule": "Never idle-wait: fill smelt/cook/cooldown waits with side tasks; eat while moving or floating (hold jump); oxygen<=16 or head submerged escape to shore before eating; craft-window/bow/shield/attack/eat/dig are mutex (handUseBusy)",
+      "action": "productiveWait side tasks; eatIfNeeded preserves controls + float jump; planner reads state.parallelActions",
+      "hits": 1,
+      "source": "2026-12-14 user parallel-actions task"
+    },
+    {
+      "id": "R21-iron-chain-precondition-nightfall",
+      "condition": "mineIron/mineCoal yield 0 (no raw_iron/coal delta) then smeltIron/craftIronGear/craftTorches queued downstream, esp. near nightfall",
+      "prediction": "downstream tasks fail 0ms precondition-missing and burn breaker; repeating full chain unchanged fails again",
+      "actualEvidence": "2026-12-13 plan1914 19:19Z and plan1920 19:22Z both mineIron/mineCoal/smelt/craftGear/torches fail, inv no iron/coal; craftTorches breaker 180s",
+      "action": "nightfall: nightShelter>cookFood>eat first; dawn retry mineCoal>mineIron only, verify inventory delta before smeltIron/craftIronGear/craftTorches; third zero-delta escalate mine-task diagnosis"
+    },
+    {
+      "id": "R22-dusk-exposed-zombie-no-shield",
+      "condition": "minToNight<3, no shield/armor, huntFood/starterBase/getWoolBed exposed loop or hostile<=16",
+      "prediction": "zombie contact catches zigzag flee, hp20->0 in ~22s, full inventory loss",
+      "actualEvidence": "2026-12-13T19:43Z death17 zombie pillarOrFlee16blk then 1.2-3.6blk contact, drops cooked4/cobble94/stone tools/torch4 at(14.7,69,855)",
+      "rule": "At dusk minToNight<3 without shield/armor stop hunt/starter/wool loops; shelter/return-base before contact, ore only adjacent with pickaxe+escape; planner must not queue exposed chains into nightfall",
+      "action": "nightShelter/sealShelter or returnBase early; dawn stage0 rebuild, drops only daylight+tools+no hostile",
+      "hits": 1,
+      "source": "cron full death17 critic"
+    },
+    {
+      "id": "R23-water-shaft-shelter-boundary",
+      "condition": "nightShelter/seal in water column or enclosed shaft, escapeWater swim progress~0 repeated, urgent plan waiting boundary",
+      "prediction": "water reflex (oxygen20 false trigger) interrupts digging and plan boundary never reached; food drains stuck",
+      "actualEvidence": "2026-12-13T19:52-19:58Z pos(0.3,48-50,816.7) escapeWater progress -0.1..0.2 loop, dig aborted xN, plan1955 urgent arrived19:55:15 unexecuted >2.5min food19->15",
+      "rule": "Dawn water-shaft: pillarUp/escapeEnclosed/unstuck over repeated escapeWater swim to unreachable shore; urgent survival plan must preempt stuck dig loop or next planner escalates boundary diagnosis instead of requeueing",
+      "action": "escapeWater once > pillarUp > craftChain stage0; verify y-progress, if boundary blocked >2min record fail + escalate",
+      "hits": 1,
+      "source": "cron full dawn water-shaft critic"
+    },
+    {
+      "id": "R24-plan-pickup-staleness-mine-aim",
+      "condition": "normal plan waits >2min behind internal starter/hunt/explore queue, or mineCoal/mineIron target occluded/not exposed",
+      "prediction": "bot relocates, adjacent-ore premise expires, exposed-only mine fails in seconds; aim-occlusion dig loop burns ~100s for <=1 ore into dusk",
+      "actualEvidence": "2026-12-13 plan2014 arrived20:14:18 picked20:20:31 delay372s, iron y53 enclosed vs bot surface y66-68 mineIron fail4s; mineCoal coal+1 then 9x aim-miss on (34,66,832) stone occluding frame202258, fail105s, downstream policy-cancel | 2026-12-13T21:23:52Z plan2124 urgent escape/shelter not picked up by21:26:34, water reflex stuck hp4.5 night",
+      "rule": "Ore plans are perishable: if pickup delayed or bot moved >8 blocks from ore premise, re-verify exposed ore+line-of-sight before mine tasks; aim-miss x3 on same block = abort/reposition, never loop to dusk; urgent shelter preempts stale ore chain at minToNight<3",
+      "action": "dusk nightShelter/seal; dawn re-scan exposed iron/coal+animals, gatherWood planks for shield, verify delta before smelt/craftGear",
+      "hits": 3,
+      "source": "cron full dusk critic plan2014"
+    },
+    {
+      "id": "R25-breaker-aware-queueing",
+      "condition": "failureBreaker cooldown active for head task, or autonomous queue already running same task at plan write",
+      "prediction": "urgent plan pickup after autonomous failure breaker-skips gather/craft, downstream hunt/cook/eat precondition-fail, only scan succeeds",
+      "actualEvidence": "2026-12-13 plan2115 gatherWood/craftChain circuit_breaker, hunt no animals, cook/eat fail, scan ok 1/6; autonomous retry later birch_log1 hp10.5->8.5",
+      "rule": "Before writing plan read failureBreaker+currentSkill/queue; do not head-queue breaker-cooled or already-running tasks, lead with scan/explore/relocate or wait cooldown expiry, then gather>craft with logs-delta gate R21",
+      "action": "scanSurroundings/explore first, requeue gatherWood after cooldown from closer pos, craftChain only after logs>0",
+      "hits": 1,
+      "source": "cron full dawn stage0 critic plan2115"
+    },
+    {
+      "id": "R26-occluded-mine-false-success",
+      "condition": "mineStone/craftChain ok but cobble<target or no stone_pickaxe delta, Block-not-in-view repeated same block/bucket, esp. dusk",
+      "prediction": "requeueing mineStone same bucket loops aim-occlusion, craftChain spends scarce cobble on sword, night exposure/death",
+      "actualEvidence": "2026-12-13 plan2256 mineStone ok cobble2/16, stone_sword crafted no stone pickaxe, (35,52,905) not-in-view loop breaker2, deaths21; plan2304 seal 3/3 hp15.97",
+      "rule": "Critic by inventory delta not ok flag; dusk sealShelter instead of mine requeue; dawn unstuck/scan reposition, stone pickaxe verified before coal/iron R21"
+    },
+    {
+      "id": "R27-starterbase-boat-freeze-noninterruptible",
+      "condition": "currentSkill=starterBase >300s, pos frozen in boat/water, urgent plan not picked up, watchdog dismount vehicle stays true",
+      "prediction": "plan-queue writes alone cannot preempt; night exposure/drown risk, ore premise expires",
+      "actualEvidence": "2026-12-13 plan2315 23:14:40 + plan2325 23:24:04 both no pickup by23:25:24, starterBase626s frozen (54.4,62.1,903.5) hp15.97 idle10min",
+      "rule": "Do not requeue ore/hunt; escalate code fix: starterBase urgent-interruptible or hard timeout, dismount verify vehicle==null else attack boat/teleport-free unstuck, plan watch arrival log check",
+      "action": "escapeWater>nightShelter>sealShelter urgent once; hook/code-fix round owns bot.js patch+deploy-guard daytime-safe, planner no restart at night",
+      "hits": 1,
+      "source": "cron full idle-anomaly critic plan2315/2325"
+    },
+    {
+      "id": "R28-death-spiral-dusk-seal",
+      "condition": "deaths delta>=2 since last turn, inventory regressed to wood tier/no sword-armor, minutesToNight<4 or hostile<16",
+      "prediction": "gather/mine/hunt at dusk repeats death spiral and loses rebuilt tools",
+      "actualEvidence": "2026-12-14 deaths22->27 23:54-00:19, spawn zombie1.4 kill, inv wooden_pickaxe only; plan0023 sealed hp20 sheltered=true",
+      "rule": "Seal immediately nightShelter>sealShelter>organize; dawn mineStone first verify cobble>=3+stone_pickaxe delta before hunt/ore R21",
+      "action": "urgent seal plan, no downstream hunt/ore same plan",
+      "hits": 1,
+      "source": "cron full hostile_near critic deaths27"
+    },
+    {
+      "id": "R29-night-tunnel-hostile-resume-dig",
+      "condition": "night underground/tunnel mining, hostile <=8 (esp skeleton ranged) dig-abort repeated, hp falling",
+      "prediction": "resuming same-block dig after vigilance abort loops exposure, ranged mob kills before seal/flee; death28 hp10.8->0 in ~40s",
+      "actualEvidence": "2026-12-14T00:31Z skeleton3.1-3.7 stone(-3,55,822) abort x3 x3 loops, hp8.3/5.3/2.8/0 death28, plan0023 seal prediction failed",
+      "rule": "Hostile<=8 at night: stop mining for night, seal opening/flee perpendicular, never resume same dig target; planner queues nightShelter>sealShelter only, no staircaseMine/mineStone night chain; code-fix: night-tunnel vigilance must latch shelter mode not retry dig",
+      "action": "nightShelter>sealShelter>organizeInventory urgent; dawn stage0 stone_pickaxe delta gate",
+      "hits": 1,
+      "source": "cron full death28 critic plan0023"
+    },
+    {
+      "id": "R30-craftchain-furnace-grid-false-ok",
+      "condition": "craftChain ok but furnace/torch/charcoal delta0; log furnace grid cobblestone x5 top+mid sides bottom row empty, result empty x3",
+      "prediction": "requeue craftChain repeats planks/sticks/pickaxe, no furnace/torch, L0 gate stalls while ok-flag reports success",
+      "actualEvidence": "2026-12-14 plan0055 craftChain93s ok, furnace 0->0 after 3 grid validation fails, cobble69 logs3 planks12 stick9 stone_pickaxe2",
+      "rule": "Critic by inventory delta not craftChain ok; code-fix furnace recipe placement bottom row / recipe variant verify; planner do not requeue craftChain for furnace until fix, use existing furnace at starterBase site or mineCoal path",
+      "action": "hook/code-fix round owns bot.js furnace recipe patch+deploy-guard daytime; planner next relocate/seeds/fish for food, no hunt/explore repeat during breaker",
+      "hits": 1,
+      "source": "cron full dawn critic plan0055"
+    },
+    {
+      "id": "R31-night-seal-latch-no-water-exit",
+      "condition": "sealed night shelter ok, then autonomous goal exits to water/surface before dawn carrying full inventory",
+      "prediction": "hostile/water death loses entire L0 inventory, deaths+2 in 62s",
+      "actualEvidence": "2026-12-14 plan0143 seal01:45 hp18 deaths31; death32 water01:50:26 lost coal7 cobble103 furnace torch13; death33 skeleton01:51:28",
+      "rule": "Planner: after night seal, dawn L0/B1 only, never night collectDrops/corpse-run in water empty-inv; code-fix: shelter latch till dawn, block night water goto",
+      "action": "dawn gatherWood>craftChain>mineStone>craftChain>mineCoal>craftTorches; verify stone_pickaxe delta",
+      "hits": 1,
+      "source": "cron full death33 critic plan0143"
+    },
+    {
+      "id": "R32-craftchain-no-stonepick-upgrade",
+      "condition": "stone_pickaxe broken/gone but wooden_pickaxe present, cobble>=3 stick>=2, planner queues craftChain to restore stone pick",
+      "prediction": "ensureBasics treats wooden_pickaxe as pickaxe-satisfied, crafts torches/other instead, stone_pickaxe delta0 while ok-flag true; B1 iron gate stalls (wood pick cannot drop iron)",
+      "actualEvidence": "2026-12-14 plan0213 craftChain ok4s torch14->18 coal6->5 stick10->9 stone_pickaxe 0->0 hp19.2 deaths33; dawn autonomous craftChain then failing x2",
+      "rule": "Critic stone_pickaxe delta only; code-fix ensureBasics: if cobble>=3 and no stone/iron pickaxe, craft stone_pickaxe before torches/furnace; planner do not requeue craftChain alone for stone-pick restore until fix, use mineStone>craftChain autonomous or direct skill",
+      "action": "hook light dawn: verify stone_pickaxe delta, no mineIron/smelt until delta R21",
+      "hits": 1,
+      "source": "cron full nightfall critic plan0213"
+    },
+    {
+      "id": "R33-cheststore-planks-distance-gate",
+      "condition": "chest anchor >64 blocks away and total planks <8 (cannot craft/place new chest), planner queues chestStore for storage-excess",
+      "prediction": "chestStore fails instantly, breaker after 2 consecutive, storage excess unchanged; repeated queueing wastes plan slot",
+      "actualEvidence": "2026-12-14 plan0218 chestStore fail old chest156; plan0224 chestStore fail old chest153 planks oak2+birch3, breaker60s hp19.2 deaths33",
+      "rule": "Planner: queue chestStore only if chest reachable <=64 or planks>=8 same-type for new chest; otherwise gatherWood first (dawn), verify chestContents/storageExcess delta not ok-flag",
+      "action": "dawn gatherWood>craftChain(chest)>chestStore after stone_pickaxe delta; hook light do not requeue chestStore during breaker",
+      "hits": 1,
+      "source": "cron full dusk waterpit critic plan0224"
+    },
+    {
+      "id": "R34-water-damage-escape-deadline",
+      "condition": "hp dropping in water / escapeWater goal, hp<=10 and still in water or y well below surface",
+      "prediction": "continued shore-seeking without surfacing/pillaring ends in death within ~1min; inventory lost, respawn empty",
+      "actualEvidence": "2026-12-14 03:25:29-03:26:13Z hp20>15>10>6>1 death at (16.6,43.2,913.7) goal escape-water; respawn empty queue empty",
+      "rule": "Planner/reflex: water damage = urgent escapeWater+pillar/boat/shore immediately, never queue mineIron/staircase continuation from water pit at dusk; after death no corpse-run at night empty-handed, dawn rebuild stage0 first",
+      "action": "dawn gatherWood>craftChain>mineStone>craftChain>huntFood>cookFood; audit escapeWater surfacing deadline separately",
+      "hits": 1,
+      "source": "cron full death critic plan-1133"
+    },
+    {
+      "id": "R35-dusk-lowhp-water-shelter-in-place",
+      "condition": "hp<15 + dusk/night<4min + in water or just ashore + food-items0 + huntFood breaker/no animals",
+      "prediction": "far returnBase/eat(no food)/hunt at dusk risks night exposure death; shore+shelter in place preserves hp/inventory",
+      "actualEvidence": "2026-12-14 04:02-04:05Z hp8.7 food13 swim ashore, plan1202 nightShelter+organize ok underground night-mining hp stable no hostiles; prior plan1152 all6 fail night_deferred | 2026-12-14T05:23Z repeat hp0.67 food9 water dusk plan1322 ashore sheltered=true hp stable deaths39",
+      "rule": "Planner: escapeWater>nightShelter>sealShelter>placeTorch>organize urgent; dawn food chain before iron, verify hp/food/inv delta not ok-flag",
+      "action": "dawn huntFood(new area)>cookFood>eat>gatherWood; iron B1 only hp>=15 or fed",
+      "hits": 2,
+      "source": "cron full dusk-water critic plan1202"
+    },
+    {
+      "id": "R36-pillar-top-stranded-no-descent",
+      "condition": "bot pillared out of pit to 1-wide column top y>=68, hp<10, food0, no pickaxe/planks<4",
+      "prediction": "all planner tasks fail: escapeEnclosed not-enclosed, craftChain table/tree unreachable (low-hp manual-walk abort, goto movement0), huntFood no animals, nightShelter/sealShelter placeAt no reference face on pillar top, bridgeSneak hp<10 refuse, unstuckMove openSurface branch preempts y>=68 descent",
+      "actualEvidence": "2026-12-14 04:35-04:42Z hp2.7 food12 pit y64 pillared to (35.5,70,888.5); plan1237 all6 fail, plan1241 nightShelter/seal fail organize/scan ok, deaths39 tod10257 exposed pillar top | 2026-12-14T05:02Z descent fix verified: y73->68 dig-down, no fall, dusk seal ok",
+      "rule": "Descent fix live-verified 05:02Z; pillar-top hp<10 still seal-at-dusk/no hunt/return across night; dawn gatherWood>craftChain stone_pickaxe>huntFood(new bucket)>cook>eat; iron gated hp>=12+food+pick",
+      "action": "audit fix descent, then gatherWood>craftChain stone_pickaxe>huntFood(new bucket)>cook>eat; iron B1 gated hp>=12+food+pick",
+      "hits": 2,
+      "source": "cron full low_hp critic plan1237+1241"
+    },
+    {
+      "id": "R37-hunt-near-stale-breaker",
+      "condition": "huntFood planning at hp<1 with humanOpening near distances but no animal in nearbyEntities<=32, or hunt breaker cooldown active",
+      "prediction": "huntFood fails no-animal/circuit_breaker, cook/eat fail, food drops",
+      "actualEvidence": "2026-12-14T05:34Z plan1334 hunt 32格無動物 pig42/cow40 stale; 05:36Z plan1336 hunt circuit_breaker",
+      "rule": "Trust nearbyEntities/hunt 32格 check over humanOpening near; explore to new bucket and verify breaker cooldownUntil expired before queueing huntFood; do not queue cook/eat until raw meat delta",
+      "hits": 1
+    }
+  ],
+  "updatedAt": "2026-12-14T05:24:25.570677+00:00",
+  "version": 1
+}

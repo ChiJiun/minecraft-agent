@@ -1,0 +1,17 @@
+[Unit]
+Description=MuseCam real-client spectator stream (independent of mc-bot)
+After=mc-server.service
+Requires=mc-server.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/minecraft/cam
+Environment=HOME=/home/<user>  # placeholder: set to the service user home
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/sh /srv/minecraft/cam/start-cam.sh
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

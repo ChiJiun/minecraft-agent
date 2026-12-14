@@ -1,0 +1,17 @@
+[Unit]
+Description=Muse Minecraft bot (Mineflayer)
+After=mc-server.service
+Requires=mc-server.service
+
+[Service]
+User=<user>
+WorkingDirectory=/srv/minecraft/bot
+Environment=PATH=/opt/node/bin:/usr/bin:/bin
+Environment=MC_HOST=127.0.0.1
+Environment=MC_PORT=25565
+ExecStart=/opt/node/bin/node /srv/minecraft/bot/bot.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -26,7 +26,7 @@ plan-queue.json
 adopted-queue.json
 coder-queue.json
 planner-trigger.json
-skills-approved/
+/skills-approved/
 logs/
 *.log
 
@@ -43,7 +43,7 @@ usercache.json
 *.jar
 
 # Replay / recordings / screenshots
-replay/
+/replay/
 recordings/
 screenshots/
 frames/
@@ -56,3 +56,8 @@ frames/
 .idea/
 .vscode/
 *.swp
+
+# Frontend build output
+src/frontend/dist/
+src/frontend/index.live.html
+src/frontend/DEPLOYED_HASH

@@ -1,0 +1,14 @@
+[Unit]
+Description=Muse Minecraft replay recorder
+After=mc-bot.service
+
+[Service]
+User=<user>
+WorkingDirectory=/srv/minecraft/replay
+Environment=REPLAY_DIR=/srv/minecraft/replay
+ExecStart=/opt/node/bin/node /srv/minecraft/replay/recorder.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

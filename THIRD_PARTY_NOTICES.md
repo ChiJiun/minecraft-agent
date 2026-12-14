@@ -55,6 +55,14 @@
 
 註：部分舊插件未在 Minecraft 1.21.4 上跑官方 CI，「可載入」經本專案 smoke test 驗證，不代表上游保證。
 
+| socket.io / socket.io-client | 4.x | MIT | https://github.com/socketio/socket.io |
+| express | 4.x | MIT | https://github.com/expressjs/express |
+| hls.js（直播頁載入，未 vendor 進 repo） | 1.x | Apache-2.0 | https://github.com/video-dev/hls.js |
+| Paper（伺服器軟體，未 vendor 進 repo） | 1.21.4 | GPL-3.0（PaperMC） | https://github.com/PaperMC/Paper |
+
+`src/viewer/viewer-patch/` 是本專案對 prismarine-viewer（MIT）的 patch；
+prismarine-viewer 本體與其 bundle 不 vendor 進 repo，以 npm 依賴取得。
+
 ## 4. 明確不使用的套件：mineflayer-auto-eat
 
 `mineflayer-auto-eat` 本體為 MIT，但其 runtime 傳遞依賴 `@nxg-org/mineflayer-util-plugin` 為 **GPL-3.0**。為使本專案能以 MIT 乾淨散布，**不引入 auto-eat 及其 GPL 依賴鏈**；進食邏輯（依飢餓值與食物優先序自行進食）為本專案自行實作（可參考 Mindcraft / Voyager 的 MIT 食物處理）。
