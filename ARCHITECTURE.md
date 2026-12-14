@@ -104,3 +104,16 @@ flowchart LR
 MemoryBank 生存記憶、agent.update native flows（viewer/HUD/佇列消費）。
 Muse 主機只透過 LLM 檔案佇列回答 planner/reviewer/critic/newAction。
 詳見 docs/vm-harness.md。
+
+## EXEC_SINGLE_V3 卡死修復（2026-12-14）
+
+三次 Mindcraft 卡死根因：reflex 繞過序列佇列平行執行、mode await
+長技能堵住 agent.update、autopilot 與 mode 平行跑技能、同步 publish/
+snapshot 阻塞。修復：ActionManager 與 bot runtime 共用單一執行槽
+（AsyncLocalStorage 巢狀內聯、reflex 只插隊不平行、dedupe reservation、
+佇列上限）、mode fire-and-forget、heartbeat 2 秒 + publish 10 秒、
+snapshot 非同步原子寫、scan/look 節流讓步。外部 watchdog
+（scripts/mindcraft-watchdog.sh + systemd timer）heartbeat 逾 60 秒
+先 SIGUSR2 診斷報告再重啟，30 分鐘內第二次卡死回滾 mc-bot；
+mc-mindcraft CPUQuota 150%、MemoryMax 1G。壓力測試
+tests/test-exec-single.mjs 驗證 maxConcurrent=1 與 event-loop lag。

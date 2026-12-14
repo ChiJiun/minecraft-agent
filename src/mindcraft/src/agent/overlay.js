@@ -38,13 +38,26 @@ export function attachOverlay(agent) {
     const bot = agent.bot;
     const dir = process.env.MUSE_BOT_DIR || process.cwd();
     const flows = {
-        lastPublishAt: 0, lastQueueAt: 0, lastBrainAt: 0,
+        lastPublishAt: 0, lastQueueAt: 0, lastBrainAt: 0, lastHeartbeatAt: 0,
         seenPlans: new Set(),
         tick() {
             const now = Date.now();
-            if (now - this.lastPublishAt >= 3000) { this.lastPublishAt = now; this.publish(); }
+            if (now - this.lastHeartbeatAt >= 2000) { this.lastHeartbeatAt = now; this.heartbeat(); }
+            if (now - this.lastPublishAt >= 10000) { this.lastPublishAt = now; this.publish(); }
             if (now - this.lastQueueAt >= 2000) { this.lastQueueAt = now; this.consumeQueues(); }
             if (now - this.lastBrainAt >= 30000) { this.lastBrainAt = now; this.writeBrainAudit(); }
+        },
+        heartbeat() {
+            try {
+                const hb = { at: new Date().toISOString(), pid: process.pid,
+                    action: agent.actions?.currentActionLabel || '',
+                    queue: (agent.actions?.queue || []).map(q => q.actionLabel),
+                    lag: agent.actions?.lagStats?.() || null,
+                    hp: bot.health, food: bot.food, tod: bot.time?.timeOfDay ?? null,
+                    pos: bot.entity ? [bot.entity.position.x, bot.entity.position.y, bot.entity.position.z] : null };
+                const tmp = path.join(dir, 'mindcraft-heartbeat.json.tmp');
+                fs.writeFileSync(tmp, JSON.stringify(hb)); fs.renameSync(tmp, path.join(dir, 'mindcraft-heartbeat.json'));
+            } catch {}
         },
         publish() {
             try {
@@ -93,7 +106,9 @@ export function attachOverlay(agent) {
                     && plan.priority !== 'urgent'
                     && !plan.tasks.every(t => nightSafe.includes(t.id))) continue; // defer to dawn, not dropped
                 this.seenPlans.add(plan.id);
-                for (const t of plan.tasks.slice(0, 6)) {
+                const _foodFirst = ['collectFood','huntFood','cookFood','farmCycle','fish'];
+                const _tasks = foodReserve(bot).carryCooked === 0 ? [...plan.tasks].sort((a,b)=>(_foodFirst.includes(b.id)?1:0)-(_foodFirst.includes(a.id)?1:0)) : plan.tasks;
+                for (const t of _tasks.slice(0, 6)) {
                     if (!getSurvivalSkill(t.id)) continue;
                     agent.actions.enqueue(`plan:${t.id}`, async () => {
                         const executor = resolveSurvivalExecutor(agent);

@@ -147,7 +147,8 @@ class Harness {
     if (guard.verdict === 'malicious') {
       this.state.stats.blocked++;
       log('injection blocked', m.ts, guard.hits.map(h => h.category).join(','));
-      this.replyAndMark('這類指令我不會執行，留言只能當建議，照主線推進。', m.ts);
+      this.reviewerQueue.push({ ...m, guard: 'malicious', cannedReply: '這類指令我不會執行，留言只能當建議，照主線推進。' });
+      this.reviewerQueue.sort((a,b)=>a.ts-b.ts); this.state.reviewerQueue=this.reviewerQueue; this.save(); this.pumpReviewer();
       return;
     }
     if (isDuplicate(m.text, this.state.recentNorms)) {
@@ -163,7 +164,10 @@ class Harness {
   }
   pumpReviewer() {
     if (this.reviewerInFlight || !this.reviewerQueue.length) return;
-    const m = this.reviewerQueue.shift(); this.state.reviewerQueue = this.reviewerQueue; // FIFO order preserved
+    this.reviewerQueue.sort((a,b)=>a.ts-b.ts);
+    const m = this.reviewerQueue.shift(); this.state.reviewerQueue = this.reviewerQueue; // strict FIFO incl. canned refusals
+    if (m.cannedReply) { this.reviewerInFlight = { id: 'canned-'+m.ts, comment: m, since: Date.now() };
+      this.replyAndMark(m.cannedReply, m.ts).then(() => { this.reviewerInFlight = null; this.pumpReviewer(); }); return; }
     const slim = slimState(readJson(STATE_FILE, {}));
     const system = [
       '你是 Muse Minecraft 直播的 reviewer。只回 JSON：{"reply":"80字內繁中回覆","adopt":true/false,"tasks":["白名單任務id"],"summary":"採納摘要","complex":true/false}',

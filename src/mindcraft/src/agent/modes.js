@@ -352,25 +352,25 @@ async function execute(mode, agent, func, timeout=-1) {
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
     mode.active = true;
-    let code_return = await agent.actions.enqueue(`mode:${mode.name}`, async () => {
-        await func();
-    }, { timeout, priority: mode.interrupts?.includes('all') ? 'reflex' : 'normal' });
-    mode.active = false;
-    console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
+    // EXEC_SINGLE_V3: fire-and-forget. agent.update() awaits mode.update();
+    // awaiting a minutes-long skill froze modes/native-flows/heartbeat.
+    mode.active = true;
+    agent.actions.enqueue(`mode:${mode.name}`, async () => { await func(); },
+        { timeout, priority: mode.interrupts?.includes('all') ? 'reflex' : 'normal' })
+        .then(code_return => {
+            mode.active = false;
+            console.log(`Mode ${mode.name} finished executing, code_return: ${code_return?.message}`);
+            const should_reprompt = interrupted_action && !agent.actions.resume_func
+                && !agent.self_prompter.isActive() && !code_return?.interrupted;
+            if (should_reprompt) {
+                let role = convoManager.inConversation() ? agent.last_sender : 'system';
+                let logs = agent.bot.modes.flushBehaviorLog();
+                agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.\n        Your behavior log: ${logs}\nRespond accordingly.`);
+            }
+        }).catch(() => { mode.active = false; });
+    return;
 
-    let should_reprompt = 
-        interrupted_action && // it interrupted a previous action
-        !agent.actions.resume_func && // there is no resume function
-        !agent.self_prompter.isActive() && // self prompting is not on
-        !code_return.interrupted; // this mode action was not interrupted by something else
-
-    if (should_reprompt) {
-        // auto prompt to respond to the interruption
-        let role = convoManager.inConversation() ? agent.last_sender : 'system';
-        let logs = agent.bot.modes.flushBehaviorLog();
-        agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.
-        Your behavior log: ${logs}\nRespond accordingly.`);
-    }
+    return;
 }
 
 let _agent = null;

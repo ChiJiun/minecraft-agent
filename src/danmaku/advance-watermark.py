@@ -14,7 +14,7 @@ BASE = pathlib.Path(__file__).parent
 sys.path.insert(0, str(BASE))
 from dedup import classify_all
 
-URL = "${LIVE_URL:-http://127.0.0.1:3007}/danmaku.json?since=0"
+URL = os.environ.get("LIVE_URL", "http://127.0.0.1:3007").rstrip("/") + "/danmaku.json?since=0"
 PII = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|09\d{8}|[A-Z][12]\d{8}")
 
 

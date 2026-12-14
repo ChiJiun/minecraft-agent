@@ -281,7 +281,7 @@ export const survivalList = SURVIVAL_SKILLS.map(skill => ({
         const executor = resolveSurvivalExecutor(agent);
         const ctx = { agent, args: skill.arg ? { count } : {},
             getSnapshot: agent?.bot ? () => snapshotFromBot(agent.bot) : null };
-        let outcome;
+        let outcome = { status: 'superseded', executed: false, verified: false, message: 'superseded/deduped reflex' };
         const run = async () => { outcome = await dispatchSurvivalSkill(skill.id, executor, ctx); };
         if (agent?.actions?.enqueue && executor)
             await agent.actions.enqueue(`action:${skill.id}`, run,

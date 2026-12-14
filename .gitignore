@@ -61,3 +61,14 @@ frames/
 src/frontend/dist/
 src/frontend/index.live.html
 src/frontend/DEPLOYED_HASH
+
+__pycache__/
+fifo-queue.json
+reply-ledger.json
+reply-state.json
+adopt-queue.jsonl
+injection-audit.jsonl
+mindcraft-heartbeat.json
+mindcraft-state.json
+brain-audit.jsonl
+harness-state.json

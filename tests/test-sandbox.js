@@ -1,5 +1,5 @@
 // Coder 沙盒安全測試：良性程式成功、惡意範例全拒絕/被擋、逾時 kill
-const { runSandboxed, reviewCode } = require('./coder-sandbox')
+const { runSandboxed, reviewCode } = require('../src/bot/coder-sandbox')
 const apiImpl = {
   sleep: async ([ms]) => { await new Promise(r => setTimeout(r, Math.min(5000, Math.max(0, ms || 0)))); return true },
   count: async ([name]) => ({ dirt: 12, stone: 3 }[name] || 0),

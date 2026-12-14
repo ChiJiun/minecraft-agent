@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'async_hooks';
+const actionContext = new AsyncLocalStorage();
 export class ActionManager {
     constructor(agent) {
         this.agent = agent;
@@ -15,7 +17,7 @@ export class ActionManager {
         // through runAction/enqueue -- no parallel dispatch loops.
         this.commitment = null;
         this.pendingResume = [];
-        this.queue = [];
+        this.queue = []; this._reserved = new Set();
         this.brainLog = [];
         this.audit = { actions: 0, interrupts: 0, completed: 0, failed: 0, lagMaxMs: 0, lagSamples: [] };
         this._chain = Promise.resolve();
@@ -24,18 +26,44 @@ export class ActionManager {
     // Enqueue work on the single execution slot. Reflex priority jumps
     // the queue (but never preempts a running reflex). Returns a promise
     // resolving with the action result.
-    enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0 } = {}) {
-        const entry = { actionLabel, priority, queuedAt: Date.now() };
-        this.queue.push(entry);
-        const run = async () => {
-            this.queue = this.queue.filter(q => q !== entry);
-            return this.runAction(actionLabel, actionFn, { timeout, minMs });
-        };
-        const p = priority === 'reflex'
-            ? Promise.resolve().then(run)
-            : this._chain.then(run, run);
-        if (priority !== 'reflex') this._chain = p.then(() => {}, () => {});
-        return p;
+    enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0, dedupe = true } = {}) {
+        // EXEC_SINGLE_V3: nested call inside the running action runs inline
+        // (queueing it behind itself deadlocked); every external caller --
+        // modes, commands, plan, adopted, autopilot, coder -- shares one
+        // serial queue. Reflex jumps queued work but never runs parallel.
+        if (actionContext.getStore()?.label) return actionFn();
+        if (dedupe && (this._reserved.has(actionLabel) || this.queue.some(q => q.actionLabel === actionLabel))) {
+            this.audit.deduped = (this.audit.deduped || 0) + 1;
+            return Promise.resolve({ success: false, message: 'deduped', interrupted: true, timedout: false });
+        }
+        if (this.queue.length >= 12 && priority !== 'reflex') {
+            return Promise.resolve({ success: false, message: 'queue full', interrupted: true, timedout: false });
+        }
+        this._reserved.add(actionLabel);
+        return new Promise((resolve) => {
+            const entry = { actionLabel, actionFn, timeout, priority, minMs, queuedAt: Date.now(), resolve };
+            if (priority === 'reflex') {
+                for (const q of this.queue.filter(q => q.priority === 'reflex')) { this._reserved.delete(q.actionLabel); q.resolve({ success: false, message: 'superseded reflex', interrupted: true, timedout: false }); }
+                this.queue = this.queue.filter(q => q.priority !== 'reflex');
+                this.queue.unshift(entry);
+                if (this.executing) this.agent.requestInterrupt?.();
+            } else this.queue.push(entry);
+            this._pump();
+        });
+    }
+
+    async _pump() {
+        if (this._pumping) return;
+        this._pumping = true;
+        try {
+            while (this.queue.length) {
+                const entry = this.queue.shift();
+                try { entry.resolve(await actionContext.run({ pump: true }, () => this.runAction(entry.actionLabel, entry.actionFn, entry))); }
+                catch (e) { entry.resolve({ success: false, message: String(e), interrupted: false, timedout: false }); }
+                this._reserved.delete(entry.actionLabel);
+                await new Promise(r => setImmediate(r)); // yield between actions
+            }
+        } finally { this._pumping = false; }
     }
 
     recordLag(ms) {
@@ -62,6 +90,7 @@ export class ActionManager {
     }
 
     async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0 } = {}) { this._minMs = minMs;
+        if (!actionContext.getStore()?.pump && !actionContext.getStore()) return this.enqueue(actionLabel, actionFn, { timeout, minMs });
         if (resume) {
             return this._executeResume(actionLabel, actionFn, timeout);
         } else {
@@ -75,11 +104,13 @@ export class ActionManager {
         // cleanKill after 10s caused restart storm + deaths #45/#46.
         // Request interrupt, wait bounded, then abandon the interrupt
         // instead of killing the process.
-        const t0 = Date.now();
-        while (this.executing && Date.now() - t0 < 15000) {
-            this.agent.requestInterrupt();
-            await new Promise(resolve => setTimeout(resolve, 300));
-        }
+        if (this._stopping) return this._stopping;
+        this._stopping = (async () => {
+            const t0 = Date.now(); this.agent.requestInterrupt?.();
+            while (this.executing && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
+            return !this.executing;
+        })();
+        try { return await this._stopping; } finally { this._stopping = null; }
         if (this.executing) {
             console.log(`[ActionManager] interrupt abandoned, "${this.currentActionLabel}" still executing; not killing process`);
             return false;
@@ -159,7 +190,7 @@ export class ActionManager {
             }
 
             // start the action
-            await actionFn();
+            await actionContext.run({ label: actionLabel }, actionFn);
 
             // mark action as finished + cleanup
             if (this.agent.bot.interrupt_code) {

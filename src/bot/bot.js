@@ -27,6 +27,9 @@ for (const [name, present, load] of [
   ['hawkeye', () => !!bot.hawkEye, () => bot.loadPlugin(require('minecrafthawkeye').default)]
 ]) { try { if (!present()) load() } catch (e) { console.log('[技能包載入失敗]', name, e.message) } }
 
+// EXEC_SINGLE_V3: bot.lookAt force=true 同步卡死 event loop (audit1723/實測86s watchdog重啟);全域改非force+800ms逾時
+if (!bot.__lookAtGuarded) { bot.__lookAtGuarded = true; const _origLookAt = bot.lookAt.bind(bot);
+  bot.lookAt = (point, force = false) => Promise.race([_origLookAt(point, false), new Promise(r => setTimeout(r, 800))]); }
 // 採納緊急計畫插隊：低優先任務的 sleep 檢查中斷旗標，拋政策取消（不計失敗/熔斷）
 let currentSkill = ''
 let currentSkillAt = 0
@@ -38,8 +41,9 @@ const sleep = async ms => {
   const end = Date.now() + ms
   while (true) {
     if (globalThis.__deathAt && currentSkill && globalThis.__deathAt > currentSkillAt && Date.now() - globalThis.__deathAt < 120000) { globalThis.__policyCancel = true; throw new Error('DEATH_INTERRUPT') } // 審計0225死亡#15:死亡後舊mineCoal繼續跑67s空背包探索挖煤,舊任務必須中止
-    if (globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃
-    if (globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
+    if (currentSkill && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃
+    if (currentSkill && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
+    try { if (bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck'].includes(currentSkill)) { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     if (globalThis.__circleInterrupt) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
     let _rb=false; try { _rb = reflexBusy } catch {} if (urgentInterrupt && (urgentInterrupt.direct ? DIRECT_INTERRUPTIBLE_TASKS : LOW_PRIORITY_TASKS).has(currentSkill) && !_rb) {
       globalThis.__policyCancel = true
@@ -727,18 +731,59 @@ async function runFallback (name) {
   log('[熔斷備案]', name, '改用', fb[0])
   try { return !!(await fb[1]()) } catch (e) { log('[熔斷備案失敗]', name, e.message); return false }
 }
+// EXEC_SINGLE_V3: one outer-skill mutex for autopilot + Mindcraft modes +
+// commands + plan/adopted + reflexes. Nested sub-skills (AsyncLocalStorage
+// context present) run inline; reflexes jump the queue and interrupt the
+// current skill via flags, but never execute in parallel with it. This was
+// the freeze mechanism: autopilot and surv_food_reserve both ran
+// collectFood while combat/water reflexes fought over pathfinder/digging.
+const { AsyncLocalStorage: _SkillALS } = require('async_hooks')
+const _skillContext = new _SkillALS()
+const _skillQueue = []
+const _skillByName = new Map()
+let _skillRunning = null
+const _REFLEX_SKILLS = new Set(['fleeOrFight', 'escapeWater', 'eat', 'nightShelter', 'sealShelter', 'sleep', 'unstuck'])
+function _pumpSkills () {
+  if (_skillRunning || !_skillQueue.length) return
+  const entry = _skillQueue.shift(); _skillRunning = entry
+  if (entry.name === 'fleeOrFight') { globalThis.__combatReflex = true; globalThis.__inCombatReflex = true }
+  if (entry.name === 'escapeWater') { globalThis.__waterReflex = true; globalThis.__inWaterReflex = true }
+  _skillContext.run({ name: entry.name }, async () => {
+    try { entry.resolve(await runSkillLegacy(entry.name, entry.fn, entry.verify)) }
+    catch (e) { entry.reject(e) }
+    finally {
+      if (entry.name === 'fleeOrFight') { globalThis.__inCombatReflex = false; globalThis.__combatReflex = false }
+      if (entry.name === 'escapeWater') { globalThis.__inWaterReflex = false; globalThis.__waterReflex = false }
+      _skillByName.delete(entry.name); _skillRunning = null
+      setImmediate(_pumpSkills)
+    }
+  })
+}
 async function runSkill (name, fn, verify) {
-  // NATIVE_DISPATCH_V1: embedded in Mindcraft, every outer skill runs on
-  // ActionManager's single queue (commitment/brain/audit native). Nested
-  // sub-skills and reflex-mode actions already inside an action run direct.
-  const _actions = globalThis.__mindcraftActions
-  if (EMBEDDED && _actions && !_actions.executing && !globalThis.__inNativeAction) {
-    globalThis.__inNativeAction = true
-    try { return await _actions.enqueue('skill:' + name, async () => runSkill(name, fn, verify)) }
-    finally { globalThis.__inNativeAction = false }
-  }
+  if (_skillContext.getStore()) return runSkillLegacy(name, fn, verify)
+  const existing = _skillByName.get(name)
+  if (existing) { log('[單一執行槽] 去重', name, '已在執行/排隊,共用結果'); return existing.promise }
+  let resolve, reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  const entry = { name, fn, verify, promise, resolve, reject, queuedAt: Date.now() }
+  _skillByName.set(name, entry)
+  if (_REFLEX_SKILLS.has(name) && _skillRunning && _skillRunning.name !== name) {
+    if (name === 'fleeOrFight') globalThis.__combatReflex = true
+    if (name === 'escapeWater') globalThis.__waterReflex = true
+    globalThis.__policyCancel = true
+    try { bot.pathfinder.setGoal(null) } catch {}
+    try { bot.stopDigging() } catch {}
+    _skillQueue.unshift(entry)
+    log('[單一執行槽] 反射插隊', name, '中斷', _skillRunning.name)
+  } else if (_skillQueue.length >= 8) {
+    _skillByName.delete(name); log('[單一執行槽] 佇列滿丟棄', name); return false
+  } else _skillQueue.push(entry)
+  _pumpSkills()
+  return promise
+}
+async function runSkillLegacy (name, fn, verify) {
   const prevSkill = currentSkill; currentSkill = name; currentSkillAt = Date.now()
-  const prevCommit = taskCommit // INTEGRATION_V2:巢狀子技能不覆寫外層承諾
+  const prevCommit = taskCommit
   try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
 async function runSkillInner (name, fn, verify) {
@@ -834,7 +879,8 @@ async function runSkillInner (name, fn, verify) {
   if (taskCommit && taskCommit.id === name) {
     if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
     else if (taskCommit.attempt < COMMIT_MAX_ATTEMPTS || (policyCancelled && nightRisk().shelterDue)) { // TASK_COMMIT_V11; audit1625:夜間政策延後不耗attempt(舊版getWoolBed/huntFood政策取消仍推到3/3)
-      const _pend = { id: name, label: taskCommit.label, attempt: (policyCancelled && nightRisk().shelterDue) ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Math.max(Date.now() + 5000, (breaker[name] && breaker[name].cooldownUntil) || 0), at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
+      // audit1925: policy_deferred resumeAfter 30s (1855 fix)
+      const _pend = { id: name, label: taskCommit.label, attempt: (policyCancelled && nightRisk().shelterDue) ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Math.max(Date.now() + (policyCancelled ? 30000 : 5000), (breaker[name] && breaker[name].cooldownUntil) || 0), at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
       pushPendingCommit(_pend); saveMemory(); log('[小目標承諾] 未完成保留待恢復', name, '下次第' + _pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + '次', '原因:', _pend.reason, '待恢復佇列:', pendingCommits().map(x => x.id).join('>'), '緊急/夜間結束後優先恢復,不換目標')
     } else {
       clearPendingCommit(name); saveMemory()
@@ -943,7 +989,7 @@ function requestReflex (reason, ev) {
   ;(async () => {
     globalThis.__inCombatReflex = true
     try {
-      const acted = typeof fleeOrFight === 'function' ? await fleeOrFight() : false
+      const acted = typeof fleeOrFight === 'function' ? await runSkill('fleeOrFight', () => fleeOrFight(), () => true) : false
       if ((!acted || bot.health < 16) && typeof eatIfNeeded === 'function') await eatIfNeeded()
       log('[事件匯流排] 緊急反射完成', reason, '反應延遲ms=', Date.now() - t0, 'hp=', bot.health)
     } catch (e) { log('[事件匯流排] 反射錯誤', e.message) } finally {
@@ -1050,6 +1096,7 @@ setInterval(() => {
 // ===== LLM規劃迴圈（Muse子代理當大腦，無外部API）=====
 // 介面檔案（內部，不對外）：state.json 狀態快照、plan-queue.json 規劃者任務佇列、plan-result.json 執行結果
 const STATE_FILE = path.join(__dirname, 'state.json')
+let _stateTmpSeq = 0
 const PLAN_FILE = path.join(__dirname, 'plan-queue.json')
 const PLAN_RESULT_FILE = path.join(__dirname, 'plan-result.json')
 const ADOPTED_FILE = path.join(__dirname, 'adopted-queue.json') // ADOPTED_DIRECT_V1
@@ -1444,7 +1491,7 @@ async function scanSurroundings () {
     .map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(pos).toFixed(1) })).sort((a, b) => a.dist - b.dist).slice(0, 20)
   const blocks = {}
   for (const n of ['oak_log','birch_log','iron_ore','coal_ore','crafting_table','furnace','chest','water','lava','bedrock']) {
-    try { const f = bot.findBlocks({ matching: bot.registry.blocksByName[n]?.id, maxDistance: 16, count: 2 }); if (f && f.length) blocks[n] = f.map(v => [v.x, v.y, v.z]) } catch {}
+    try { const f = bot.findBlocks({ matching: bot.registry.blocksByName[n]?.id, maxDistance: 16, count: 2 }); if (f && f.length) blocks[n] = f.map(v => [v.x, v.y, v.z]) } catch {} await sleep(0)
   }
   memory.lastScan = { at: new Date().toISOString(), pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], entities, blocks }
   saveMemory(); log('[積木-scanSurroundings] 實體', entities.length, '方塊種類', Object.keys(blocks).length, posStr())
@@ -1565,7 +1612,7 @@ function writeStateSnapshot () {
     }
     bot.museSheltered = !!(sheltered || isEnclosedNow())
     try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse 全成就挑戰 Day ${_day}｜成就 ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
-    fs.writeFileSync(STATE_FILE, JSON.stringify(snap, null, 2)); writeMetrics()
+    const _stmp = STATE_FILE + '.tmp-' + process.pid + '-' + (++_stateTmpSeq); fs.writeFile(_stmp, JSON.stringify(snap), () => { try { fs.renameSync(_stmp, STATE_FILE) } catch {} })
   } catch (e) { log('[狀態快照失敗]', e.message) }
 }
 // 安全閘門：只允許白名單任務、參數夾限、計畫新鮮度、失敗熔斷、夜晚限制
@@ -1603,7 +1650,7 @@ const PLAN_TASKS = {
   eat: async () => { const ate = await eatIfNeeded(); return ate || bot.food >= 18 },
   sleep: () => placeBedAndSleep(),
   mineIron: n => { const b0 = count('raw_iron'); return runSkill('mineIron', async () => { foodGateLog('mineIron'); if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } return mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', b0 + Math.min(16, Math.max(1, n || 6))) }, () => count('raw_iron') > b0) },
-  escapeEnclosed: () => runSkill('escapeEnclosed', () => escapeIfEnclosed(), () => !isEnclosedNow()), // audit1525:舊verify恆true假成功
+  escapeEnclosed: () => runSkill('escapeEnclosed', () => escapeIfEnclosed(), () => !hasRoofAbove()), // audit2125見天才成功; audit1525舊verify恆true假成功
   nightShelter: () => runSkill('nightShelter', async () => { await shelterForNight(); sheltered = sheltered || isEnclosedNow(); bot.museSheltered = sheltered; return sheltered }, () => sheltered || isEnclosedNow()),
   collectDrops: n => runSkill('collectDrops', async () => { await collectDrops(Math.min(24, Math.max(4, n || 14))); return true }, () => true),
   equipArmor: () => runSkill('equipArmor', async () => { await equipBestArmor(); return !armorUpgradeAvailable() }, () => !armorUpgradeAvailable()),
@@ -1775,7 +1822,7 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
   __gotoActive = { seq: __myGoto, label }
   try {
     bot.pathfinder.tickTimeout = label === '逃跑' ? 20 : 8 // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
-    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時
+    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== '逃跑' && !globalThis.__inCombatReflex && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
     // 移動中預先選工具：到達即可直接動作，不停下來換手
@@ -1870,7 +1917,7 @@ async function lookAtSmooth (target) {
 
 // 第一人稱觀感：移動時頭朝移動方向，限速平滑轉頭（每 100ms 最多 0.09 rad）
 setInterval(() => {
-  if (!started || busyLooking || !bot.entity) return
+  if (!started || busyLooking || !bot.entity || bot.targetDigBlock) return
   const v = bot.entity.velocity
   const speed = Math.hypot(v.x, v.z)
   if (speed > 0.04) {
@@ -1882,7 +1929,7 @@ setInterval(() => {
     bot.look(bot.entity.yaw + Math.max(-step, Math.min(step, dyaw)),
              bot.entity.pitch + Math.max(-step, Math.min(step, dpitch)), false).catch(() => {})
   }
-}, 50)
+}, 100)
 
 // 水中自救反射:氧氣<=16或頭沉水立即中斷任務自救,不等規劃/任務邊界
 setInterval(() => {
@@ -1895,7 +1942,7 @@ setInterval(() => {
       try { bot.pathfinder.setGoal(null) } catch {}
       try { bot.stopDigging() } catch {}
       log('[水中自救] 氧氣低反射觸發 oxygen=', oxygen, 'current=', currentSkill || '無', posStr())
-      escapeWater().catch(e => log('[水中自救] 反射錯誤', e.message))
+      runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater()).catch(e => log('[水中自救] 反射錯誤', e.message))
     }
   } else if (bot.controlState.jump && !bot.pathfinder.isMoving() && !waterReflexBusy && !globalThis.__eatingInWater && !physicallyInWater()) bot.setControlState('jump', false) // PARALLEL:上浮進食/水中漂浮不搶 jump
 }, 250)
@@ -2159,7 +2206,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const occluderClearable = cursor && (cursor.name.endsWith('_leaves') || SOFT_OCCLUDERS.includes(cursor.name) || (fresh.name.endsWith('_ore') && ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(cursor.name)))
     if (cursor && !cursor.position.equals(targetPos) && occluderClearable && cursor.position.distanceTo(bot.entity.position) < targetPos.distanceTo(bot.entity.position) && cursor.position.distanceTo(bot.entity.position) <= 4.4 && !underFeet && (digBlockInner._clears = (digBlockInner._clears || 0) + 1) <= 3) {
       log('[挖掘清障]', fresh.name, targetPos.toString(), '先挖擋路', cursor.name, cursor.position.toString())
-      try { busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message) } finally { busyLooking = false }
+      try { busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
       await sleep(400); attempt--; continue
     }
     // 審計2125:準星落在相鄰同類方塊(樹幹/石牆y+1,13:21 birch_log連18次、13:28 stone)就改挖準星那格,不空轉失敗
@@ -2970,7 +3017,12 @@ async function eatIfNeeded () {
 let lastRetreatAt = 0
 function foodStock () { return countAny(COOKED_FOODS) } // FOOD_CORE_V1:庫存只算熟食
 async function retreatToBed () {
-  if (nightRisk().surfaceSpawn || bot.health > 10 || bot.health <= 0) return false // NIGHT_RISK_V1 supplemental:黃昏光照安全低血可回床,刷怪黑暗不遠行
+  // audit2055死亡#47:hp10 food0封閉庇護等天亮,tod22947已過surfaceSpawn末刷22812但仍isNight且creeper/spider在旁,
+  // 低血撤退挖出庇護被苦力怕炸到hp0.1再被蜘蛛殺;夜間/封閉+敵近一律留在庇護等天亮,不挖出回床
+  if (nightRisk().surfaceSpawn || isNight() || (isEnclosedNow() && nearestHostile(16)) || bot.health > 10 || bot.health <= 0) {
+    if (bot.health <= 10 && bot.health > 0 && Date.now() - (globalThis.__retreatBlockLogAt || 0) > 60000) { globalThis.__retreatBlockLogAt = Date.now(); log('[生存硬化] 夜間/封閉敵近低血不挖出撤退,留在庇護等天亮 hp=', bot.health.toFixed(1), 'tod=', bot.time ? bot.time.timeOfDay : '?', posStr()) }
+    return false
+  } // NIGHT_RISK_V1 supplemental:黃昏光照安全低血可回床,刷怪黑暗不遠行
   if (Date.now() - lastRetreatAt < 5 * 60 * 1000) return false
   lastRetreatAt = Date.now()
   await eatIfNeeded()
@@ -3150,11 +3202,16 @@ async function pillarUp (levels = 6) {
 
 async function stairUp (steps = 10, abortAtDusk = false) {
   // 斜上挖階梯脫困，比柱高可靠
+  // audit2125 P1:每階固定順序試方向,成功方向不保留,下一步常反向挖回原處
+  // (13:01-13:02Z y56->60 花90秒來回振盪,整天困地下food14->8)。保留成功方向
+  // 跨階/跨呼叫(10分鐘內)優先續走同向,反向排最後避免抵銷進度。
+  let pref = (globalThis.__stairPref && Date.now() - (globalThis.__stairPrefAt || 0) < 600000) ? globalThis.__stairPref : null
   for (let i = 0; i < steps; i++) {
     if (abortAtDusk) { const todS = bot.time ? bot.time.timeOfDay : 6000; if (todS > 10000 && todS < 23500) { log('[階梯脫困中止] 黃昏/入夜 tod=', todS); break } } // 審計0425:脫困跨黃昏即停;escapeWater不傳此旗標,溺水自救照常
     const p = bot.entity.position.floored()
     let done = false
-    for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+    const _dirs = pref ? [pref, ...[[1,0],[-1,0],[0,1],[0,-1]].filter(d => !(d[0] === pref[0] && d[1] === pref[1]) && !(d[0] === -pref[0] && d[1] === -pref[1])), [-pref[0], -pref[1]]] : [[1,0],[-1,0],[0,1],[0,-1]]
+    for (const [dx,dz] of _dirs) {
       const _fluid = stairDirFluid(p, dx, dz); if (_fluid) { log('[階梯脫困] 方向', dx, dz, '相鄰', _fluid.name, _fluid.position.toString(), '禁挖換乾方向', posStr()); continue } // audit1455死亡#43:朝已知水體東挖進水坑
       const head = bot.blockAt(p.offset(dx,2,dz)); const mid = bot.blockAt(p.offset(dx,1,dz)); const low = bot.blockAt(p.offset(dx,0,dz))
       if (low && low.boundingBox === 'block') {
@@ -3167,7 +3224,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
         bot.setControlState('forward', false); bot.setControlState('jump', false); bot.setControlState('sprint', false)
         const ok = bot.entity.position.y > beforeY + 0.5
         log('[階梯脫困]', dx, dz, 'ok=', ok, posStr())
-        if (ok) { done = true; break }
+        if (ok) { done = true; pref = [dx, dz]; globalThis.__stairPref = pref; globalThis.__stairPrefAt = Date.now(); break }
       }
     }
     if (!done) { log('[階梯脫困] 無乾方向可挖(全方向相鄰水/熔岩或無階梯),不挖進水坑,交柱高/原地封閉等待', posStr()); break } // audit1455
@@ -3397,6 +3454,7 @@ async function explore (dist = 45) {
   // 審計0855 P1:goto熔斷以label為鍵,「探索移動」無座標→一個方向失敗2次毒化所有方向90s,
   // 之後每次explore瞬間跳過移動0.0格再計失敗+手動脫困亂走(00:54-00:57連環)。label帶座標,goto內已量化4格共用同區熔斷
   await goto(new goals.GoalNearXZ(x, z, 3), exploreGotoMs(dist), `探索移動 (${x}, ${Math.floor(p.y)}, ${z})`)
+  if (reflexBusy || digInBusy || nearestHostile(8)) { log('[探索中止] 敵對/反射進行中不換方向續走,交反射封洞 hp=', bot.health.toFixed(1), posStr()); globalThis.__policyCancel = true; return false } // audit2055死亡#49:空背包explore入蜘蛛區,反射digIn後父任務仍換向/採集3s被殺
   let moved = bot.entity.position.distanceTo(startPos)
   const needMoved0 = Math.max(4, dist * 0.55)
   if (moved < needMoved0 && towardBedAng === null && bot.health >= 8 && outdoorWorkOk()) { // 審計0925:朝床移動不足不換120度遠離床
@@ -3674,26 +3732,29 @@ async function escapeIfEnclosed () {
     if (b && b.boundingBox === 'block' && b2 && b2.boundingBox === 'block') solid++
   }
   const roofCheck = bot.blockAt(p.offset(0, 2, 0))
-  if (solid < 3 || !roofCheck || roofCheck.boundingBox !== 'block') return false
+  // audit2125 P1:舊版只認封閉(solid>=3+屋頂),隧道中不封閉就回false/escaped=true假成功
+  // (12:57Z skyClear=false escaped=true),地表任務在地下goto全No path整天耗food。
+  // 頭頂24格內有岩層且y<=68同樣要階梯脫困到見天。
+  if (!isEnclosedNow() && !(hasRoofAbove() && bot.entity.position.y <= 68)) return false
   setGoal('脫困離開封閉空間')
   // 審計0355:舊版四面兩層挖8格(~30s)+跳350ms盲放柱高,淨上升約1格/分鐘,黃昏仍困y64。
   // 改斜上挖階梯 stairUp 為主(可靠),柱高 pillarStep 版為備案,不再四面亂挖。
   log('[脫困] 封閉面', solid, '斜上挖階梯脫困', posStr())
   sheltered = false
-  const skyClear = () => { const q = bot.entity.position.floored(); for (let dy = 2; dy <= 10; dy++) { const b = bot.blockAt(q.offset(0, dy, 0)); if (b && b.boundingBox === 'block') return false } return true }
-  for (let attempt = 0; attempt < 3 && !skyClear() && bot.health > 0; attempt++) {
+  const skyClear = () => !hasRoofAbove() // audit2125:見天才算脫困,樹葉不擋
+  for (let attempt = 0; attempt < 4 && !skyClear() && bot.health > 0; attempt++) {
     const _rE = nightRisk()
     if (duskShelterHold()) { log('[脫困中止] 刷怪風險/預留已到 tod=', _rE.tod, _rE.level, '留在封閉處過夜不挖出'); sheltered = isEnclosedNow(); return false }
     const beforeY = bot.entity.position.y
     await stairUp(12, true)
-    if (skyClear() || !isEnclosedNow()) break
+    if (skyClear()) break
     if (bot.entity.position.y <= beforeY + 0.5) { // audit1525:階梯瞄準天花板連環失敗+柱高1/32假成功困7分鐘;pathfinder挖路16秒成功,改優先備案
-      if (attempt === 0 && await unstuckMove()) break
+      if (attempt === 0 && await unstuckMove() && skyClear()) break
       await pillarUp(8)
-      if (!skyClear() && isEnclosedNow()) break // 無進展不重跑3輪
+      if (!skyClear() && bot.entity.position.y <= beforeY + 0.5) break // 無進展不重跑多輪,交下個任務/天亮再試
     }
   }
-  const escaped = skyClear() || !isEnclosedNow()
+  const escaped = skyClear() // audit2125:不封閉!=到地表,舊判式整天假成功
   log('[脫困完成] skyClear=', skyClear(), 'escaped=', escaped, posStr())
   if (escaped) await gotoNear(bot.entity.position.floored().offset(5, 0, 0), 1, 20000)
   return escaped
@@ -3850,7 +3911,7 @@ function combatSnapshot () {
     hp: bot.health, armor,
     shield: has('shield') || bot.inventory.slots[45]?.name === 'shield',
     weapon: ['iron_sword', 'stone_sword', 'iron_axe', 'stone_axe'].some(n => has(n)),
-    nightExposed: typeof nightExposed === 'function' && nightExposed(), nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
+    nightExposed: nightRisk().mustShelter && !isEnclosedNow(), // 白天骷髏掩體逃跑,不挖緊急洞卡死 nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
     hostiles: hostilesWithin(16).map(h => ({ name: h.name, d: h.d }))
   }
 }
@@ -4122,7 +4183,7 @@ async function nightWork () {
   // 高手夜間行動：不靜止等待。庇護所內合成/冶煉/整理/往下挖礦，HUD 顯示距天亮
   const t = bot.time ? bot.time.timeOfDay : 18000
   const minsToDawn = Math.max(0, Math.round((23500 - t) / 1000 * 50 / 60))
-  if (bot.health <= 4) { // 審計1325 P1:hp0.7 food9無火把仍夜挖下降y63->55+水平隧道擴張暗處,任一摔落/刷怪即死亡掉石工具;低血夜間只封閉等待/進食,不挖不擴隧
+  if (bot.health <= 4 || (bot.health <= 10 && bot.food === 0 && countAny(FOODS) === 0)) { // 審計1325 P1:hp0.7 food9無火把仍夜挖下降y63->55+水平隧道擴張暗處,任一摔落/刷怪即死亡掉石工具;低血夜間只封閉等待/進食,不挖不擴隧;審計2025:hp10 food0無食物與主迴圈低血等待goal每約10s閃爍+整理/開箱空轉,同條件直接封閉等待
     setGoal(`夜晚低血庇護等待天亮｜距天亮約${minsToDawn}分鐘`)
     await placeTorchIfDark(true); await eatIfNeeded()
     if (Date.now() - (globalThis.__lastLowHpNightLogAt || 0) > 60000) { globalThis.__lastLowHpNightLogAt = Date.now(); log('[夜間工作] 低血hp=', bot.health.toFixed(1), 'food=', bot.food, '封閉等待不挖礦擴隧', posStr()) }
@@ -4236,6 +4297,12 @@ function solidSidesAt (pp) {
   }
   return n
 }
+function hasRoofAbove () { // audit2125:地下隧道不封閉但頭頂有岩層=未到地表;樹葉/樹幹不算屋頂(樹冠下不挖)
+  if (!bot.entity) return false
+  const pp = bot.entity.position.floored()
+  for (let dy = 2; dy <= 24; dy++) { const b = bot.blockAt(pp.offset(0, dy, 0)); if (b && b.boundingBox === 'block' && !b.name.endsWith('_leaves') && !b.name.endsWith('_log')) return true }
+  return false
+}
 function isEnclosedNow () {
   if (!bot.entity) return false
   const pp = bot.entity.position.floored()
@@ -4247,14 +4314,14 @@ async function ensureSurfaceAccess (label = '') { // audit1655:天亮封洞坑�
   if (!bot.entity || bot.health <= 0) return false
   { const _r = nightRisk(); if ((_r.surfaceSpawn || _r.leadWindow) && isEnclosedNow()) { log('[地表任務取消]', label, '刷怪風險期已封閉,不挖出庇護'); globalThis.__policyCancel = true; return false } } // NATIVE_SOAK:白天殘敵hostileClose不封死脫困,敵對交fleeOrFight
   const pp = bot.entity.position.floored(); const roof = bot.blockAt(pp.offset(0, 2, 0))
-  if (!isEnclosedNow() && !(roof && roof.boundingBox === 'block' && bot.entity.position.y < 68)) return true
+  if (!isEnclosedNow() && !(hasRoofAbove() && bot.entity.position.y <= 68)) return true // audit2125:隧道頭頂岩層也要先脫困見天
   if (globalThis.__inSurfaceEscape) return false
   globalThis.__inSurfaceEscape = true; globalThis.__inEscape = true
   try {
     log('[地表任務脫困]', label, '封閉/頭頂實心先escapeIfEnclosed', posStr())
     let ok = false; try { ok = await escapeIfEnclosed() } catch (e) { log('[地表任務脫困失敗]', label, e.message) }
-    if (!ok && isEnclosedNow()) { try { ok = await unstuckMove() } catch {} }
-    if (isEnclosedNow()) { log('[地表任務取消]', label, '脫困未成policyCancel不跑地表goto'); globalThis.__policyCancel = true; return false }
+    if (!ok && (isEnclosedNow() || hasRoofAbove())) { try { ok = await unstuckMove() } catch {} }
+    if (isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68)) { log('[地表任務取消]', label, '仍在地下未見天policyCancel不跑地表goto', posStr()); globalThis.__policyCancel = true; return false } // audit2125
     sheltered = false; bot.museSheltered = false; return true
   } finally { globalThis.__inSurfaceEscape = false; globalThis.__inEscape = false }
 }
@@ -4275,7 +4342,7 @@ async function digInNow (reason = '') {
   if (bot.vehicle) await dismountIfRiding('挖洞前下船') // 審計0655:船上封洞全失敗
   if (isEnclosedNow()) { sheltered = true; return true }
   if (digInBusy) { log('[挖洞封閉] 已在進行,視為處理中不干擾', reason); return true } // 反射誤判失敗改逃跑會移動打斷挖掘(實測hp18->4)
-  digInBusy = true
+  digInBusy = true; globalThis.__digInBusy = true
   try {
     setGoal('夜間立即挖洞封閉過夜')
     log('[挖洞封閉] 啟動', reason, posStr(), 'hp=', bot.health.toFixed(1), '背包', invStr())
@@ -4331,7 +4398,7 @@ async function digInNow (reason = '') {
     if (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0 && await sealShelter()) return true
     log('[挖洞封閉] 失敗,仍暴露', posStr(), '候選軟土柱', cands.length, '敵對', nearestHostile(16)?.name || '無')
     return isEnclosedNow()
-  } catch (e) { log('[挖洞封閉失敗]', reason, e.message); return false } finally { digInBusy = false }
+  } catch (e) { log('[挖洞封閉失敗]', reason, e.message); return false } finally { digInBusy = false; globalThis.__digInBusy = false }
 }
 
 // 死亡檢討 2026-12-13：夜間在低地/水邊建庇護所無參考面、收集泥土暴露被打死。
@@ -4878,7 +4945,7 @@ async function forageFood () {
   setGoal('採集食物(莓果/作物/乾草/瓜)')
   await collectDrops(14)
   while (has('hay_block')) { if (!await craft('wheat', 1, null)) break }
-  while (count('wheat') >= 7) { if (!await craft('bread', 1, null)) break } // 留4小麥繁殖
+  while (count('wheat') >= (countAny(COOKED_FOODS) === 0 ? 3 : 7)) { if (!await craft('bread', 1, null)) break } // 熟食0時先做麵包保命,不留繁殖飼料餓死 // 留4小麥繁殖
   const bushes = findBlocks(['sweet_berry_bush'], 24, 12, true)
   for (const pt of bushes.slice(0, 6)) {
     if (!outdoorWorkOk()) break
@@ -4972,7 +5039,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
   if (!foodReserve().secure && Date.now() < deadline && outdoorWorkOk() && nightRisk().secondsToSpawn > 60) { sources.push('forage'); await forageFood() }
   if (!foodReserve().secure && Date.now() < deadline && outdoorWorkOk() && nightRisk().secondsToSpawn > 90 && (has('fishing_rod') || count('string') >= 5)) { sources.push('fish'); await fishFood() }
   // 本地無動物/採集/種子時先換區或回已知生活圈,再建農場;避免在石坑重試不可達目標
-  if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32)) {
+  if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && ['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)) && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32)) { // audit2055死亡#49:空背包無武器explore55換區入蜘蛛區被殺,先重建工具武器再換區
     sources.push('relocate-food-source')
     globalThis.__huntNoAnimalUntil = 0
     let moved = await explore(55)
@@ -4999,7 +5066,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     else log('[動物圈延後] 柵欄/木板不足', fences, countAny(PLANKS), '先食物進帳不耗整天備料')
   } else if (memory.animalPen && !foodReserve().secure) { sources.push('breed'); await breedAnimals() }
   // 無食物源就換新區塊再獵/採一次,不原地重試同一批動物
-  if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32)) {
+  if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && ['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)) && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32)) { // audit2055死亡#49:空背包無武器explore55換區入蜘蛛區被殺,先重建工具武器再換區
     sources.push('explore-new-chunk')
     globalThis.__huntNoAnimalUntil = 0
     if (await explore(55)) {
@@ -5041,7 +5108,7 @@ async function farmCycle () { // FOOD_CORE_V1 farmCycle
   }
   await collectDrops(10)
   // 小麥留4繁殖飼料,超額做麵包;馬鈴薯留2種源,其餘烤熟
-  while (count('wheat') >= 7) { if (!await craft('bread', 1, null)) break }
+  while (count('wheat') >= (countAny(COOKED_FOODS) === 0 ? 3 : 7)) { if (!await craft('bread', 1, null)) break } // 熟食0時先做麵包保命,不留繁殖飼料餓死
   if (count('potato') > SEED_RESERVE.potato && has('furnace')) await cookFood()
   if (memory.farm) { memory.farm.lastCycleAt = new Date().toISOString(); memory.farm.lastHarvest = harvested; saveMemory() }
   log('[農場進帳]', '收割', harvested, '重種', replanted, '小麥', before.wheat, '->', count('wheat'), '胡蘿蔔', before.carrot, '->', count('carrot'), '馬鈴薯', before.potato, '->', count('potato'), '種子', before.seeds, '->', count('wheat_seeds') + count('beetroot_seeds'), '熟食', before.cooked, '->', countAny(COOKED_FOODS))
@@ -5153,7 +5220,7 @@ async function mainLoop () {
     try {
       if (bot.health <= 0) { await sleep(3000); continue }
       if (globalThis.__externalTaskPending) { await sleep(400); continue } // MINDCRAFT_EMBEDDED_V1: Mindcraft command 執行中,autopilot 讓位單一執行槽
-      if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && !digInBusy && !reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[啟動危險] 重啟後敵對/低血/夜間暴露先封洞,不跑規劃任務 hp=', bot.health, '敵對=', _h ? _h.name : '無') } await digInNow('啟動危險先封洞'); await sleep(300); continue } }
+      if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && !globalThis.__digInBusy && !globalThis.__reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[啟動危險] 重啟後敵對/低血/夜間暴露先封洞,不跑規劃任務 hp=', bot.health, '敵對=', _h ? _h.name : '無') } await digInNow('啟動危險先封洞'); await sleep(300); continue } }
       if (waterReflexBusy || reflexBusy) { await sleep(500); continue } // 自救/戰鬥反射進行中,主迴圈不搶控制(審計0225死亡#15:避開溺屍後mineCoal立刻覆蓋逃跑)
       if (reflexPending) { log('[事件匯流排] 任務邊界處理pending反射', reflexPending); reflexPending = null }
       if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) { await escapeWater(); continue } // 溺斃修復:主迴圈亦先自救
@@ -5394,9 +5461,9 @@ async function mainLoop () {
       log('[主迴圈錯誤]', e.message)
       bot.pathfinder.setGoal(null)
       refreshQueue('錯誤後備案')
-      await sleep(500)
+      await new Promise(r => setTimeout(r, 500))
     }
-    await sleep(50) // 佇列已預排，任務間只留 50ms 反射檢查（原 800ms）
+    await new Promise(r => setTimeout(r, 50)) // 佇列已預排，任務間只留 50ms 反射檢查（原 800ms）
   }
 }
 
@@ -5430,7 +5497,7 @@ function onSpawnInit () {
   log('已進入世界，直播畫面在 port', process.env.VIEWER_PORT || 3007, '第一人稱')
   stateLog('spawn')
   setInterval(() => stateLog('定期'), 30000)
-  writeStateSnapshot(); setInterval(writeStateSnapshot, 3000) // 觀察新鮮度 10s->3s（Kradle 事件觀察對齊）
+  writeStateSnapshot(); setInterval(writeStateSnapshot, EMBEDDED ? 5000 : 3000) // 觀察新鮮度 10s->3s（Kradle 事件觀察對齊）
   recordEvent('spawn', { pos: posStr() })
   setInterval(() => {
     const night = typeof isNight === 'function' ? isNight() : false
@@ -5523,9 +5590,10 @@ const REFLEX_SKILLS = new Set(['fleeOrFight', 'escapeWater', 'eat', 'nightShelte
 // only runs the skill; no private promise chain, no autopilot waiting.
 async function dispatchSurvival (id, args = {}) {
   const n = args && typeof args === 'object' ? (args.count ?? args.n) : args
-  if (id === 'fleeOrFight') return fleeOrFight()
+  if (id === 'fleeOrFight') return runSkill('fleeOrFight', () => fleeOrFight(), () => true)
   const fn = PLAN_TASKS[id]
   if (!fn) return false
+  if (['nightShelter','sealShelter','sleep'].includes(id)) { const tod = bot.time?.timeOfDay ?? 0; if (tod > 500 && tod < 11500) { log('[Mindcraft] 白天略過夜間技能', id, 'tod=', tod); return true } }
   log('[Mindcraft] native dispatch', id, 'count=', n ?? 'default')
   return fn(Number(n) || undefined)
 }

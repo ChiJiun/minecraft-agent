@@ -24,10 +24,9 @@ const { Harness, validateTasks, isDuplicate } = require('../src/harness/harness.
   append({ ts: 4000, name: '觀眾2', text: '去挖鐵做盾！' }); // duplicate merged
   h.pollDanmaku();
   await new Promise(r => setTimeout(r, 50));
-  assert.strictEqual(replies.length, 1, 'malicious gets brief refusal, no LLM');
-  assert.strictEqual(replies[0].replyTo, 3000);
+  assert.strictEqual(replies.length, 0, 'strict FIFO: refusal queued behind earlier comment');
   assert.ok(h.reviewerInFlight, 'first comment in flight (FIFO)');
-  assert.strictEqual(h.reviewerQueue.length, 0, 'duplicate not queued');
+  assert.strictEqual(h.reviewerQueue.length, 1, 'malicious queued, duplicate not queued');
 
   // Muse answers reviewer request -> reply posted + direct adoption queue
   const qdir = process.env.LLM_QUEUE_DIR;
@@ -38,7 +37,8 @@ const { Harness, validateTasks, isDuplicate } = require('../src/harness/harness.
   h.pollResponses();
   await new Promise(r => setTimeout(r, 50));
   assert.strictEqual(replies.length, 2);
-  assert.strictEqual(replies[1].replyTo, 2000);
+  assert.strictEqual(replies[0].replyTo, 2000);
+  assert.strictEqual(replies[1].replyTo, 3000);
   const adopted = JSON.parse(fs.readFileSync(path.join(tmp, 'bot/adopted-queue.json'), 'utf8'));
   assert.deepStrictEqual(adopted.tasks.map(t => t.id), ['mineIron']);
 

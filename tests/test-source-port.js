@@ -1,4 +1,4 @@
-const fs=require('fs');const src=fs.readFileSync(process.env.HOME+'/workspace/minecraft/next/bot.js','utf8');
+const fs=require('fs');const src=fs.readFileSync(__dirname+'/../src/bot/bot.js','utf8');
 function extract(name){const i=src.indexOf('function '+name);if(i<0)throw new Error('missing '+name);let d=0;for(let j=src.indexOf('{',i);j<src.length;j++){if(src[j]==='{')d++;if(src[j]==='}'&&--d===0)return src.slice(i,j+1)}throw new Error('unclosed '+name)}
 eval(extract('classifyTaskFailure'));
 const cases=[
