@@ -1,0 +1,8 @@
+# Example only. Replace <repo> and commands with your own Muse host setup.
+# Do not put tokens, passwords, or real host details in this file.
+# Planner backup check every 10 minutes
+*/10 * * * * cd <repo> && ./scripts/health-check.sh >> <log-dir>/planner-backup.log 2>&1
+# Proactive audit reminder every 30 minutes (run your Muse audit task here)
+*/30 * * * * echo "run minecraft proactive audit" >> <log-dir>/audit-reminder.log
+# Danmaku fallback / knowledge update hourly
+0 * * * * echo "run danmaku fallback and knowledge update" >> <log-dir>/hourly.log

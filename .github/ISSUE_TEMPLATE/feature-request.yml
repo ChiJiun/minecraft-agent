@@ -1,0 +1,28 @@
+name: Feature request / 功能建議
+description: 新技能、viewer、彈幕或架構改善建議
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: branch
+    attributes:
+      label: 建議落點
+      options:
+        - main（外部專案整合版）
+        - self-built（自建完整版）
+        - 兩者都需要
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解決的問題
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建議做法與驗收
+      description: 模組位置、前置條件、成功判定、失敗處理、測試方式
+    validations:
+      required: true

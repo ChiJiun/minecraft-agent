@@ -1,0 +1,61 @@
+name: Integration task / 整合任務
+description: 把自建模組接進 Mindcraft 主體，或補齊自建完整版
+title: "[integration] "
+labels: ["integration"]
+body:
+  - type: dropdown
+    id: target-branch
+    attributes:
+      label: 目標分支
+      description: main 是外部專案整合版；self-built 是自建完整版
+      options:
+        - main（外部專案整合版）
+        - self-built（自建完整版）
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: 模組
+      description: 例如食物核心、封洞、彈幕 FIFO、viewer HUD
+      placeholder: 模組名稱
+    validations:
+      required: true
+  - type: textarea
+    id: source-target
+    attributes:
+      label: 來源與目標檔案
+      description: 自建來源檔案、Mindcraft mode/command/overlay 目標檔案
+      placeholder: |
+        來源：
+        目標：
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 驗收方式
+      description: 前置條件、成功 delta、失敗分類、重試上限、中斷恢復、測試或截圖證據
+    validations:
+      required: true
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: 難度
+      options:
+        - good first issue（範圍小、驗收可自動化）
+        - 一般
+        - 需要實機／直播驗證
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 安全確認
+      options:
+        - label: 不含 token、密碼、session、世界存檔或私人主機資訊
+          required: true
+        - label: 外部程式碼授權已確認；無授權專案只 clean-room 重寫概念
+          required: true
+        - label: 不新增外部 LLM API key 或付費服務依賴
+          required: true

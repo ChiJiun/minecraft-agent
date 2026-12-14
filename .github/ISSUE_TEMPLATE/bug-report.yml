@@ -1,0 +1,33 @@
+name: Bug report / 問題回報
+description: bot、viewer、彈幕或部署問題
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: branch
+    attributes:
+      label: 分支
+      options:
+        - main（外部專案整合版）
+        - self-built（自建完整版）
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 發生什麼事
+      description: 預期行為、實際行為、發生時 bot 狀態（血量／飢餓／目標／位置可去識別化）
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 重現步驟與證據
+      description: 步驟、相關 log、截圖或錄影；請先移除 token、帳號、真實主機資訊
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 版本
+      placeholder: Minecraft / Paper / Node.js / commit

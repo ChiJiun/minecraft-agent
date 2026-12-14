@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing / 參與整合
+    url: https://github.com/ChiJiun/minecraft-agent/blob/main/CONTRIBUTING.md
+    about: 分支定位、整合原則與 PR 檢查
+  - name: Roadmap / 整合待辦
+    url: https://github.com/ChiJiun/minecraft-agent/blob/main/ROADMAP.md
+    about: 待辦、good first issues 與驗收範例

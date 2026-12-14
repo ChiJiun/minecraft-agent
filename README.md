@@ -120,6 +120,13 @@ minecraft-agent/
 - 若只在本機或自架的 offline-mode 伺服器測試，可使用離線使用者名稱，不需要正版帳號；但請勿把 offline-mode 伺服器公開到網際網路。
 - Minecraft 是 Mojang Studios / Microsoft 的商標；本專案與 Mojang、Microsoft 無隸屬關係，也未獲其背書。
 
+## 分支與參與整合
+
+- `main`：**外部專案整合版**，以 Mindcraft 為主體，模型呼叫換成 Muse，再疊加必要流程。
+- `self-built`：**自建完整版**，保存完整自建技能、知識／記憶、planner、審計、彈幕、viewer 與部署文件，作為搬移來源與對照。
+
+想參與整合先看 [CONTRIBUTING.md](CONTRIBUTING.md) 與 [ROADMAP.md](ROADMAP.md)；自建版內容地圖見 [docs/self-built.md](docs/self-built.md)；把 repo 連結交給 Muse 複製部署的提示見 [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md)。
+
 ## 授權
 
 本專案原創程式碼以 [MIT License](LICENSE) 釋出。第三方元件的授權與保留聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
