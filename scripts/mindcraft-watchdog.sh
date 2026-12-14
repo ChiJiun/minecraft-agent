@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
-# EXEC_SINGLE_V3 watchdog: heartbeat stale >60s while mc-mindcraft active
-# -> diagnostic report (SIGUSR2) + restart once; second freeze in 30min
-# -> rollback to mc-bot. Runs as root via systemd timer.
+# WATCHDOG_V2 (rollback only, no restart loop). Runs as root via systemd timer.
+#   heartbeat fresh (-le 60s)            -> nothing
+#   heartbeat stale                      -> SIGUSR2 = diagnostic dump only
+#                                           (main.js handler; it no longer kills
+#                                           the process), wait, re-check
+#   recovered within RECHECK_SECS        -> log the stall, keep running
+#   still stale                          -> rollback: disable mc-mindcraft,
+#                                           enable mc-bot. Never restarts
+#                                           mc-mindcraft, so a freeze can't
+#                                           turn into a restart storm.
+# Re-enabling mc-mindcraft after a rollback is a manual step.
 set -u
-HB=/srv/minecraft/bot/mindcraft-heartbeat.json
-COUNT=/srv/minecraft/mindcraft/watchdog-freezes
-systemctl is-active --quiet mc-mindcraft || exit 0
+HB=${HB:-/srv/minecraft/bot/mindcraft-heartbeat.json}
+LOG=${LOG:-/srv/minecraft/mindcraft/watchdog.log}
+RECHECK_SECS=${RECHECK_SECS:-20}
+SYSTEMCTL=${SYSTEMCTL:-systemctl}
+note() { echo "[watchdog] $(date -Is) $*"; mkdir -p "$(dirname "$LOG")" 2>/dev/null; echo "$(date -Is) $*" >> "$LOG" 2>/dev/null || true; }
+hb_age() { echo $(( $(date +%s) - $(stat -c %Y "$HB" 2>/dev/null || echo 0) )); }
+$SYSTEMCTL is-active --quiet mc-mindcraft || exit 0
 [ -f "$HB" ] || exit 0
-age=$(( $(date +%s) - $(stat -c %Y "$HB") ))
+age=$(hb_age)
 [ "$age" -le 60 ] && exit 0
-echo "[watchdog] heartbeat stale ${age}s"
-pid=$(systemctl show mc-mindcraft -p ExecMainPID --value)
+note "heartbeat stale ${age}s, requesting diagnostic (USR2)"
+pid=$($SYSTEMCTL show mc-mindcraft -p ExecMainPID --value)
 [ -n "$pid" ] && [ "$pid" != 0 ] && kill -USR2 "$pid" 2>/dev/null || true
-sleep 3
-now=$(date +%s); recent=0
-if [ -f "$COUNT" ]; then
-  recent=$(awk -v n="$now" '$1 > n-1800 {c++} END {print c+0}' "$COUNT")
+sleep "$RECHECK_SECS"
+age=$(hb_age)
+if [ "$age" -le 60 ]; then
+  note "heartbeat recovered (${age}s) after stall; no action"
+  exit 0
 fi
-echo "$now" >> "$COUNT"
-if [ "$recent" -ge 1 ]; then
-  echo "[watchdog] second freeze in 30min, rollback mc-bot"
-  systemctl disable --now mc-mindcraft || true
-  systemctl enable --now mc-bot || true
-else
-  systemctl restart mc-mindcraft || true
-fi
+note "heartbeat still stale ${age}s, rollback mc-mindcraft -> mc-bot (no restart)"
+$SYSTEMCTL disable --now mc-mindcraft || true
+$SYSTEMCTL enable --now mc-bot || true

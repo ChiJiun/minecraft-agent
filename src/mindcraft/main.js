@@ -10,6 +10,7 @@ import settings, { setSettings } from './src/agent/settings.js';
 import { attachOverlay } from './src/agent/overlay.js';
 import { setSurvivalExecutor } from './src/agent/commands/survival.js';
 import { createRequire } from 'module';
+import { performance } from 'perf_hooks';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const profile = JSON.parse(fs.readFileSync(path.join(here, 'profiles/muse.json'), 'utf8'));
@@ -72,4 +73,22 @@ function attachRuntime() {
     return true;
 }
 agent.start = async (...a) => { const r = origStart(...a); const t = setInterval(() => { if (agent.bot) { clearInterval(t); attachOverlay(agent); const t2 = setInterval(() => { if (attachRuntime()) clearInterval(t2); }, 1000); } }, 500); return r; };
+// WATCHDOG_V2: SIGUSR2 = diagnostic dump, not death. Without a handler Node's
+// default action for SIGUSR2 terminated the process, so every watchdog
+// "diagnostic" was really a kill + systemd restart.
+process.on('SIGUSR2', () => {
+    try {
+        const dir = process.env.MUSE_BOT_DIR || process.cwd();
+        const require = createRequire(import.meta.url);
+        const rt = (m) => { try { return require(path.join(here, '../bot/runtime', m)); } catch { return {}; } };
+        const diag = { at: new Date().toISOString(), pid: process.pid, uptimeS: Math.round(process.uptime()),
+            slot: globalThis.__museExecSlot?.snapshot?.() || null,
+            action: { current: agent.actions?.currentActionLabel || '', queue: (agent.actions?.queue || []).map(q => q.actionLabel), lag: agent.actions?.lagStats?.() || null, audit: agent.actions?.audit || null },
+            astar: rt('pathfinder-budget.js').astarStats || null, yield: rt('yield.js').yieldStats || null, writes: rt('atomic-write.js').atomicStats || null,
+            memory: process.memoryUsage(), elu: performance.eventLoopUtilization?.() || null };
+        fs.writeFileSync(path.join(dir, 'mindcraft-diag.json'), JSON.stringify(diag, null, 2));
+        try { process.report?.writeReport(path.join(dir, `mindcraft-report-${Date.now()}.json`)); } catch {}
+        console.log('[mindcraft] SIGUSR2 diagnostic written', path.join(dir, 'mindcraft-diag.json'));
+    } catch (e) { console.error('[mindcraft] SIGUSR2 diagnostic failed', e?.message); }
+});
 agent.start(true, null, 0);

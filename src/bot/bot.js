@@ -5579,7 +5579,16 @@ let watchdogArmed = false
 bot.on('physicsTick', () => { lastPhysicsAt = Date.now() })
 if (EMBEDDED && bot.entity) { watchdogArmed = true; lastPhysicsAt = Date.now() } else bot.once('spawn', () => { watchdogArmed = true; lastPhysicsAt = Date.now() })
 let vehicleSince = 0
+// WATCHDOG_V2: a stalled event loop also stops physicsTick, and the old check
+// then saw ">25s stale" the moment the loop came back and exited -> systemd
+// restart -> same stall -> restart storm. Now: if this check itself ran late
+// by about as long as physics was stale, it was a loop stall: record it, keep
+// running. Exit only for a dead connection (physics stale while this check
+// runs on time), never in EMBEDDED mode (Mindcraft owns the connection and
+// the heartbeat watchdog rolls back), and at most 2 times per 30 minutes.
+let _wdLastRunAt = Date.now()
 setInterval(() => {
+  const _wdNow = Date.now(); const loopGapMs = _wdNow - _wdLastRunAt - 5000; _wdLastRunAt = _wdNow
   if (!watchdogArmed) return
   if (bot.vehicle) { // 審計0655 P0:乘船時 physicsTick 本來就停發,不得誤判假連線重啟(x21次/10分鐘)
     if (!vehicleSince) vehicleSince = Date.now()
@@ -5590,11 +5599,22 @@ setInterval(() => {
   vehicleSince = 0
   const staleMs = Date.now() - lastPhysicsAt
   memory.metrics.lastPhysicsStaleMs = staleMs
+  if (loopGapMs > 1000) {
+    memory.metrics.loopStallMaxMs = Math.max(memory.metrics.loopStallMaxMs || 0, loopGapMs)
+    if (loopGapMs > 5000) { memory.metrics.loopStalls = (memory.metrics.loopStalls || 0) + 1; recordEvent('loop_stall', { loopGapMs, staleMs, skill: currentSkill || null, slot: _execSlot.currentName() }, false); log('[watchdog] event loop 停頓', loopGapMs, 'ms(非斷線,不退出) skill=', currentSkill || '無', 'slot=', _execSlot.currentName() || '無') }
+  }
   if (staleMs > 25000) {
+    if (loopGapMs > staleMs - 10000) { lastPhysicsAt = Date.now(); return } // stall, not a dead connection: give physics a fresh window
+    recordEvent('physics_stale', { staleMs }, true)
+    if (EMBEDDED) { log('[watchdog] 無 physics tick', staleMs, 'ms;EMBEDDED 由 Mindcraft/外部 watchdog 處理,不退出'); lastPhysicsAt = Date.now(); return }
+    const exits = (memory.metrics.watchdogExitTimes || []).filter(t => Date.now() - t < 30 * 60 * 1000)
+    if (exits.length >= 2) { log('[watchdog] 30分鐘內已重連退出', exits.length, '次,不再連環重啟;交外部 watchdog 決定回滾'); lastPhysicsAt = Date.now(); return }
+    memory.metrics.watchdogExitTimes = exits.concat([Date.now()])
     memory.metrics.watchdogRestarts = (memory.metrics.watchdogRestarts || 0) + 1
-    saveMemory(); recordEvent('watchdog_restart', { staleMs }, true)
+    recordEvent('watchdog_restart', { staleMs }, true)
+    _saveMemoryNow()
     log('[watchdog] 無 physics tick', staleMs, 'ms，假連線退出交 systemd 重連')
-    process.exit(1)
+    setTimeout(() => process.exit(1), 300) // let the async memory write land; atomic-write also flushes on exit
   }
 }, 5000)
 bot.on('kicked', r => { recordEvent('kicked', { reason: String(r).slice(0, 120) }, true); log('被踢出：', r) })
