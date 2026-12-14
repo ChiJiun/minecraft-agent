@@ -12,7 +12,9 @@
     "vec3": "0.1.10",
     "express": "4.21.2",
     "socket.io": "4.8.1",
-    "socket.io-client": "4.8.1"
+    "socket.io-client": "4.8.1",
+    "minecraft-data": "3.97.0",
+    "prismarine-item": "1.15.0"
   },
   "description": "LLM-planned Mineflayer survival agent for Minecraft Java Edition: gather, craft, build, fight, explore, beat the game, then all advancements.",
   "engines": {
@@ -30,7 +32,8 @@
   "name": "minecraft-agent",
   "scripts": {
     "start": "node src/bot/bot.js",
-    "test": "node tests/test-integration.js && node tests/test-source-port.js"
+    "test": "node tests/test-integration.js && node tests/test-source-port.js && node tests/test-mindcraft.js",
+    "start:mindcraft": "node src/mindcraft/main.js"
   },
   "type": "commonjs",
   "version": "0.1.0",

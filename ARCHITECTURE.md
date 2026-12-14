@@ -89,3 +89,9 @@ flowchart LR
 - 規劃層與執行層以檔案佇列（JSON）溝通：規劃層寫計畫、執行層寫狀態快照與事件紀錄；任一層重啟不影響另一層。
 - 所有外部輸入（觀眾留言、規劃層輸出）都視為不可信：任務 id 必須在白名單內、參數做型別與範圍檢查。
 - 憑證只經環境變數或本機登入快取進入程序，不寫入 log、狀態快照或直播畫面。
+
+## Mindcraft 主體 + Muse overlay
+
+主體為 vendored Mindcraft（MIT，`src/mindcraft/`）；Muse 是唯一模型
+（檔案佇列 provider，無外部 API）。overlay 只補直播/HUD/副手/彈幕佇列/
+食物夜間/任務承諾 state。覆蓋清單：docs/coverage-checklist.md。
