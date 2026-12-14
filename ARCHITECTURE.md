@@ -1,0 +1,91 @@
+# Architecture
+
+minecraft-agent 分三層：非即時的 Duet 規劃層（planner/reviewer/critic 皆 Duet）、即時的 Node.js 執行層、以及 Mineflayer bot 本體。規劃層決定「做什麼」，執行層負責「安全地做完」，反射層保證「活著」。
+
+```mermaid
+flowchart LR
+    subgraph L1["規劃層 (Duet adapter)"]
+        A[目標樹 / 里程碑]
+        B[失敗歸因 DEPS-style]
+        C[經驗檢索 JARVIS-style]
+    end
+    subgraph L2["執行層 (Node.js)"]
+        D[mainLoop]
+        E[任務佇列]
+        F[runSkill 承諾+驗證+熔斷]
+        G[反射層]
+        H[(memory.json)]
+    end
+    subgraph L3["Bot 層 (Mineflayer)"]
+        I[技能原語 Voyager-style]
+        J[modes Mindcraft-style]
+        K[插件: pathfinder/collectblock/pvp/...]
+    end
+    A --> E
+    B --> E
+    H --> C --> A
+    D --> E --> F --> I --> K
+    G -.搶占.-> F
+    J -.自動反射.-> K
+    F --> H
+```
+
+## 1. 規劃層（非即時）
+
+- **目標樹**：主線是通關（木 → 石 → 鐵 → 鑽石 → 地獄 → 終界），之後是全部進度。里程碑以「前置條件 → 產出」表達，靈感來自 Plan4MC 的 skill dependency graph：能用圖搜尋解決的依賴就不詢問 Duet，省 token 也更穩定。
+- **失敗歸因**：任務失敗時先分類（缺前置、目標不存在、路徑失敗、反射中斷、政策延後、部分進度），再決定重試、換策略或排前置任務——DEPS 的 Describe → Explain → Plan → Select 迴圈的 clean-room 實作。
+- **經驗記憶**：成功與失敗的（場景摘要＋計畫＋結果）存成可檢索紀錄，規劃時引用相關經驗——JARVIS-1 memory-augmented planning 的 clean-room 實作；GITM 的三層分解（Decomposer → Planner → Interface）與 text memory 同樣只借鑑概念。
+- **觀眾留言**：留言先經審核（回覆與採納分離：回覆不代表採納），採納的建議只對應到白名單任務 id 進入佇列，永遠不直接執行任意指令或程式碼。
+
+## 2. 執行層（即時）
+
+### mainLoop
+
+唯一的主任務派發者，優先序大致為：
+
+1. 反射檢查（水中逃生、戰鬥、進食）——保命優先
+2. 中斷任務恢復（pendingResume）
+3. 規劃層計畫佇列與觀眾採納佇列
+4. 夜間政策（回基地、睡覺、夜間室內工作）
+5. 自主里程碑分支（依背包與進度推導下一步）
+
+### 任務佇列
+
+| 佇列 | 性質 |
+|---|---|
+| 預覽佇列（planQueue） | 依狀態同步推導未來數步，僅供顯示；承諾中的任務釘在首位 |
+| 規劃佇列 | 外部規劃層寫入的任務序列，執行前逐項做 preflight 重驗（前置條件、距離、風險） |
+| 採納佇列 | 觀眾建議經審核後對應的白名單任務，去重且限量 |
+| 延後清單 | 夜間或政策因素延後的任務，條件滿足後恢復 |
+
+### runSkill：任務承諾與驗證
+
+每個任務都經過同一個邊界：
+
+- **承諾（commitment）**：記錄任務 id、開始時間、最小執行時間、嘗試次數與開始時背包快照；一般任務與觀眾建議不得覆蓋承諾中的任務，只能排隊或等中斷後恢復。
+- **驗證（verification）**：以背包增量（delta）與遊戲狀態判定成功，不接受「函式回傳 true」就當成功；瞬間完成且無位移／背包變化視為假成功。
+- **熔斷（circuit breaker）**：連續失敗進入冷卻並改走備案，避免在同一個失敗點無限重試。
+- **Checkpoint**：中斷（反射、死亡、政策延後）時保存位置、血量、背包快照與失敗分類；恢復前做 preflight，情境已失效（如死亡掉裝）就不盲目重跑。
+- **失敗分類**：`missing_precondition`、`transient_target_missing`、`transient_path_or_target_moved`、`interrupted_reflex`、`policy_deferred`、`partial_progress`、`unsafe_context`、`failed_retryable`。政策延後與反射中斷不消耗重試次數。
+
+### 反射層
+
+並行監聽事件並搶占主任務：受傷／低血／敵對生物接近（戰鬥或逃跑）、溺水（逃出水面）、防繞圈 watchdog（長時間無淨位移就換策略）、死亡（世代計數使進行中任務失效）。中斷靠旗標輪詢加清除 pathfinder 目標實現；主任務被中斷後由 checkpoint 恢復，不遺失進度。
+
+### 記憶
+
+`memory.json` 保存基地／床／箱子位置、里程碑旗標、任務成敗紀錄、熔斷狀態與待恢復承諾；原子寫入（tmp + rename）並保留備份。狀態快照另外輸出供直播畫面與規劃層讀取。記憶檔含世界座標等個人遊玩資料，**不進公開 repo**（見 `.gitignore`）。
+
+## 3. Bot 層（Mineflayer）
+
+- **技能原語**：`goto`、`digBlock`、`craft`、`placeAt`、`equipBest`、`collectDrops` 等基礎原語，向上組成約數十個技能（採木、挖石、狩獵、烹飪、挖礦、農場、基地建造、探索……）。原語設計參考 Voyager control primitives（MIT）。
+- **Modes**：Mindcraft 式的自動反射模式（self-preservation、unstuck、item-collecting 等，MIT 移植／改寫）。
+- **插件載入順序**：pathfinder 先載入 → pvp / collectblock（collectblock 會自行補載 pathfinder 與 tool）→ tool、armor-manager、hawkeye。版本全部 pin 死（見 `package.json`），舊插件在新版 mineflayer 出問題時能歸因。
+- **進食**：自行實作，不使用 `mineflayer-auto-eat`（其傳遞依賴含 GPL-3.0，見 THIRD_PARTY_NOTICES.md）。
+- **直播畫面**：prismarine-viewer 提供第一／第三人稱可切換畫面，疊加 HUD（血量、飢餓、背包、目前目標與任務佇列）。
+
+## 4. 資料流與邊界
+
+- 規劃層與執行層以檔案佇列（JSON）溝通：規劃層寫計畫、執行層寫狀態快照與事件紀錄；任一層重啟不影響另一層。
+- 所有外部輸入（觀眾留言、規劃層輸出）都視為不可信：任務 id 必須在白名單內、參數做型別與範圍檢查。
+- 憑證只經環境變數或本機登入快取進入程序，不寫入 log、狀態快照或直播畫面。

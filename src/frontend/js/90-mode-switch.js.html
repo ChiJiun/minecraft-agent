@@ -1,0 +1,65 @@
+    <script>
+    // 雙模式：真實畫面（預設，原版客戶端串流）/ viewer 絲滑（每位觀眾各自切視角）
+    (function () {
+      const video = document.getElementById('real-video')
+      const btn = document.createElement('button')
+      btn.id = 'mode-btn'; btn.textContent = '🎥 真實'
+      btn.style.cssText = 'padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;margin-left:8px'
+      const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
+      // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示
+      const gStyle=document.createElement('style')
+      gStyle.textContent='canvas,#real-video{filter:brightness(var(--duet-bright,1)) contrast(var(--duet-contrast,1)) saturate(1.05)}#bright-label{position:fixed;left:10px;bottom:118px;z-index:30;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#ffe9a8;font-size:12px;pointer-events:none;display:none}body.ui-hidden #bright-label{display:none!important}'
+      document.head.appendChild(gStyle)
+      let gamma='bright'; try{gamma=localStorage.getItem('duet_gamma')||'bright'}catch(e){}
+      const gBtn=document.createElement('button'); gBtn.id='gamma-btn'
+      gBtn.style.cssText=btn.style.cssText
+      function applyGamma(){window.__duetGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ 增亮':'🌙 原版';if(gamma==='vanilla')document.documentElement.style.setProperty('--duet-bright',1);document.documentElement.style.setProperty('--duet-contrast',1)}
+      gBtn.addEventListener('click',()=>{gamma=gamma==='bright'?'vanilla':'bright';try{localStorage.setItem('duet_gamma',gamma)}catch(e){}applyGamma()})
+      vs.insertBefore(gBtn, btn.nextSibling); applyGamma()
+      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ 增亮中'; document.body.appendChild(bLabel)
+      let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+      let hls = null
+      function startStream () {
+        const src = '/stream/live.m3u8'
+        if (!window.MediaSource && video.canPlayType('application/vnd.apple.mpegurl')) { video.src = src; video.play().catch(() => {}) }
+        else if (window.Hls && window.Hls.isSupported()) {
+          if (hls) hls.destroy()
+          hls = new window.Hls({ liveSyncDurationCount: 3, maxBufferLength: 10 })
+          hls.loadSource(src); hls.attachMedia(video)
+          hls.on(window.Hls.Events.ERROR, (e, d) => { if (d.fatal) setTimeout(startStream, 3000) })
+          video.play().catch(() => {})
+        } else {
+          const s = document.createElement('script')
+          s.src = '/hls.min.js'
+          s.onload = startStream; s.onerror = () => setTimeout(startStream, 5000)
+          document.head.appendChild(s)
+        }
+      }
+      function apply () {
+        const real = mode === 'real'
+        video.style.display = real ? 'block' : 'none'
+        btn.textContent = real ? '🎥 真實' : '🖥 絲滑'
+        // 真實模式用原版手部/準星，隱藏 viewer 疊加動畫；HUD/E背包/L成就保留
+        for (const id of ['hand', 'crosshair', 'crack-overlay', 'vignette', 'hurt-flash']) {
+          const el = document.getElementById(id); if (el) el.style.visibility = real ? 'hidden' : ''
+        }
+        document.getElementById('view-mode-label').textContent = real
+          ? '第一人稱跟隨' : document.getElementById('view-mode-label').textContent
+        const tvb = document.getElementById('toggle-view-btn')
+        tvb.style.visibility = real ? 'hidden' : ''
+        tvb.style.pointerEvents = real ? 'none' : ''
+        if (real) { startStream() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src') }
+        window.__duetMode = mode
+      }
+      video.addEventListener('playing', () => {
+        const l = document.getElementById('loading'); if (l && mode === 'real') l.style.display = 'none'
+      })
+      btn.addEventListener('click', () => {
+        mode = mode === 'real' ? 'viewer' : 'real'
+        document.cookie = 'duet_mode=' + mode + '; path=/; max-age=31536000; SameSite=Lax'
+        apply()
+      })
+      apply()
+    })()
+    </script>
+    <script type="text/javascript" src="index.js?v=20261213k"></script>

@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Environment & credentials — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+token*.json
+secrets/
+
+# Microsoft / Minecraft auth cache (equivalent to account login — never share)
+auth-cache/
+.nmp-cache/
+profilesFolder/
+
+# Runtime state & personal play data
+memory.json
+memory.json.bak
+state.json
+events.json
+plan-queue.json
+adopted-queue.json
+coder-queue.json
+planner-trigger.json
+skills-approved/
+logs/
+*.log
+
+# World saves & server files — never commit
+world/
+world_nether/
+world_the_end/
+*.mca
+server.properties
+ops.json
+whitelist.json
+banned-*.json
+usercache.json
+*.jar
+
+# Replay / recordings / screenshots
+replay/
+recordings/
+screenshots/
+frames/
+*.mp4
+*.mkv
+*.webm
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

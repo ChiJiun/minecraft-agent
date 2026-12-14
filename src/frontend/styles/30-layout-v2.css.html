@@ -1,0 +1,66 @@
+<style id="duet-layout-v2">
+:root{--glass:rgba(12,16,20,.62);--glass2:rgba(12,16,20,.45);--line:rgba(255,255,255,.22);--accent:#7ee83a;--gold:#ffd83d;--radius:12px}
+body{font-family:"PingFang TC","Microsoft JhengHei",system-ui,-apple-system,"Segoe UI",sans-serif}
+.hud{text-shadow:0 1px 3px rgba(0,0,0,.8)}
+/* 頂部左：控制群組 */
+#view-switch{top:14px;left:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:46vw}
+#toggle-view-btn,#mode-btn,#inv-btn,#adv-btn{pointer-events:auto;padding:9px 15px!important;font-size:14px!important;font-weight:600;letter-spacing:.02em;border-radius:999px!important;border:1px solid var(--line)!important;background:var(--glass)!important;color:#fff!important;cursor:pointer;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 4px 16px rgba(0,0,0,.35);transition:background .15s,transform .15s;margin:0!important}
+#toggle-view-btn:hover,#mode-btn:hover,#inv-btn:hover,#adv-btn:hover{background:rgba(40,52,44,.78)!important;transform:translateY(-1px)}
+#view-mode-label{margin:0;padding:7px 12px;border-radius:999px;background:var(--glass2);border:1px solid rgba(255,255,255,.12);font-size:13px;backdrop-filter:blur(10px);min-width:132px;text-align:center;box-sizing:border-box}
+#toggle-view-btn{width:98px;height:42px;box-sizing:border-box}#mode-btn{width:152px;height:42px;box-sizing:border-box;text-align:center}
+#view-switch{align-items:center}#view-mode-label{height:35px;line-height:21px}
+#goal-bar{display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:16px;padding:8px 14px 10px;white-space:normal}
+.goal-title{font-size:16px;font-weight:800;letter-spacing:.06em;line-height:1.2;text-align:center}
+.goal-cells{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.goal-cell{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:3px 9px;line-height:1.35}
+.goal-cell small{font-size:11px;opacity:.65;font-weight:600}
+.goal-cell b{font-size:13.5px;font-weight:700}
+/* 頂部中：目標列 */
+#goal-bar{top:14px;left:50%;transform:translateX(-50%);background:var(--glass);border:1px solid var(--line);padding:10px 20px;border-radius:999px;font-size:15px;font-weight:600;letter-spacing:.02em;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 6px 24px rgba(0,0,0,.4);max-width:min(640px,52vw)}
+/* 頂部右：背包/成就直排 + 觀眾晶片 */
+#inv-btn{top:14px;right:14px}
+#adv-btn{top:62px!important;right:14px}
+#stat-chip{position:fixed;top:110px;right:14px;z-index:9999;color:#fff;background:var(--glass2);border:1px solid rgba(255,255,255,.12);padding:6px 12px;border-radius:999px;font-size:13px;backdrop-filter:blur(10px);pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+#conn-banner{top:64px!important;background:rgba(146,98,8,.92)!important;border:1px solid rgba(255,216,61,.5);border-radius:999px!important;padding:9px 18px!important;font-size:14px!important;backdrop-filter:blur(8px);box-shadow:0 6px 24px rgba(0,0,0,.4)}
+#info-panel{top:64px;left:14px;background:var(--glass);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(12px);padding:12px 16px}
+#bottom-hud{bottom:14px}
+.slot{border-radius:6px;background:rgba(10,12,14,.5)}
+/* 成就面板打磨 */
+#adv-overlay{background:rgba(4,8,6,.66);backdrop-filter:blur(4px)}
+#adv-panel{width:min(960px,97vw);height:min(660px,94vh);border-radius:10px;background:#c6c6c6}
+#adv-head{padding:14px 18px 6px;gap:12px}
+#adv-head b{font-size:20px;letter-spacing:.04em}
+#adv-count{font-weight:700;font-size:15px;background:#555;color:#fff;padding:3px 12px;border-radius:999px}
+#adv-prog{height:12px;border-radius:6px;overflow:hidden}
+#adv-prog i{background:linear-gradient(90deg,#4caf50,#7ee83a);transition:width .4s}
+#adv-close{margin-left:auto;width:34px;height:34px;border-radius:8px;border:2px solid;border-color:#fff #555 #555 #fff;background:#8b8b8b;font-size:16px;cursor:pointer;color:#222}
+#adv-close:hover{background:#a8a8a8}
+#adv-tabs{padding:8px 18px 0;gap:6px}
+.adv-tab{padding:9px 16px;border-radius:8px 8px 0 0;font-size:15px;transition:background .15s}
+.adv-tab:hover{background:#9d9d9d}.adv-tab.sel{background:#c6c6c6;box-shadow:inset 0 3px 0 var(--accent)}
+#adv-tree-wrap{margin:0 18px 18px;border-radius:6px;background:#232323 repeating-conic-gradient(#2e2e2e 0 25%,#232323 0 50%) 0 0/32px 32px;scrollbar-color:#888 #333}
+.adv-node{width:54px;height:54px;border-radius:4px;transition:transform .12s,box-shadow .12s}
+.adv-node:hover{transform:translate(-50%,-50%) scale(1.14);box-shadow:0 0 0 3px var(--gold),0 8px 20px rgba(0,0,0,.5);z-index:5}
+.adv-node.done{background:#9ed69e;box-shadow:inset 0 0 0 2px rgba(46,125,50,.45)}
+.adv-node.goal{border-radius:50%}
+#adv-tip{border-radius:8px;padding:10px 13px;font-size:15px;box-shadow:0 10px 30px rgba(0,0,0,.55);max-width:300px}
+#adv-tip .d{font-size:13.5px;line-height:1.5}
+/* 載入/滿員 */
+#loading{background:radial-gradient(ellipse at 50% 40%,#1d2b1d 0%,#0c120c 70%)!important}
+@media(max-width:1350px){#goal-bar{top:70px;max-width:min(640px,92vw);font-size:13.5px;padding:9px 14px;white-space:normal;text-align:center;line-height:1.45}#conn-banner{top:122px!important}}
+@media(max-width:900px){#goal-bar{font-size:13.5px}}
+@media(max-width:640px){
+ #view-switch{top:10px;left:10px;max-width:62vw;gap:6px}
+ #toggle-view-btn,#mode-btn,#inv-btn,#adv-btn{padding:8px 12px!important;font-size:13px!important}
+ #view-mode-label{font-size:12px;padding:6px 9px}
+ #goal-bar{top:104px;left:10px;right:10px;transform:none;max-width:none;font-size:13px;padding:8px 12px;text-align:center;white-space:normal;line-height:1.45}
+ #inv-btn{top:10px;right:10px}#adv-btn{top:54px!important;right:10px}
+ #stat-chip{top:auto;bottom:118px;right:10px;font-size:12px;padding:5px 10px}
+ #conn-banner{top:152px!important}
+ #adv-panel{width:100vw;height:100dvh;border-radius:0;border:none}
+ #adv-head{padding:12px 12px 4px}#adv-tabs{padding:6px 12px 0;overflow-x:auto;flex-wrap:nowrap}
+ .adv-tab{white-space:nowrap;padding:8px 12px;font-size:14px}
+ #adv-tree-wrap{margin:0 10px 12px}.adv-node{width:46px;height:46px}
+ #bottom-hud{bottom:8px}
+}
+</style>

@@ -1,0 +1,93 @@
+      // 連線韌性：bot 重啟部署時 viewer 會斷約 30 秒。短暫中斷不跳紅色警告，
+      // 保留最後畫面與 HUD，顯示「重連中」，指數退避自動重連，恢復後自動接續，不需手動刷新。
+      const RECONNECT_OPTS = {
+        reconnection: true, reconnectionAttempts: Infinity,
+        reconnectionDelay: 500, reconnectionDelayMax: 5000, randomizationFactor: 0.5,
+        timeout: 10000
+      }
+      const hudSocket = io({ path: '/socket.io', query: { hud: '1' }, transports: ['polling', 'websocket'], ...RECONNECT_OPTS }) // RENDER_FIX_V1:polling 先握手再升級,bot 重啟空窗不噴 WS 502
+      let lastStatusAt = Date.now()
+      let outageSince = null
+      let reconnectAttempts = 0
+      let bannerTimer = null
+      function updateBanner () {
+        const banner = document.getElementById('conn-banner')
+        if (!outageSince || window.__duetPaused) { banner.style.display = 'none'; return }
+        const secs = Math.round((Date.now() - outageSince) / 1000)
+        if (secs < 4) { banner.style.display = 'none'; return } // 寬限期：短斷不打擾
+        banner.style.display = 'block'
+        banner.textContent = secs < 60
+          ? '🔄 更新中，自動重連…（已 ' + secs + ' 秒，畫面保留中）'
+          : '🔄 更新中，自動重連…（已 ' + secs + ' 秒，第 ' + reconnectAttempts + ' 次嘗試，不需重新整理）'
+      }
+      function markOutage () {
+        if (!outageSince) outageSince = Date.now()
+        if (!bannerTimer) bannerTimer = setInterval(updateBanner, 1000)
+        updateBanner()
+      }
+      function markRecovered () {
+        outageSince = null; reconnectAttempts = 0
+        if (bannerTimer) { clearInterval(bannerTimer); bannerTimer = null }
+        document.getElementById('conn-banner').style.display = 'none'
+      }
+      hudSocket.on('duet-status', s => { lastStatusAt = Date.now(); markRecovered(); renderStatus(s) })
+      hudSocket.on('disconnect', () => { if (!window.__duetPaused) markOutage() })
+      hudSocket.on('connect', () => { /* 等第一筆 status 才算恢復，避免假恢復閃爍 */ })
+      hudSocket.io.on('reconnect_attempt', n => { reconnectAttempts = n })
+      // 主 viewer socket（bundle 暴露 __duetSocket）：同樣納入中斷提示
+      ;(function hookMainSocket () {
+        const ms = window.__duetSocket
+        if (!ms) { setTimeout(hookMainSocket, 500); return }
+        ms.on('disconnect', () => { if (!window.__duetPaused) markOutage() })
+        ms.on('connect', () => { if (Date.now() - lastStatusAt < 3000) markRecovered() })
+      })()
+      window.addEventListener('duet-reconnected', () => { if (Date.now() - lastStatusAt < 3000) markRecovered() })
+      // 看門狗：status 超過 8 秒沒更新視為假連線，強制重連；中斷期間輪詢 status.json，
+      // 伺服器一回來就主動把兩個 socket 拉起來，不等退避計時。
+      setInterval(() => {
+        if (window.__duetPaused) return
+        const staleMs = Date.now() - lastStatusAt
+        if (staleMs > 8000) {
+          markOutage()
+          fetch('/status.json', { cache: 'no-store' }).then(r => {
+            if (!r.ok) throw new Error(r.status)
+            if (r.headers.get('x-status-stale')) throw new Error('stale') // RENDER_FIX_V1:front 快取供應≠bot 回來,不假恢復
+            return r.json()
+          }).then(s => {
+            lastStatusAt = Date.now(); markRecovered(); renderStatus(s)
+            if (!hudSocket.connected) hudSocket.connect()
+            const ms = window.__duetSocket
+            if (ms && !ms.connected) ms.connect()
+          }).catch(() => {
+            if (hudSocket.connected && staleMs > 15000) { hudSocket.disconnect(); hudSocket.connect() }
+          })
+        }
+      }, 3000)
+      // 人數已滿：8 秒內沒收到第一幀且人數達上限 → 顯示友善頁面自動重試
+      let gotFrame = false
+      window.addEventListener('duet-first-frame', () => { gotFrame = true })
+      setTimeout(() => {
+        fetch('/status.json').then(r => r.json()).then(s => {
+          if (!gotFrame && s.viewers >= s.maxViewers) {
+            const o = document.getElementById('full-overlay'); o.style.display = 'flex'
+            document.getElementById('loading').style.display = 'none'
+            let n = 30
+            setInterval(() => { n--; document.getElementById('retry-count').textContent = n; if (n <= 0) location.reload() }, 1000)
+          }
+        }).catch(() => {})
+      }, 8000)
+      // 分頁隱藏超過 5 分鐘自動斷開釋放名額
+      let hiddenSince = null
+      document.addEventListener('visibilitychange', () => { hiddenSince = document.hidden ? Date.now() : null })
+      setInterval(() => {
+        if (hiddenSince && Date.now() - hiddenSince > 300000) {
+          window.__duetPaused = true
+          if (window.__duetDisconnect) window.__duetDisconnect()
+          hudSocket.disconnect()
+          const o = document.getElementById('full-overlay')
+          o.querySelector('div').textContent = '⏸️ 已暫停觀看（分頁隱藏太久）'
+          o.style.display = 'flex'
+          hiddenSince = null
+        }
+      }, 30000)
+    </script>

@@ -1,0 +1,151 @@
+      let lastHotbarKey = ''
+      function hudSlotEl (it, full, selected) {
+        const d = document.createElement('div')
+        d.className = 'slot' + (selected ? ' selected' : '')
+        if (it) {
+          const img = document.createElement('img')
+          img.alt = it.name; img.title = it.name
+          attachIcon(img, it.name)
+          d.appendChild(img)
+          const f = full || it
+          if (f && f.maxDurability) {
+            const used = f.durabilityUsed || 0
+            d.title = (f.displayName || it.name) + ' 耐久 ' + (f.maxDurability - used) + '/' + f.maxDurability
+            if (used > 0) {
+              const frac = Math.max(0, 1 - used / f.maxDurability)
+              const bar = document.createElement('div'); bar.className = 'dur'
+              const fill = document.createElement('i')
+              fill.style.width = Math.round(frac * 100) + '%'
+              fill.style.background = 'hsl(' + Math.round(frac * 120) + ',100%,45%)'
+              bar.appendChild(fill); d.appendChild(bar)
+            }
+          }
+          if (it.count > 1) { const c = document.createElement('span'); c.className = 'count'; c.textContent = it.count; d.appendChild(c) }
+        }
+        return d
+      }
+      function renderHotbar (hotbar, heldSlot, slots, offhandInfo) {
+        const off = slots ? slots[45] : null
+        const key = JSON.stringify(hotbar) + '|' + heldSlot + '|' +
+          JSON.stringify((slots || []).slice(36, 45).map(x => x && [x.durabilityUsed, x.maxDurability])) + '|' + JSON.stringify(off) + '|' + JSON.stringify(offhandInfo || null)
+        if (key === lastHotbarKey) return
+        lastHotbarKey = key
+        const el = document.getElementById('hotbar')
+        el.innerHTML = ''
+        hotbar.forEach((it, idx) => el.appendChild(hudSlotEl(it, slots ? slots[36 + idx] : null, idx === heldSlot)))
+        // 副手格常駐：快捷欄左側永遠顯示，空副手也跳出空槽；有物品顯示圖示+耐久+數量
+        const offEl = document.getElementById('offhand-slot')
+        if (offEl) {
+          const fresh = hudSlotEl(off, off, false)
+          offEl.className = fresh.className + (off ? '' : ' offhand-empty')
+          offEl.innerHTML = fresh.innerHTML
+          const purpose = off ? ((offhandInfo && offhandInfo.purpose) || ({ shield: '格擋', torch: '照明', totem_of_undying: '保命' })[off.name] || (/cooked_|bread|apple|berries|carrot|melon/.test(off.name) ? '回血' : '墊高封洞')) : ''
+          offEl.dataset.label = off ? '副手·' + purpose : '副手'
+          offEl.title = off ? '副手：' + (fresh.title || off.name) + '（用途：' + purpose + ((offhandInfo && offhandInfo.reason) ? '，' + offhandInfo.reason : '') + '）' : '副手（空）'
+          offEl.style.display = 'block'
+        }
+      }
+      let lastVitalsKey = ''
+      function renderVitals (health, food) {
+        const key = health + '|' + food
+        if (key === lastVitalsKey) return
+        lastVitalsKey = key
+        const hearts = document.getElementById('hearts'); hearts.innerHTML = ''
+        for (let i = 0; i < 10; i++) {
+          const v = health - i * 2
+          const img = document.createElement('img')
+          img.src = TEX + 'gui/sprites/hud/heart/' + (v >= 2 ? 'full' : v >= 1 ? 'half' : 'container') + '.png'
+          hearts.appendChild(img)
+        }
+        const foodEl = document.getElementById('food'); foodEl.innerHTML = ''
+        for (let i = 9; i >= 0; i--) {
+          const v = food - i * 2
+          const img = document.createElement('img')
+          img.src = TEX + 'gui/sprites/hud/food_' + (v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty') + '.png'
+          foodEl.appendChild(img)
+        }
+      }
+      let lastHeldName = null; let lastOffhandName = null
+      function renderHand (s) {
+        const held = (s.hotbar || [])[s.heldSlot]
+        const name = held ? held.name : null
+        const hand = document.getElementById('hand')
+        const img = document.getElementById('hand-img')
+        const first = window.__duetViewMode ? window.__duetViewMode() === 'first' : true
+        hand.style.display = first ? 'block' : 'none'
+        if (name !== lastHeldName) {
+          lastHeldName = name
+          if (name) {
+            img.style.display = 'block'
+            attachIcon(img, name)
+          } else img.style.display = 'none'
+          hand.classList.remove('equip'); void hand.offsetWidth; hand.classList.add('equip')
+        }
+        // 第一人稱副手（左下）：有副手物品才顯示，盾牌舉起格擋時往中間抬
+        const off = s.slots ? s.slots[45] : null
+        const offName = off ? off.name : null
+        const offHand = document.getElementById('offhand-hand')
+        if (offHand) {
+          offHand.style.display = (first && offName) ? 'block' : 'none'
+          if (offName !== lastOffhandName) {
+            lastOffhandName = offName
+            if (offName) attachIcon(document.getElementById('offhand-img'), offName)
+            offHand.classList.remove('equip'); void offHand.offsetWidth; offHand.classList.add('equip')
+          }
+          offHand.classList.toggle('blocking', offName === 'shield' && /格擋|舉盾|戰鬥|骷髏|苦力怕/.test(s.goal || ''))
+        }
+        const active = /挖|砍|狩獵|戰鬥|採集|建造|冶煉|烹飪/.test(s.goal || '')
+        hand.classList.toggle('swing', active && !/吃|進食/.test(s.goal || ''))
+        hand.classList.toggle('eat', /吃|進食/.test(s.goal || ''))
+        hand.classList.toggle('bow', !!name && name === 'bow' && /戰鬥|弓|狩獵/.test(s.goal || ''))
+      }
+      function renderStatus (s) {
+        renderHotbar(s.hotbar || [], s.heldSlot, s.slots, s.offhand)
+        renderHand(s)
+        renderVitals(s.health ?? 20, s.food ?? 20)
+        document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
+        document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : ''
+        const p = s.pos || {}
+        const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+        const parts = String(s.goal || '探索中').split('｜').map(t => t.trim())
+        const titleM = (parts[0] || '').match(/^(.*?)\s*(Day\s*\d+)?$/)
+        const title = '主線通關打龍｜全成就挑戰'
+        const day = titleM[2] || ''
+        const adv = parts.find(t => /^成就/.test(t)) || ''
+        const smallGoal = (parts.find(t => /^小目標/.test(t)) || '').replace(/^小目標[:：]\s*/, '')
+        const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join('｜') || '探索中'
+        const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
+        document.getElementById('goal-title-top').textContent = '🎯 ' + title
+        document.getElementById('goal-bar').innerHTML =
+          '<span class="goal-cells">' + cell('天數', day) + cell('成就', adv.replace(/^成就\s*/, '')) +
+          cell('死亡', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
+          cell('小目標', smallGoal) + cell('當前目標', goal) + cell('座標', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
+      }
+      // 疾跑 FOV（原版 dynamic FOV）：依座標變化估速度，疾跑時 FOV 70→77 平滑過渡
+      let lastPos = null; let lastPosT = 0; let targetFov = 70
+      const _renderStatus = renderStatus
+      renderStatus = function (s) {
+        _renderStatus(s)
+        const now = performance.now()
+        if (s.pos && lastPos && now > lastPosT) {
+          const d = Math.hypot(s.pos.x - lastPos.x, s.pos.z - lastPos.z)
+          const speed = d / ((now - lastPosT) / 1000)
+          if (speed < 12) targetFov = speed > 4.8 ? 77 : 70
+        }
+        if (s.pos) { lastPos = s.pos; lastPosT = now }
+      }
+      window.__duetRenderStatus = s => renderStatus(s) // QA 唯讀渲染入口(副手盾牌注入驗證)
+      ;(function fovLoop () {
+        requestAnimationFrame(fovLoop)
+        const cam = window.__duetCam
+        if (cam && Math.abs(cam.fov - targetFov) > 0.01) {
+          cam.fov += (targetFov - cam.fov) * 0.08
+          cam.updateProjectionMatrix()
+        }
+      })()
+      // 死亡次數：socket duet-status 不帶 deaths，輪詢 status.json（front 合併 memory metrics）快取供資訊格渲染
+      ;(function deathsPoll () {
+        const upd = () => fetch('/status.json', { cache: 'no-store' }).then(r => r.json()).then(s => { if (s.deaths != null) window.__deaths = Math.max(window.__deaths || 0, s.deaths) }).catch(() => {}) // RENDER_FIX_V1:死亡數單調不減,來源歸零也不倒退顯示
+        upd(); setInterval(upd, 5000)
+      })()
+

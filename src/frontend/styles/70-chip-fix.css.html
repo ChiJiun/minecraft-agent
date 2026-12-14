@@ -1,0 +1,59 @@
+<style id="viewer-chip-fix">
+/* 人數晶片不被留言欄遮擋：手機版上移到留言欄上方，層級高於彈幕列 */
+#stat-chip{z-index:10004}
+/* token 狀態橫幅：目標列下方置中，normal 時 JS 隱藏 */
+#token-banner{position:fixed;top:84px;left:50%;transform:translateX(-50%);z-index:10003;color:#fff;border:1px solid rgba(255,255,255,.25);padding:5px 14px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.8);box-shadow:0 4px 18px rgba(0,0,0,.4)}
+#token-banner.exhausted{background:rgba(190,18,18,.92);font-size:15px;padding:8px 18px}
+#token-banner.critical{background:rgba(150,32,32,.78)}
+@media(max-width:640px){#stat-chip{top:auto;bottom:148px;right:8px}#dm-msg{bottom:182px}#token-banner{top:122px;font-size:12px;padding:5px 12px;white-space:normal;text-align:center;border-radius:14px;line-height:1.35}}
+/* 響應式與按鈕位置（2026-12-14 全面驗證後）：
+   左上=顯示控制（模式/增亮/視角），右上=內容（背包/成就），
+   底部置中=彈幕，右下=UI 開關拇指區；間距至少 6px 防誤觸，不擋中心準星。 */
+.inv-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+body:has(#inv-overlay.open,#adv-overlay.open) #dm-bar,
+body:has(#inv-overlay.open,#adv-overlay.open) #dm-msg,
+body:has(#inv-overlay.open,#adv-overlay.open) #ui-toggle-btn,
+body:has(#inv-overlay.open,#adv-overlay.open) #bright-label,
+body:has(#inv-overlay.open,#adv-overlay.open) #stat-chip,
+body:has(#inv-overlay.open,#adv-overlay.open) #token-banner,
+body:has(#inv-overlay.open,#adv-overlay.open) #goal-bar,
+body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!important}
+@media(max-width:1100px){
+  /* 視角標籤與置中標題相疊，窄寬隱藏（視角鈕本身已表意） */
+  #view-mode-label{display:none!important}
+  /* 資訊格下移後 token 橫幅跟著下移，不蓋資訊格 */
+  #token-banner{top:108px}
+}
+@media(max-height:520px) and (min-width:641px){#token-banner{top:84px}#inv-btn{right:91px}}
+@media(max-width:640px){
+  #view-switch{max-width:none;flex-wrap:nowrap;gap:6px}
+  /* 背包/成就間距由 1px 拉到 8px 防誤觸 */
+  #inv-btn{right:81px}
+  #goal-bar{top:84px!important}
+  /* 資訊格兩列高約 48px，token 橫幅排在其下 */
+  #token-banner{top:140px}
+  /* 增亮標籤/人數/UI 開關移到彈幕列上方同一列，左右分開不撞彈幕與 HUD */
+  #bright-label{left:8px;bottom:162px}
+  #ui-toggle-btn{right:8px;bottom:162px}
+  #stat-chip{top:auto;bottom:168px;right:56px}
+  #dm-msg{bottom:196px}
+}
+@media(max-width:380px){
+  /* 窄屏五鈕同列：縮寬不換行，間距仍 >=4px，背包/成就間距 8px */
+  #view-switch{left:6px;gap:4px}
+  #toggle-view-btn,#mode-btn,#gamma-btn,#inv-btn,#adv-btn{width:56px;padding:0 4px!important;font-size:12px!important}
+  #adv-btn{right:6px}#inv-btn{right:70px}
+  #dm-bar{width:calc(100vw - 12px)}
+  #dm-name{width:52px}
+  /* 快捷欄 9 格縮到 31px，320px 寬不截斷 */
+  .slot{width:31px;height:31px}.slot img{width:24px;height:24px}
+  #vitals,#xp-wrap{width:300px;max-width:94vw}
+  #hearts img,#food img{width:14px;height:14px}
+}
+@media(max-width:340px){
+  /* 極窄屏先藏暱稱欄，彈幕輸入保留可用寬度 */
+  #dm-name{display:none}
+}
+</style>
+</body>
+</html>

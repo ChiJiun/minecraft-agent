@@ -1,0 +1,38 @@
+{
+  "author": "ChiJiun",
+  "dependencies": {
+    "minecrafthawkeye": "1.2.5",
+    "mineflayer": "4.39.1",
+    "mineflayer-armor-manager": "2.0.1",
+    "mineflayer-collectblock": "1.6.0",
+    "mineflayer-pathfinder": "2.4.5",
+    "mineflayer-pvp": "1.3.2",
+    "mineflayer-tool": "1.2.0",
+    "prismarine-viewer": "1.33.0",
+    "vec3": "0.1.10"
+  },
+  "description": "LLM-planned Mineflayer survival agent for Minecraft Java Edition: gather, craft, build, fight, explore, beat the game, then all advancements.",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "minecraft",
+    "mineflayer",
+    "agent",
+    "llm",
+    "bot"
+  ],
+  "license": "MIT",
+  "main": "src/bot.js",
+  "name": "minecraft-agent",
+  "scripts": {
+    "start": "node src/bot.js"
+  },
+  "type": "commonjs",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ChiJiun/minecraft-agent.git"
+  },
+  "homepage": "https://github.com/ChiJiun/minecraft-agent"
+}

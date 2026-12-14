@@ -1,0 +1,27 @@
+<style>
+#adv-btn{top:60px;right:12px;pointer-events:auto;padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
+#adv-overlay{display:none;position:fixed;inset:0;z-index:10003;background:rgba(0,0,0,.55);align-items:center;justify-content:center}
+#adv-overlay.open{display:flex}
+#adv-panel{background:#c6c6c6;border:3px solid;border-color:#fff #555 #555 #fff;border-radius:6px;color:#3f3f3f;text-shadow:none;width:min(920px,96vw);height:min(640px,92vh);display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.6);overflow:hidden}
+#adv-head{display:flex;align-items:center;gap:10px;padding:10px 14px 4px}
+#adv-head b{font-size:18px}#adv-prog{flex:1;height:10px;background:#555;border:2px solid #333}#adv-prog i{display:block;height:100%;background:#5fd35f}
+#adv-tabs{display:flex;gap:4px;padding:6px 14px 0;flex-wrap:wrap}
+.adv-tab{padding:7px 14px;background:#8b8b8b;border:2px solid;border-color:#fff #555 #555 #fff;cursor:pointer;font-size:15px;color:#222;display:flex;gap:6px;align-items:center}
+.adv-tab.sel{background:#c6c6c6;font-weight:bold}.adv-tab img{width:20px;height:20px;image-rendering:pixelated}
+#adv-tree-wrap{flex:1;overflow:auto;margin:0 14px 14px;background:#2b2b2b repeating-conic-gradient(#333 0 25%,#2b2b2b 0 50%) 0 0/32px 32px;border:2px solid #555;position:relative}
+#adv-tree{position:relative;min-width:100%;min-height:100%}
+.adv-node{position:absolute;width:52px;height:52px;transform:translate(-50%,-50%);background:#8b8b8b;border:3px solid;border-color:#fff #555 #555 #fff;display:flex;align-items:center;justify-content:center;cursor:pointer;box-sizing:border-box}
+.adv-node img{width:34px;height:34px;image-rendering:pixelated;filter:grayscale(1) brightness(.55)}
+.adv-node.done{background:#a8d8a8}.adv-node.done img{filter:none}
+.adv-node.goal{border-radius:50%}.adv-node.challenge{clip-path:polygon(50% 0,82% 18%,100% 50%,82% 82%,50% 100%,18% 82%,0 50%,18% 18%);border:none;background:#8b8b8b}
+.adv-node.challenge.done{background:#d8c86a}
+.adv-node .ck{position:absolute;right:-6px;top:-8px;color:#2e7d32;font-weight:bold;font-size:18px;text-shadow:1px 1px #fff}
+#adv-tip{position:fixed;z-index:10004;pointer-events:none;background:rgba(16,0,16,.92);border:2px solid #5000ff;color:#fff;padding:8px 10px;border-radius:4px;max-width:280px;display:none}
+#adv-tip b{color:#ffff55}#adv-tip .d{color:#aaa;font-size:13px;margin-top:3px}
+@media(max-width:560px){#adv-btn{top:104px}.adv-node{width:44px;height:44px}}
+</style>
+<button class="hud" id="adv-btn" title="成就 (L)">🏆 成就</button>
+<div id="adv-overlay"><div id="adv-panel">
+<div id="adv-head"><b>進度</b><span id="adv-count"></span><div id="adv-prog"><i></i></div><button id="adv-close" title="關閉 (Esc)">✕</button></div>
+<div id="adv-tabs"></div><div id="adv-tree-wrap"><div id="adv-tree"></div></div>
+</div></div><div id="adv-tip"></div>

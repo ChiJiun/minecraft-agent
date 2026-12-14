@@ -1,0 +1,44 @@
+      // 唯讀操作：F5 切視角、Tab/F3 資訊、數字鍵查看快捷欄（本機預覽，不控制 bot）
+      let infoOpen = false; let lastStatus = null; let viewingSlot = null
+      function renderInfo (s) {
+        if (!s) return
+        const p = s.pos || {}
+        const tod = s.timeOfDay
+        const hh = tod == null ? '?' : String(Math.floor(((tod / 1000) + 6) % 24)).padStart(2, '0')
+        const mm = tod == null ? '?' : String(Math.floor((tod % 1000) / 1000 * 60)).padStart(2, '0')
+        document.getElementById('info-panel').textContent =
+          '📍 座標 ' + p.x + ', ' + p.y + ', ' + p.z + '\n' +
+          '🕐 遊戲時間 ' + hh + ':' + mm + '（tick ' + tod + '）\n' +
+          '🌿 生物群系 ' + (s.biome || '未知') + '\n' +
+          '🎯 目標 ' + (s.goal || '探索中') + '\n' +
+          '❤️ ' + Math.round(s.health ?? 20) + '　🍖 ' + Math.round(s.food ?? 20) + '　⭐ Lv ' + (s.xpLevel || 0) + '\n' +
+          '👥 觀眾 ' + (s.viewers ?? '?') + '/' + (s.maxViewers ?? '?') + '　唯讀查看模式'
+      }
+      document.addEventListener('keydown', e => {
+        if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return
+        if (e.key === 'F5') {
+          e.preventDefault()
+          document.getElementById('toggle-view-btn').click()
+        } else if (e.key === 'Tab' || e.key === 'F3') {
+          e.preventDefault()
+          infoOpen = !infoOpen
+          document.getElementById('info-panel').classList.toggle('open', infoOpen)
+          if (infoOpen) renderInfo(lastStatus)
+        } else if (/^[1-9]$/.test(e.key)) {
+          viewingSlot = Number(e.key) - 1
+          document.querySelectorAll('#hotbar .slot').forEach((el, i) => el.classList.toggle('viewing', i === viewingSlot))
+          const it = lastStatus && lastStatus.hotbar ? lastStatus.hotbar[viewingSlot] : null
+          const tip = document.getElementById('inv-tip')
+          tip.textContent = it ? (it.displayName || it.name) + ' x' + it.count : '空格'
+          tip.style.display = 'block'; tip.style.left = '50%'; tip.style.top = '78%'
+          setTimeout(() => { if (!invOpen) tip.style.display = 'none' }, 1600)
+        }
+      })
+      const _renderStatus3 = renderStatus
+      renderStatus = function (s) {
+        _renderStatus3(s); lastStatus = s
+        if (infoOpen) renderInfo(s)
+        if (viewingSlot != null) document.querySelectorAll('#hotbar .slot').forEach((el, i) => el.classList.toggle('viewing', i === viewingSlot))
+      }
+      fetch('/status.json').then(r => r.json()).then(renderStatus).catch(() => {})
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})

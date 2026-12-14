@@ -1,0 +1,68 @@
+      // 背包介面：按 E 開關，每位觀眾本機狀態，不影響 bot 與他人
+      let invOpen = false; let lastSlots = null; let lastInvKey = ''
+      function invSlotEl (it) {
+        const d = document.createElement('div'); d.className = 'inv-slot'
+        if (it) {
+          const img = document.createElement('img'); img.alt = it.name; attachIcon(img, it.name)
+          d.appendChild(img)
+          if (it.count > 1) { const c = document.createElement('span'); c.className = 'count'; c.textContent = it.count; d.appendChild(c) }
+          if (it.maxDurability && it.durabilityUsed > 0) {
+            const frac = Math.max(0, 1 - it.durabilityUsed / it.maxDurability)
+            const bar = document.createElement('div'); bar.className = 'dur'
+            const fill = document.createElement('i')
+            fill.style.width = Math.round(frac * 100) + '%'
+            fill.style.background = 'hsl(' + Math.round(frac * 120) + ',100%,45%)'
+            bar.appendChild(fill); d.appendChild(bar)
+          }
+          d.addEventListener('mouseenter', e => {
+            const tip = document.getElementById('inv-tip')
+            tip.textContent = (it.displayName || it.name) + (it.maxDurability ? '　耐久 ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : '')
+            tip.style.display = 'block'
+          })
+          d.addEventListener('mousemove', e => {
+            const tip = document.getElementById('inv-tip')
+            tip.style.left = (e.clientX + 14) + 'px'; tip.style.top = (e.clientY - 10) + 'px'
+          })
+          d.addEventListener('mouseleave', () => { document.getElementById('inv-tip').style.display = 'none' })
+          d.addEventListener('click', () => {
+            const tip = document.getElementById('inv-tip')
+            tip.textContent = (it.displayName || it.name) + (it.count > 1 ? ' ×' + it.count : '') + (it.maxDurability ? '　耐久 ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : ''); tip.style.display = 'block'
+            const r = d.getBoundingClientRect(); tip.style.left = Math.max(6, Math.min(window.innerWidth - 190, r.left)) + 'px'; tip.style.top = Math.max(6, r.top - 38) + 'px'
+          })
+        }
+        return d
+      }
+      function fillSlots (id, slots, idxs) {
+        const el = document.getElementById(id); el.innerHTML = ''
+        idxs.forEach(i => el.appendChild(invSlotEl(slots ? slots[i] : null)))
+      }
+      function renderInventory (slots) {
+        slots = slots || []
+        const key = JSON.stringify(slots)
+        if (key === lastInvKey) return
+        lastInvKey = key; lastSlots = slots
+        if (!invOpen) return
+        fillSlots('inv-armor', slots, [5, 6, 7, 8])
+        fillSlots('inv-craft-grid', slots, [1, 2, 3, 4])
+        fillSlots('inv-result', slots, [0])
+        fillSlots('inv-offhand', slots, [45])
+        fillSlots('inv-main', slots, Array.from({ length: 27 }, (_, i) => 9 + i))
+        fillSlots('inv-hotbar', slots, Array.from({ length: 9 }, (_, i) => 36 + i))
+      }
+      function setInvOpen (open) {
+        invOpen = open
+        document.getElementById('inv-overlay').classList.toggle('open', open)
+        if (!open) document.getElementById('inv-tip').style.display = 'none'
+        if (open) { lastInvKey = ''; renderInventory(lastSlots || []) }
+      }
+      document.addEventListener('keydown', e => {
+        if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return
+        if (e.key === 'e' || e.key === 'E') setInvOpen(!invOpen)
+        else if (e.key === 'Escape' && invOpen) setInvOpen(false)
+      })
+      document.getElementById('inv-btn').addEventListener('click', () => setInvOpen(!invOpen))
+      document.getElementById('inv-close').addEventListener('click', () => setInvOpen(false))
+      document.getElementById('inv-overlay').addEventListener('click', e => { if (e.target.id === 'inv-overlay') setInvOpen(false) })
+      const _renderStatus2 = renderStatus
+      renderStatus = function (s) { _renderStatus2(s); if (s.slots) renderInventory(s.slots) }
+

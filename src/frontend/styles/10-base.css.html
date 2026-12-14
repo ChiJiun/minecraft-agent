@@ -1,0 +1,132 @@
+    <style>
+      html { overflow: hidden; }
+      html, body { height: 100%; margin: 0; padding: 0; background: #000; font-family: sans-serif; }
+      canvas { height: 100%; width: 100%; font-size: 0; margin: 0; padding: 0; display: block; }
+      .hud { position: fixed; z-index: 9999; color: #fff; text-shadow: 1px 1px 2px #000; pointer-events: none; }
+      #view-switch { top: 12px; left: 12px; pointer-events: auto; }
+      #toggle-view-btn { padding: 8px 14px; font-size: 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,.5); background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+      #view-mode-label { margin-left: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(0,0,0,.45); font-size: 14px; }
+      #goal-bar { top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.45); padding: 7px 16px; border-radius: 8px; font-size: 15px; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
+      #crosshair { top: 50%; left: 50%; width: 24px; height: 24px; transform: translate(-50%,-50%); mix-blend-mode: difference; }
+      #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; }
+      #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
+      #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+      /* 手持物品（原版第一人稱右下角）：簡易模型，含揮動動畫 */
+      #hand { position: fixed; right: 4vw; bottom: -2vh; z-index: 9998; width: min(26vh, 240px); height: min(26vh, 240px); pointer-events: none; transform-origin: 80% 90%; }
+      #hand img { width: 100%; height: 100%; image-rendering: pixelated; transform: rotate(-18deg); filter: drop-shadow(-6px 8px 6px rgba(0,0,0,.35)); }
+      #hand .arm { position: absolute; right: 6%; bottom: -18%; width: 34%; height: 72%; background: linear-gradient(90deg, #b98a5e, #d9a878 55%, #c49568); transform: rotate(24deg); border-radius: 6px; box-shadow: inset -8px 0 12px rgba(0,0,0,.25); }
+      #hand.swing { animation: duet-swing .30s ease-in-out infinite; }
+      #hand.equip { animation: duet-equip .3s ease-out; }
+      @keyframes duet-swing { 0%,100% { transform: rotate(0) translate(0,0); } 35% { transform: rotate(-26deg) translate(-4vh,3vh); } 60% { transform: rotate(8deg) translate(1vh,-1vh); } }
+      @keyframes duet-equip { from { transform: translateY(9vh); } to { transform: translateY(0); } }
+      #hand.eat { animation: duet-eat .32s ease-in-out infinite; }
+      @keyframes duet-eat { 0%,100% { transform: translate(-16vw,-14vh) rotate(-24deg); } 50% { transform: translate(-18vw,-18vh) rotate(-34deg); } }
+      #hand.bow { animation: duet-bow 1s ease-out forwards; }
+      @keyframes duet-bow { from { transform: translate(0,0) rotate(0); } to { transform: translate(-10vw,-8vh) rotate(-14deg); } }
+      @media (min-width: 1100px) { #bottom-hud { transform: translateX(-50%) scale(1.18); transform-origin: bottom center; } }
+      #bottom-hud { bottom: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
+      #vitals { display: flex; justify-content: space-between; width: 448px; max-width: 92vw; margin: 0 auto 2px; }
+      #hearts, #food { display: flex; gap: 1px; }
+      #hearts img, #food img { width: 20px; height: 20px; image-rendering: pixelated; }
+      #xp-wrap { width: 448px; max-width: 92vw; height: 6px; margin: 2px auto; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.35); border-radius: 3px; position: relative; }
+      #xp-bar { height: 100%; width: 0%; background: #7ee83a; border-radius: 3px; transition: width .4s; }
+      #xp-level { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); color: #7ee83a; font-weight: bold; font-size: 15px; }
+      #hotbar-row { position: relative; display: flex; justify-content: center; width: max-content; max-width: 100vw; margin: 0 auto; }
+      #hotbar { display: flex; gap: 3px; justify-content: center; }
+      /* 副手格常駐（快捷欄左側，空副手也顯示空槽；絕對定位不推移置中的快捷欄） */
+      #offhand-slot { position: absolute; right: calc(100% + 8px); top: 0; border-color: rgba(255,255,255,.65); }
+      #offhand-slot.offhand-empty { border-style: dashed; background: rgba(0,0,0,.35); }
+      #offhand-slot.offhand-empty::before { content: '🛡'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; opacity: .28; filter: grayscale(1); }
+      #offhand-slot::after { content: attr(data-label); position: absolute; left: 50%; top: -15px; transform: translateX(-50%); font-size: 10px; line-height: 1; color: #fff; text-shadow: 1px 1px 2px #000; white-space: nowrap; }
+      .slot img.shield-icon, .inv-slot img.shield-icon { width: auto; height: 38px; margin: 2px auto; display: block; }
+      /* 第一人稱副手（左下）：盾牌直式模型圖示 + 左臂 */
+      #offhand-hand { position: fixed; left: 3vw; bottom: 11vh; z-index: 9998; width: min(17vh, 150px); height: min(23vh, 205px); pointer-events: none; transform-origin: 20% 90%; perspective: 420px; }
+      #offhand-hand img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; transform: rotate(7deg) rotateY(24deg) rotateX(4deg); filter: drop-shadow(6px 8px 6px rgba(0,0,0,.35)); }
+      #offhand-hand .arm { position: absolute; left: 2%; bottom: -20%; width: 30%; height: 58%; background: linear-gradient(90deg,#7d5636,#a87a52 45%,#c89878 80%,#8a5f3d); transform: rotate(-24deg) rotateY(18deg); border-radius: 6px; box-shadow: inset 8px 0 12px rgba(0,0,0,.25); }
+      #offhand-hand.equip { animation: duet-equip .3s ease-out; }
+      #offhand-hand.blocking { transform: translate(4vw,-5vh) rotate(-4deg); }
+      .slot { width: 46px; height: 46px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.35); border-radius: 4px; position: relative; box-sizing: border-box; }
+      .slot.selected { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.65); }
+      .slot img { width: 38px; height: 38px; margin: 2px; image-rendering: pixelated; }
+      .slot .count { position: absolute; right: 3px; bottom: 1px; font-size: 15px; font-weight: bold; }
+      .slot .dur { position: absolute; left: 3px; bottom: 2px; height: 3px; background: #000; width: 36px; pointer-events: none; }
+      .slot .dur i { display: block; height: 100%; }
+      .slot .fallback { font-size: 9px; line-height: 1.1; padding: 3px; word-break: break-all; display: block; }
+      @media (max-width: 560px) {
+        /* 含副手格仍不溢出：快捷欄縮格，副手在左側空位 */
+        #hotbar-row .slot { width: 31px; height: 31px; } #hotbar-row .slot img { width: 24px; height: 24px; }
+        #hotbar-row .slot img.shield-icon { width: auto; height: 25px; }
+        #offhand-slot { right: calc(100% + 5px); } #offhand-slot::after { display: none; }
+        #offhand-slot.offhand-empty::before { font-size: 14px; }
+        #offhand-hand { left: 4px; bottom: 152px; width: 62px; height: 86px; }
+      }
+      @media (max-width: 380px) {
+        #hotbar-row .slot { width: 25px; height: 25px; } #hotbar-row .slot img { width: 19px; height: 19px; margin: 1px; }
+        #hotbar-row .slot img.shield-icon { width: auto; height: 21px; }
+        #offhand-hand { width: 52px; height: 72px; bottom: 146px; }
+      }
+      @media (max-width: 560px) {
+        .slot { width: 34px; height: 34px; } .slot img { width: 27px; height: 27px; }
+        #vitals, #xp-wrap { width: 330px; } #hearts img, #food img { width: 15px; height: 15px; }
+        #view-switch { top: 8px; left: 8px; }
+        #toggle-view-btn { padding: 6px 10px; font-size: 13px; }
+        #view-mode-label { margin-left: 4px; padding: 5px 7px; font-size: 12px; }
+        #goal-bar { top: 52px; left: 8px; right: 8px; transform: none; max-width: none; font-size: 13px; padding: 6px 10px; text-align: center; }
+        #conn-banner { top: 96px !important; font-size: 13px !important; max-width: 92vw; text-align: center; }
+      }
+
+      /* 背包介面（按 E）：原版式 */
+      #inv-btn { top: 12px; right: 12px; pointer-events: auto; padding: 8px 14px; font-size: 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,.5); background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+      #inv-overlay { display: none; position: fixed; inset: 0; z-index: 10002; background: rgba(0,0,0,.45); align-items: center; justify-content: center; }
+      #inv-overlay.open { display: flex; }
+      #inv-panel { --inv-slot: min(40px, calc((94vw - 64px) / 9)); max-height: 96dvh; overflow-y: auto; background: #c6c6c6; border: 3px solid; border-color: #fff #555 #555 #fff; border-radius: 6px; padding: 14px 16px; color: #3f3f3f; text-shadow: none; font-family: sans-serif; box-shadow: 0 12px 40px rgba(0,0,0,.6); max-width: 94vw; box-sizing: border-box; }
+      #inv-panel .inv-title { font-size: 16px; margin-bottom: 10px; color: #3f3f3f; }
+      #inv-top { display: flex; gap: 14px; margin-bottom: 12px; }
+      #inv-armor { display: flex; flex-direction: column; gap: 2px; }
+      #inv-player { width: 108px; height: 172px; background: radial-gradient(ellipse at 50% 38%, #454545 0%, #242424 72%); border: 2px solid; border-color: #373737 #fff #fff #373737; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font-size: 13px; gap: 6px; }
+      #inv-player .face { font-size: 40px; }
+      #inv-craft-wrap { display: flex; flex-direction: column; gap: 6px; }
+      #inv-craft { display: flex; align-items: center; gap: 10px; }
+      #inv-craft-grid { display: grid; grid-template-columns: repeat(2, var(--inv-slot)); gap: 2px; }
+      #inv-arrow { font-size: 26px; color: #8b8b8b; }
+      .inv-grid { display: grid; grid-template-columns: repeat(9, var(--inv-slot)); gap: 2px; }
+      #inv-main { margin-bottom: 8px; }
+      .inv-slot { width: var(--inv-slot); height: var(--inv-slot); touch-action: manipulation; background: #8b8b8b; border: 2px solid; border-color: #373737 #fff #fff #373737; box-sizing: border-box; position: relative; }
+      .inv-slot:hover { background: #a8a8a8; }
+      .inv-slot img { width: calc(var(--inv-slot) - 8px); height: calc(var(--inv-slot) - 8px); margin: 2px; image-rendering: pixelated; pointer-events: none; }
+      .inv-slot img.shield-icon { width: auto; height: calc(var(--inv-slot) - 4px); margin: 0 auto; }
+      .inv-slot .count { position: absolute; right: 2px; bottom: 0; font-size: 14px; font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; pointer-events: none; }
+      .inv-slot .dur { position: absolute; left: 3px; bottom: 2px; height: 3px; background: #000; width: 30px; pointer-events: none; }
+      .inv-slot .dur i { display: block; height: 100%; }
+      .inv-slot .fallback { font-size: 8px; line-height: 1.1; padding: 2px; word-break: break-all; display: block; color: #222; }
+      #inv-tip { display: none; position: fixed; z-index: 10003; background: rgba(16,0,16,.92); border: 2px solid #5000ff; border-radius: 4px; color: #fff; padding: 6px 10px; font-size: 14px; pointer-events: none; text-shadow: 1px 1px 0 #3f3f3f; white-space: nowrap; }
+      #inv-close { float: right; width: 34px; height: 34px; font-size: 17px; cursor: pointer; background: #8b8b8b; border: 2px solid; border-color: #fff #555 #555 #fff; color: #222; }
+      @media (max-width: 560px) {
+        #inv-panel { padding: 10px; }
+        #inv-top { gap: 8px; }
+        #inv-player { width: 76px; height: 136px; }
+        #inv-btn { top: 8px; right: 8px; padding: 6px 10px; font-size: 13px; }
+      }
+      @media (max-height: 520px) {
+        #inv-panel { --inv-slot: min(32px, calc((94vw - 64px) / 9)); padding: 8px 12px; }
+        #inv-panel .inv-title { margin-bottom: 4px; font-size: 14px; }
+        #inv-top { margin-bottom: 6px; }
+        #inv-player { width: 64px; height: 104px; }
+      }
+
+      #info-panel { display: none; top: 52px; left: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.7; white-space: pre-line; }
+      #info-panel.open { display: block; }
+      .slot.viewing { outline: 3px solid #ffd83d; outline-offset: -3px; }
+
+      /* [Muse fidelity] 手部3D感/受傷紅閃/方塊破裂/原版暗角 */
+      #hand { perspective: 420px; }
+      #hand img { transform: rotate(-16deg) rotateY(-22deg) rotateX(10deg); transform-style: preserve-3d; }
+      #hand .arm { transform: rotate(24deg) rotateY(-18deg); background: linear-gradient(90deg,#8a5f3d,#c89878 45%,#a87a52 80%,#7d5636); }
+      #hurt-flash { position: fixed; inset: 0; z-index: 9997; pointer-events: none; opacity: 0;
+        background: radial-gradient(ellipse at center, rgba(255,0,0,.12) 40%, rgba(200,0,0,.55) 100%); }
+      #crack-overlay { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; z-index: 9996;
+        transform: translate(-50%,-50%); pointer-events: none; display: none; opacity: .5;
+        background-size: contain; background-repeat: no-repeat; image-rendering: pixelated; mix-blend-mode: multiply; }
+      #vignette { position: fixed; inset: 0; z-index: 9995; pointer-events: none;
+        background: radial-gradient(ellipse at center, transparent 62%, rgba(0,0,0,.28) 100%); }
+    </style>
