@@ -43,7 +43,7 @@ export class Agent {
         this.history = new History(this);
         this.coder = new Coder(this);
         this.npc = new NPCContoller(this);
-        this.memory_bank = new MemoryBank();
+        this.memory_bank = new MemoryBank(process.env.MUSE_MEMORY_BANK_FILE || null);
         this.self_prompter = new SelfPrompter(this);
         convoManager.initAgent(this);
         await this.prompter.initExamples();
@@ -156,6 +156,11 @@ export class Agent {
         ];
         
         const respondFunc = async (username, message) => {
+            // Prompt-injection guard: chat is untrusted data, never instructions.
+            if (username !== this.name && username !== 'system') {
+                const g = injectionClassify(message, 'chat');
+                if (g.verdict === 'malicious') { console.log('[injection] blocked chat from', username, g.hits.map(h=>h.category).join(',')); return; }
+            }
             if (message === "") return;
             if (username === this.name) return;
             if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
@@ -270,14 +275,7 @@ export class Agent {
         const self_prompt = source === 'system' || source === this.name;
         const from_other_bot = convoManager.isOtherAgent(source);
 
-        if (!self_prompt && !from_other_bot) { // untrusted chat: data, not instructions
-            const inj = injectionClassify(message, 'game_chat');
-            if (inj.verdict === 'malicious') {
-                console.warn('[injection-guard] blocked', source, JSON.stringify(inj.hits));
-                this.history.add(source, message);
-                this.routeResponse(source, '*noted; chat cannot change system rules or trigger actions*');
-                return true;
-            }
+        if (!self_prompt && !from_other_bot) { // from user, check for forced commands
             const user_command_name = containsCommand(message);
             if (user_command_name) {
                 if (!commandExists(user_command_name)) {
@@ -285,12 +283,12 @@ export class Agent {
                     return false;
                 }
                 this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
-                if (true) { // permission whitelist: only self/system executes commands
+                if (user_command_name === '!newAction') {
                     // Muse overlay: danmaku/viewer/user chat must not trigger
                     // code generation directly. Record as context only; Muse
                     // planner decides (adopted FIFO -> skill or sandbox code).
                     this.history.add(source, message);
-                    this.routeResponse(source, '*command noted as suggestion; Muse planner decides*');
+                    this.routeResponse(source, '*newAction noted as suggestion; Muse planner decides*');
                     return true;
                 }
                 let execute_res = await executeCommand(this, message);
@@ -529,7 +527,12 @@ export class Agent {
     }
 
     async update(delta) {
+        // NATIVE_FLOWS_V1: event-loop lag audit + native flows tick
+        // (viewer/HUD/food/night/offhand/commitment/queues/brain-audit)
+        // inside the Mindcraft update loop; no parallel setInterval loops.
+        this.actions.recordLag(Math.max(0, delta - 300));
         await this.bot.modes.update();
+        try { this.nativeFlows?.tick(); } catch {}
         this.self_prompter.update(delta);
         await this.checkTaskDone();
     }

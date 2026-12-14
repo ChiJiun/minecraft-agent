@@ -105,7 +105,7 @@ const root = path.join(__dirname, '..');
   assert.deepStrictEqual(prios, [...prios].sort((a, b) => b - a), 'priority desc');
   assert.deepStrictEqual(SURVIVAL_MODES.map(m => m.id),
     ['self_preservation', 'water_escape', 'night_shelter', 'cowardice',
-     'hunger', 'anti_circle', 'item_collecting', 'offhand']);
+     'hunger', 'anti_circle', 'food_reserve', 'item_collecting', 'offhand']);
   for (const m of SURVIVAL_MODES) {
     assert(S.getSurvivalSkill(m.skillId), `${m.id} -> registered skill`);
     assert.strictEqual(m.name, 'surv_' + m.id);

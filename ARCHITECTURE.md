@@ -95,3 +95,12 @@ flowchart LR
 主體為 vendored Mindcraft（MIT，`src/mindcraft/`）；Muse 是唯一模型
 （檔案佇列 provider，無外部 API）。overlay 只補直播/HUD/副手/彈幕佇列/
 食物夜間/任務承諾 state。覆蓋清單：docs/coverage-checklist.md。
+
+## VM 常駐 + Muse 只接 LLM（2026-12-14）
+
+全部常駐流程跑遊戲 VM：`mc-harness`（彈幕 FIFO/注入防護/採納/planner
+觸發/回覆發送）、Mindcraft 原生 ActionManager 單一 dispatch 佇列
+（承諾/checkpoint/brain log/audit/lag）、surv modes（食物/夜間/副手）、
+MemoryBank 生存記憶、agent.update native flows（viewer/HUD/佇列消費）。
+Muse 主機只透過 LLM 檔案佇列回答 planner/reviewer/critic/newAction。
+詳見 docs/vm-harness.md。

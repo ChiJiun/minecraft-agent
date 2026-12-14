@@ -16,7 +16,7 @@
 | 依賴圖 skill graph | Plan4MC | 移植演算法概念 | `SKILL_GRAPH/graphPlan/graphFrontier` | ✅ |
 | 迭代寫碼 iterative coding | Voyager/Mindcraft !newAction | Muse provider + 自建 sandbox | Muse 產生程式→受控子程序/vm（無 fs/network/process、白名單 api、timeout）→錯誤回饋最多 3 次；彈幕不能直接觸發 | ✅ |
 | 彈幕分類路由 | 自建 + Mindcraft | 整合 | FIFO 回覆後分類：簡單→預定義技能直達；複雜→Muse !newAction/coder queue，critic delta 驗證、任務承諾排程、結果回饋彈幕與經驗庫 | ✅ |
-| 執行序列化 | Mindcraft modes/commands | 自建修復 | EXEC_SERIAL_V1 單一執行槽 promise chain + reflex 去重，定位併發 dispatch 卡死（#45/#46）後才切換 | ✅ 待切換 soak |
+| 執行序列化 | Mindcraft modes/commands | 自建修復 | ActionManager 單一佇列（承諾/checkpoint/brain/audit/lag），modes/commands/plan/adopted/autopilot 全 enqueue，無平行 dispatch | ✅ |
 | 語意技能檢索 | Voyager/JARVIS | 本地 embedding | Muse provider 本地 hashing embedding + 成功率檢索，無外部 API | ✅ |
 | 模型呼叫 | 全部 | **換 Muse** | planner/reviewer/critic 皆 Muse，無外部 LLM API | ✅ |
 
@@ -32,3 +32,5 @@
 | 回放保存 | 渲染資料錄製，之後可重新渲染 |
 | 流量保護 | 觀眾上限、per-IP 限制、10TB/月預算 |
 | 常規通關 | 初學者開局行為、非 speedrun 生活圈節奏 |
+
+| VM 常駐 harness | 自建 | 整合 | mc-harness 彈幕 FIFO/planner 觸發/LLM 佇列，Muse 主機只接 LLM 請求 | ✅ |

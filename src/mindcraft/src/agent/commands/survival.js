@@ -283,7 +283,10 @@ export const survivalList = SURVIVAL_SKILLS.map(skill => ({
             getSnapshot: agent?.bot ? () => snapshotFromBot(agent.bot) : null };
         let outcome;
         const run = async () => { outcome = await dispatchSurvivalSkill(skill.id, executor, ctx); };
-        if (agent?.actions?.runAction && executor)
+        if (agent?.actions?.enqueue && executor)
+            await agent.actions.enqueue(`action:${skill.id}`, run,
+                { priority: ['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck'].includes(skill.id) ? 'reflex' : 'normal' });
+        else if (agent?.actions?.runAction && executor)
             await agent.actions.runAction(`action:${skill.id}`, run);
         else await run();
         return `survival ${skill.id}: status=${outcome.status} executed=${outcome.executed}`
@@ -306,19 +309,22 @@ function mode(id, priority, label, trigger, skillId, interrupts, when) {
 }
 export const SURVIVAL_MODES = Object.freeze([
     mode('self_preservation', 100, '戰鬥保命', 'hp<=12 or hostile<=12', 'fleeOrFight', ['all'],
-        s => s.health <= 12 || (s.hostileDist != null && s.hostileDist <= 12)),
+        s => s.health <= 12 || (s.hostileDist != null && s.hostileDist <= 12 && (!s.enclosed || s.hostileDist <= 4))),
     mode('water_escape', 95, '逃水', 'oxygen<=16 or head in water', 'escapeWater', ['all'],
         s => !!s.headInWater || (s.inWater && (s.oxygen ?? 20) <= 16)),
     mode('night_shelter', 90, '夜間庇護', 'night spawn risk (mustShelter)', 'nightShelter', ['all'],
         s => !!s.nightMustShelter && !s.flags?.sheltered),
     mode('cowardice', 85, '拉距避敵', 'creeper<=10 or skeleton<=16 without shield', 'fleeOrFight', ['all'],
-        s => (s.creeperDist != null && s.creeperDist <= 10)
-            || (s.skeletonDist != null && s.skeletonDist <= 16 && !s.inventory?.shield)),
+        s => (!s.enclosed || (s.creeperDist != null && s.creeperDist <= 4))
+            && ((s.creeperDist != null && s.creeperDist <= 10)
+            || (s.skeletonDist != null && s.skeletonDist <= 16 && !s.inventory?.shield))),
     mode('hunger', 80, '進食', 'food<=12, or hp<18 with cooked food', 'eat', ['all'],
         s => s.food <= 12 || (s.health < 18 && countMatching(s.inventory, COOKED) > 0)),
     mode('anti_circle', 70, '防繞圈', '20s net<2 but path>6 or yaw>2 turns (watchdog fields)', 'unstuck', ['all'],
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2
             && ((s.pathLength ?? 0) > 6 || (s.yawTurns ?? 0) > 2)),
+    mode('food_reserve', 60, '食物儲備', 'cooked deficit and daytime safe', 'collectFood', [],
+        s => (s.foodDeficit ?? 0) > 0 && !s.nightMustShelter && s.health >= 12),
     mode('item_collecting', 50, '撿拾掉落物', 'drops within 16', 'collectDrops', ['action:followPlayer'],
         s => !!s.dropsNear),
     mode('offhand', 40, '副手情境切換', 'offhand decision differs from equipped', 'equipArmor', [],
@@ -358,6 +364,12 @@ export function snapshotFromBot(bot, opts = {}) {
     // mustShelter also within 60s (1200 ticks) before spawn. Callers with
     // weather data pass opts.nightMustShelter to override.
     const nightApprox = tod != null && ((tod >= 13188 - 1200 && tod <= 22812));
+    let enclosed = false;
+    try { const pp = bot.entity.position.floored(); let sides = 0;
+        for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            const a = bot.blockAt(pp.offset(dx, 0, dz)), b = bot.blockAt(pp.offset(dx, 1, dz));
+            if (a?.boundingBox === 'block' && b?.boundingBox === 'block') sides++;
+        } enclosed = sides >= 3; } catch {}
     return {
         inventory, health: bot.health ?? 20, food: bot.food ?? 20,
         oxygen: bot.oxygenLevel ?? 20, pos, timeOfDay: tod,
@@ -365,9 +377,12 @@ export function snapshotFromBot(bot, opts = {}) {
         hostileDist: nearest(HOSTILES), creeperDist: nearest(['creeper']),
         skeletonDist: nearest(['skeleton', 'stray']),
         dropsNear: (nearest(['item']) ?? Infinity) <= 16,
-        offhand: bot.inventory?.slots?.[45]?.name || null,
+        foodDeficit: Math.max(0, 8 - countMatching(inventory, COOKED)),
+        offhandMismatch: !!opts.offhandMismatch,
+        offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
         nightMustShelter: opts.nightMustShelter ?? nightApprox,
-        flags: { ...(opts.flags || {}), inWater: head === 'water' || feet === 'water' },
+        flags: { ...(opts.flags || {}), inWater: head === 'water' || feet === 'water',
+            sheltered: !!(opts.flags?.sheltered ?? bot.museSheltered ?? bot.duetSheltered) },
         ...opts.extra,
     };
 }

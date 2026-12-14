@@ -1,10 +1,13 @@
-// Muse overlay on Mindcraft: only the flows Mindcraft does not provide.
-// Livestream viewer/HUD status, food reserve, night-spawn risk, offhand,
-// task-commitment state, plan/adopted file queues (danmaku FIFO upstream).
+// Native flows on Mindcraft: livestream viewer/HUD state, food reserve,
+// night-spawn risk, offhand, task commitment, plan/adopted/coder queue
+// consumption, brain/audit log. NO setInterval parallel loops: agent.update
+// calls tick() every 300ms; all work dispatch through ActionManager queue.
+// Danmaku FIFO/reply/adoption routing runs in VM mc-harness; adopted queue
+// is consumed here as native commands. Replay/traffic protection live in
+// viewer/front services on the VM.
 import fs from 'fs';
 import path from 'path';
-import prismarineViewer from 'prismarine-viewer';
-import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot } from './commands/survival.js';
+import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot, getSurvivalSkill } from './commands/survival.js';
 
 const COOKED = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato'];
 export function nightRiskCalc(tod, weather = 'clear') {
@@ -28,71 +31,94 @@ export function offhandDecision(bot) {
     if (food && (bot.health <= 12 || bot.food <= 12)) return { name: food.name, purpose: '回血' };
     return null;
 }
+
+function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
+
 export function attachOverlay(agent) {
     const bot = agent.bot;
     const dir = process.env.MUSE_BOT_DIR || process.cwd();
-    // MINDCRAFT_EMBEDDED_V1: survival runtime owns viewer(3008)/state.json/
-    // HUD/eat/offhand/plan queues; overlay only publishes framework state
-    // so the two never fight over port or state file.
-    if (process.env.MUSE_SURVIVAL_RUNTIME === '1') {
-        setInterval(() => {
+    const flows = {
+        lastPublishAt: 0, lastQueueAt: 0, lastBrainAt: 0,
+        seenPlans: new Set(),
+        tick() {
+            const now = Date.now();
+            if (now - this.lastPublishAt >= 3000) { this.lastPublishAt = now; this.publish(); }
+            if (now - this.lastQueueAt >= 2000) { this.lastQueueAt = now; this.consumeQueues(); }
+            if (now - this.lastBrainAt >= 30000) { this.lastBrainAt = now; this.writeBrainAudit(); }
+        },
+        publish() {
             try {
-                const fw = { at: new Date().toISOString(), framework: 'mindcraft',
+                if (!bot.entity) return;
+                const dec = offhandDecision(bot);
+                const off = bot.inventory.slots[45];
+                const state = readJson(path.join(dir, 'state.json')) || {};
+                const botMemory = readJson(path.join(dir, 'memory.json')) || {};
+                agent.memory_bank?.syncSurvival(botMemory, state);
+                const fw = { at: new Date().toISOString(), framework: 'mindcraft-native',
                     survivalExecutorWired: !!resolveSurvivalExecutor(agent),
                     currentAction: agent.actions?.currentActionLabel || '',
+                    commitment: agent.actions?.commitment || null,
+                    queue: (agent.actions?.queue || []).map(q => q.actionLabel),
+                    pendingResume: (agent.actions?.pendingResume || []).map(p => p.label),
+                    lag: agent.actions?.lagStats?.() || null,
+                    audit: agent.actions?.audit || null,
+                    foodReserve: foodReserve(bot),
+                    nightRisk: nightRiskCalc(bot.time?.timeOfDay ?? 0),
+                    offhand: off ? { name: off.name, count: off.count, purpose: dec?.purpose || '' } : { name: null, purpose: '空' },
                     modes: (bot.modes?.getMiniDocs?.() || '').split('\n').filter(l => l.includes('(ON)')).map(l => l.replace(/^- |\(ON\)/g, '').trim()),
-                    survivalModesActive: bot.entity ? evaluateSurvivalModes(snapshotFromBot(bot)).map(m => m.id) : [] };
-                fs.writeFileSync(path.join(dir, 'mindcraft-state.json.tmp'), JSON.stringify(fw));
-                fs.renameSync(path.join(dir, 'mindcraft-state.json.tmp'), path.join(dir, 'mindcraft-state.json'));
+                    survivalModesActive: evaluateSurvivalModes(snapshotFromBot(bot, {
+                        nightMustShelter: nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter,
+                        offhandMismatch: !!dec && off?.name !== dec.name })).map(m => m.id) };
+                bot.museOffhand = fw.offhand;
+                bot.museGoal = bot.museGoal || '主線通關打龍｜全成就挑戰';
+                const tmp = path.join(dir, 'mindcraft-state.json.tmp');
+                fs.writeFileSync(tmp, JSON.stringify(fw));
+                fs.renameSync(tmp, path.join(dir, 'mindcraft-state.json'));
+                agent.memory_bank?.saveFile();
             } catch {}
-        }, 5000);
-        return;
-    }
-    bot.once('spawn', () => {
-        try { prismarineViewer.mineflayer(bot, { port: Number(process.env.VIEWER_PORT || 3007), firstPerson: true, viewDistance: 5 }); } catch (e) { console.log('[overlay] viewer', e.message); }
-        setInterval(() => { // HUD/status + state.json for planner/audit/brain-log
-            try {
-                const inv = {}; for (const i of bot.inventory.items()) inv[i.name] = (inv[i.name] || 0) + i.count;
-                const off = bot.inventory.slots[45];
-                const state = { at: new Date().toISOString(), framework: 'mindcraft', hp: bot.health, food: bot.food,
-                    pos: bot.entity?.position ? [bot.entity.position.x, bot.entity.position.y, bot.entity.position.z].map(n => Math.round(n)) : null,
-                    timeOfDay: bot.time?.timeOfDay ?? null, nightRisk: nightRiskCalc(bot.time?.timeOfDay ?? 0),
-                    foodReserve: foodReserve(bot), offhand: off ? { name: off.name, count: off.count, ...offhandDecision(bot) } : { name: null, purpose: '空' },
-                    goal: agent.self_prompter?.prompt || '', currentAction: agent.actions?.currentActionLabel || '',
-                    taskCommit: { current: agent.actions?.executing ? { label: agent.actions.currentActionLabel } : null },
-                    inventory: inv,
-                    survivalExecutorWired: !!resolveSurvivalExecutor(agent),
-                    survivalModesActive: evaluateSurvivalModes(snapshotFromBot(bot,
-                        { nightMustShelter: nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter,
-                          extra: { offhandMismatch: (() => { const d = offhandDecision(bot);
-                              return !!d && bot.inventory.slots[45]?.name !== d.name; })() } }))
-                        .map(m => m.id) };
-                bot.museGoal = `Muse 全成就挑戰｜${state.goal || state.currentAction || '生存推進'}`;
-                bot.museOffhand = state.offhand;
-                fs.writeFileSync(path.join(dir, 'state.json.tmp'), JSON.stringify(state));
-                fs.renameSync(path.join(dir, 'state.json.tmp'), path.join(dir, 'state.json'));
-            } catch {}
-        }, 5000);
-        setInterval(async () => { // eat + offhand reflex (no auto-eat plugin)
-            try {
-                if (bot.food <= 14) { const f = bot.inventory.items().find(i => COOKED.includes(i.name)); if (f) { await bot.equip(f, 'hand'); await bot.consume(); } }
-                const dec = offhandDecision(bot);
-                if (dec && bot.inventory.slots[45]?.name !== dec.name) { const it = bot.inventory.items().find(i => i.name === dec.name); if (it) await bot.equip(it, 'off-hand'); }
-            } catch {}
-        }, 3000);
-        // plan-queue / adopted-queue: Muse planner & danmaku reviewer upstream.
-        // Tasks become Mindcraft self-prompter goals; never raw code execution.
-        let lastPlan = '';
-        setInterval(() => {
+        },
+        consumeQueues() {
+            // plan (planner/critic via VM harness LLM queue) + adopted
+            // (danmaku FIFO adoption) + coder (newAction) -> native commands
+            // through ActionManager single queue. Survival runtime still
+            // owns safety gates inside each skill; commitment not overwritten
+            // because enqueue waits for the current action boundary.
             for (const file of ['adopted-queue.json', 'plan-queue.json']) {
-                try {
-                    const raw = fs.readFileSync(path.join(dir, file), 'utf8');
-                    if (raw === lastPlan) continue;
-                    const plan = JSON.parse(raw);
-                    const label = plan.tasks?.[0]?.label || plan.tasks?.[0]?.id;
-                    if (label && !agent.actions.executing) { lastPlan = raw; agent.self_prompter.start(String(label)); }
-                } catch {}
+                const plan = readJson(path.join(dir, file));
+                if (!plan?.id || this.seenPlans.has(plan.id) || !Array.isArray(plan.tasks)) continue;
+                const ageMs = Date.now() - Date.parse(plan.createdAt || 0);
+                if (!(ageMs > -300000 && ageMs < 2 * 3600 * 1000)) { this.seenPlans.add(plan.id); continue; }
+                const nightSafe = ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','smeltIron','craftChain','craftIronGear','staircaseMine','mineIron','chestStore','organizeInventory'];
+                if (nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter
+                    && plan.priority !== 'urgent'
+                    && !plan.tasks.every(t => nightSafe.includes(t.id))) continue; // defer to dawn, not dropped
+                this.seenPlans.add(plan.id);
+                for (const t of plan.tasks.slice(0, 6)) {
+                    if (!getSurvivalSkill(t.id)) continue;
+                    agent.actions.enqueue(`plan:${t.id}`, async () => {
+                        const executor = resolveSurvivalExecutor(agent);
+                        if (executor) await executor(t.id, { count: t.n });
+                    }, { priority: plan.priority === 'urgent' ? 'reflex' : 'normal' });
+                }
+                agent.actions._brain({ event: 'plan_enqueued', planId: plan.id, file, tasks: plan.tasks.map(t => t.id) });
             }
-        }, 5000);
-    });
+            const coder = readJson(path.join(dir, 'coder-queue.json'));
+            if (coder?.id && coder.code && !this.seenPlans.has('coder:' + coder.id)) {
+                this.seenPlans.add('coder:' + coder.id);
+                agent.actions.enqueue('newAction', async () => {
+                    if (agent.survivalCoder) await agent.survivalCoder(coder.code, coder.timeoutMs);
+                });
+            }
+        },
+        writeBrainAudit() {
+            try {
+                const entry = { at: new Date().toISOString(), lag: agent.actions?.lagStats?.(),
+                    audit: agent.actions?.audit, brain: (agent.actions?.brainLog || []).slice(-5),
+                    hp: bot.health, food: bot.food, phase: nightRiskCalc(bot.time?.timeOfDay ?? 0).level };
+                fs.appendFileSync(path.join(dir, 'brain-audit.jsonl'), JSON.stringify(entry) + '\n');
+            } catch {}
+        },
+    };
+    agent.nativeFlows = flows;
+    console.log('[mindcraft] native flows attached (viewer/HUD/food/night/offhand/commitment/queues/brain-audit)');
 }

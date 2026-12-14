@@ -44,6 +44,7 @@ setSettings({
     task: null,
 });
 process.env.MUSE_SURVIVAL_RUNTIME = '1'; // set before overlay attaches
+process.env.MUSE_MEMORY_BANK_FILE = process.env.MUSE_MEMORY_BANK_FILE || '/srv/minecraft/bot/memory-bank.json';
 const agent = new Agent();
 const origStart = agent.start.bind(agent);
 // MINDCRAFT_EMBEDDED_V1: after spawn, attach the survival runtime to the
@@ -54,6 +55,7 @@ function attachRuntime() {
     if (!agent.bot?.entity) return false;
     try {
         globalThis.__museBot = agent.bot;
+        globalThis.__mindcraftActions = agent.actions; // NATIVE_DISPATCH_V1 single queue
         process.env.MUSE_EMBEDDED = '1';
         process.env.MUSE_SURVIVAL_RUNTIME = '1';
         const require = createRequire(import.meta.url);

@@ -4,6 +4,7 @@ import * as mc from '../utils/mcdata.js';
 import settings from './settings.js'
 import convoManager from './conversation.js';
 import { SURVIVAL_MODES, dispatchSurvivalSkill, resolveSurvivalExecutor, snapshotFromBot } from './commands/survival.js';
+import { nightRiskCalc, offhandDecision } from './overlay.js';
 
 // Survival reflexes (bot.js modes/offhand/anti-circle) in priority order.
 // Names are surv_* to avoid colliding with the stock modes above; each is
@@ -21,8 +22,23 @@ const survival_modes_list = SURVIVAL_MODES.map(m => ({
         const executor = resolveSurvivalExecutor(agent);
         if (!executor) return; // not wired: registered, not executed
         if (m.priority < 60 && agent.actions.executing) return; // low-priority modes only when idle
-        const snapshot = snapshotFromBot(agent.bot);
+        const _dec = offhandDecision(agent.bot);
+        const snapshot = snapshotFromBot(agent.bot, {
+            nightMustShelter: nightRiskCalc(agent.bot.time?.timeOfDay ?? 0).mustShelter,
+            offhandMismatch: !!_dec && agent.bot.inventory.slots[45]?.name !== _dec.name,
+            flags: { sheltered: !!agent.memory_bank?.survival?.shelter },
+        });
+        if (m.id === 'offhand') { // native equip, no executor dispatch
+            if (!snapshot.offhandMismatch || Date.now() - (this._lastOffhandAt || 0) < 3000) return;
+            this._lastOffhandAt = Date.now();
+            const it = agent.bot.inventory.items().find(i => i.name === _dec.name);
+            if (it) { try { await agent.bot.equip(it, 'off-hand'); say(agent, `offhand -> ${_dec.name} (${_dec.purpose})`); } catch {} }
+            return;
+        }
         if (!m.when(snapshot)) return;
+        const nowMs = Date.now();
+        if (nowMs - (this._lastDispatchAt || 0) < (m.priority >= 90 ? 10000 : 5000)) return; // NATIVE_SOAK reflex throttle: interrupt spam aborted digging
+        this._lastDispatchAt = nowMs;
         execute(this, agent, async () => {
             const r = await dispatchSurvivalSkill(m.skillId, executor,
                 { agent, snapshotBefore: snapshot, getSnapshot: () => snapshotFromBot(agent.bot) });
@@ -51,10 +67,10 @@ async function say(agent, message) {
 const modes_list = [
     ...survival_modes_list,
     {
-        name: 'self_preservation',
+        name: 'self_preservation', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Respond to drowning, burning, and damage at low health. Interrupts all actions.',
         interrupts: ['all'],
-        on: true,
+        on: false,
         active: false,
         fall_blocks: ['sand', 'gravel', 'concrete_powder'], // includes matching substrings like 'sandstone' and 'red_sand'
         update: async function (agent) {
@@ -116,10 +132,10 @@ const modes_list = [
         }
     },
     {
-        name: 'unstuck',
+        name: 'unstuck', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Attempt to get unstuck when in the same place for a while. Interrupts some actions.',
         interrupts: ['all'],
-        on: true,
+        on: false,
         active: false,
         prev_location: null,
         distance: 2,
@@ -151,7 +167,7 @@ const modes_list = [
                 say(agent, 'I\'m stuck!');
                 this.stuck_time = 0;
                 execute(this, agent, async () => {
-                    const crashTimeout = setTimeout(() => { agent.cleanKill("Got stuck and couldn't get unstuck") }, 10000);
+                    const crashTimeout = setTimeout(() => { console.log("[modes] unstuck moveAway slow, not killing process") }, 10000); // EXEC_SERIAL_V2
                     await skills.moveAway(bot, 5);
                     clearTimeout(crashTimeout);
                     say(agent, 'I\'m free.');
@@ -166,10 +182,10 @@ const modes_list = [
         }
     },
     {
-        name: 'cowardice',
+        name: 'cowardice', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Run away from enemies. Interrupts all actions.',
         interrupts: ['all'],
-        on: true,
+        on: false,
         active: false,
         update: async function (agent) {
             const enemy = world.getNearestEntityWhere(agent.bot, entity => mc.isHostile(entity), 16);
@@ -182,10 +198,10 @@ const modes_list = [
         }
     },
     {
-        name: 'self_defense',
+        name: 'self_defense', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Attack nearby enemies. Interrupts all actions.',
         interrupts: ['all'],
-        on: true,
+        on: false,
         active: false,
         update: async function (agent) {
             const enemy = world.getNearestEntityWhere(agent.bot, entity => mc.isHostile(entity), 8);
@@ -198,10 +214,10 @@ const modes_list = [
         }
     },
     {
-        name: 'hunting',
+        name: 'hunting', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Hunt nearby animals when idle.',
         interrupts: ['action:followPlayer'],
-        on: true,
+        on: false,
         active: false,
         update: async function (agent) {
             const huntable = world.getNearestEntityWhere(agent.bot, entity => mc.isHuntable(entity), 8);
@@ -214,10 +230,10 @@ const modes_list = [
         }
     },
     {
-        name: 'item_collecting',
+        name: 'item_collecting', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Collect nearby items when idle.',
         interrupts: ['action:followPlayer'],
-        on: true,
+        on: false,
         active: false,
 
         wait: 2, // number of seconds to wait after noticing an item to pick it up
@@ -245,10 +261,10 @@ const modes_list = [
         }
     },
     {
-        name: 'torch_placing',
+        name: 'torch_placing', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Place torches when idle and there are no torches nearby.',
         interrupts: ['action:followPlayer'],
-        on: true,
+        on: false,
         active: false,
         cooldown: 5,
         last_place: Date.now(),
@@ -264,10 +280,10 @@ const modes_list = [
         }
     },
     {
-        name: 'elbow_room',
+        name: 'elbow_room', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Move away from nearby players when idle.',
         interrupts: ['action:followPlayer'],
-        on: true,
+        on: false,
         active: false,
         distance: 0.5,
         update: async function (agent) {
@@ -285,10 +301,10 @@ const modes_list = [
         }
     },
     {
-        name: 'idle_staring',
+        name: 'idle_staring', // stock mode: OFF by default, surv_* native reflex replaces it
         description: 'Animation to look around at entities when idle.',
         interrupts: [],
-        on: true,
+        on: false,
         active: false,
 
         staring: false,
@@ -336,9 +352,9 @@ async function execute(mode, agent, func, timeout=-1) {
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
     mode.active = true;
-    let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
+    let code_return = await agent.actions.enqueue(`mode:${mode.name}`, async () => {
         await func();
-    }, { timeout });
+    }, { timeout, priority: mode.interrupts?.includes('all') ? 'reflex' : 'normal' });
     mode.active = false;
     console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
 

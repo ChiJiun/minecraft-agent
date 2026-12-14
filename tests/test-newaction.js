@@ -36,7 +36,7 @@ const { runSandboxed } = require('../src/bot/coder-sandbox');
   assert.match(mainJs, /allow_insecure_coding: true/);
   assert.ok(!mainJs.includes("'!newAction',"));
   const botJs = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8');
-  assert.match(botJs, /EXEC_SERIAL_V1/); assert.match(botJs, /dispatchCoder/);
+  assert.match(botJs, /NATIVE_DISPATCH_V1/); assert.match(botJs, /dispatchCoder/);
   const trig = fs.readFileSync(path.join(__dirname, '../src/danmaku/adopted-trigger.py'), 'utf8');
   assert.match(trig, /claude_newaction_candidate/); assert.match(trig, /predefined_skill/);
   console.log('test-newaction PASS');

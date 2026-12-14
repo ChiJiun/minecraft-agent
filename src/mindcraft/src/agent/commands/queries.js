@@ -3,6 +3,10 @@ import * as mc from '../../utils/mcdata.js';
 import { getCommandDocs } from './index.js';
 import convoManager from '../conversation.js';
 import { checkLevelBlueprint, checkBlueprint } from '../tasks/construction_tasks.js';
+import { foodReserve, nightRiskCalc, offhandDecision } from '../overlay.js';
+import fs from 'fs';
+import path from 'path';
+const _integration = () => { try { return JSON.parse(fs.readFileSync(path.join(process.env.MUSE_BOT_DIR || process.cwd(), 'state.json'), 'utf8')).integration || {}; } catch { return {}; } };
 
 const pad = (str) => {
     return '\n' + str + '\n';
@@ -334,5 +338,53 @@ export const queryList = [
         perform: async function (agent) {
             return getCommandDocs(agent);
         }
+    },
+    {
+        name: '!foodReserve',
+        description: 'Native food reserve: carried cooked vs target 8, chest target 16.',
+        perform: function (agent) { return pad(JSON.stringify(foodReserve(agent.bot))); }
+    },
+    {
+        name: '!nightRisk',
+        description: 'Native night spawn risk (hostile-spawn darkness, not clock dusk).',
+        perform: function (agent) { return pad(JSON.stringify(nightRiskCalc(agent.bot.time?.timeOfDay ?? 0))); }
+    },
+    {
+        name: '!offhand',
+        description: 'Native offhand slot and situational decision (shield/torch/food/totem).',
+        perform: function (agent) {
+            const off = agent.bot.inventory.slots[45];
+            return pad(JSON.stringify({ equipped: off?.name || null, decision: offhandDecision(agent.bot) }));
+        }
+    },
+    {
+        name: '!commitment',
+        description: 'Native task commitment, ActionManager queue, pending resume, lag/audit.',
+        perform: function (agent) {
+            return pad(JSON.stringify({ commitment: agent.actions.commitment,
+                queue: agent.actions.queue.map(q => q.actionLabel),
+                pendingResume: agent.actions.pendingResume.map(p => p.label),
+                lag: agent.actions.lagStats(), audit: agent.actions.audit }));
+        }
+    },
+    {
+        name: '!brainLog',
+        description: 'Native brain log: recent action starts/ends and plan enqueues.',
+        perform: function (agent) { return pad(JSON.stringify(agent.actions.brainLog.slice(-10))); }
+    },
+    {
+        name: '!curriculum',
+        description: 'Voyager-style curriculum stage and next milestone task (native).',
+        perform: function () { const i = _integration(); return pad(JSON.stringify({ curriculum: i.curriculum, next: i.curriculumNext })); }
+    },
+    {
+        name: '!skillGraph',
+        description: 'Plan4MC-style skill dependency graph frontier and subgoal tree (native).',
+        perform: function () { const i = _integration(); return pad(JSON.stringify({ skillGraph: i.skillGraph, subgoalTree: i.subgoalTree })); }
+    },
+    {
+        name: '!experience',
+        description: 'JARVIS/GITM-style experience retrieval and skill library top (native).',
+        perform: function (agent) { const i = _integration(); return pad(JSON.stringify({ skillLibraryTop: i.skillLibraryTop, lessons: agent.memory_bank?.survival?.lessons?.slice(-5) })); }
     },
 ];

@@ -9,13 +9,59 @@ export class ActionManager {
         this.resume_name = '';
         this.last_action_time = 0;
         this.recent_action_counter = 0;
+        // NATIVE_COMMIT_V1: single dispatch authority. Commitment (small
+        // goal), FIFO queue, checkpoint/resume, brain log and audit stats
+        // live here; modes/commands/plan/adopted/autopilot all enqueue
+        // through runAction/enqueue -- no parallel dispatch loops.
+        this.commitment = null;
+        this.pendingResume = [];
+        this.queue = [];
+        this.brainLog = [];
+        this.audit = { actions: 0, interrupts: 0, completed: 0, failed: 0, lagMaxMs: 0, lagSamples: [] };
+        this._chain = Promise.resolve();
+    }
+
+    // Enqueue work on the single execution slot. Reflex priority jumps
+    // the queue (but never preempts a running reflex). Returns a promise
+    // resolving with the action result.
+    enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0 } = {}) {
+        const entry = { actionLabel, priority, queuedAt: Date.now() };
+        this.queue.push(entry);
+        const run = async () => {
+            this.queue = this.queue.filter(q => q !== entry);
+            return this.runAction(actionLabel, actionFn, { timeout, minMs });
+        };
+        const p = priority === 'reflex'
+            ? Promise.resolve().then(run)
+            : this._chain.then(run, run);
+        if (priority !== 'reflex') this._chain = p.then(() => {}, () => {});
+        return p;
+    }
+
+    recordLag(ms) {
+        this.audit.lagSamples.push(ms);
+        this.audit.lagSamples = this.audit.lagSamples.slice(-120);
+        if (ms > this.audit.lagMaxMs) this.audit.lagMaxMs = ms;
+    }
+
+    lagStats() {
+        const a = [...this.audit.lagSamples].sort((x, y) => x - y);
+        if (!a.length) return { samples: 0, p50: null, p95: null, max: this.audit.lagMaxMs };
+        return { samples: a.length, p50: a[Math.floor(a.length / 2)],
+            p95: a[Math.min(a.length - 1, Math.floor(a.length * 0.95))], max: this.audit.lagMaxMs };
+    }
+
+    _brain(entry) {
+        this.brainLog.push({ at: new Date().toISOString(), ...entry });
+        this.brainLog = this.brainLog.slice(-100);
+        try { this.agent.memory_bank?.addBrainLog(entry); } catch {}
     }
 
     async resumeAction(actionFn, timeout) {
         return this._executeResume(actionFn, timeout);
     }
 
-    async runAction(actionLabel, actionFn, { timeout, resume = false } = {}) {
+    async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0 } = {}) { this._minMs = minMs;
         if (resume) {
             return this._executeResume(actionLabel, actionFn, timeout);
         } else {
@@ -24,17 +70,22 @@ export class ActionManager {
     }
 
     async stop() {
-        if (!this.executing) return;
-        const timeout = setTimeout(() => {
-            this.agent.cleanKill('Code execution refused stop after 10 seconds. Killing process.');
-        }, 10000);
-        while (this.executing) {
+        if (!this.executing) return true;
+        // EXEC_SERIAL_V2: survival skills legitimately run minutes; stock
+        // cleanKill after 10s caused restart storm + deaths #45/#46.
+        // Request interrupt, wait bounded, then abandon the interrupt
+        // instead of killing the process.
+        const t0 = Date.now();
+        while (this.executing && Date.now() - t0 < 15000) {
             this.agent.requestInterrupt();
-            console.log('waiting for code to finish executing...');
             await new Promise(resolve => setTimeout(resolve, 300));
         }
-        clearTimeout(timeout);
-    } 
+        if (this.executing) {
+            console.log(`[ActionManager] interrupt abandoned, "${this.currentActionLabel}" still executing; not killing process`);
+            return false;
+        }
+        return true;
+    }
 
     cancelResume() {
         this.resume_func = null;
@@ -74,9 +125,9 @@ export class ActionManager {
                     this.cancelResume(); // likely cause of repetition
                 }
                 if (this.recent_action_counter > 5) {
-                    console.error('Infinite action loop detected, shutting down.');
-                    this.agent.cleanKill('Infinite action loop detected, shutting down.');
-                    return { success: false, message: 'Infinite action loop detected, shutting down.', interrupted: false, timedout: false };
+                    console.error('Fast action loop detected, skipping action (no process kill).');
+                    this.cancelResume();
+                    return { success: false, message: 'Fast action loop, skipped.', interrupted: true, timedout: false };
                 }
             }
             this.last_action_time = Date.now();
@@ -87,7 +138,8 @@ export class ActionManager {
             if (this.executing) {
                 console.log(`action "${actionLabel}" trying to interrupt current action "${this.currentActionLabel}"`);
             }
-            await this.stop();
+            const stopped = await this.stop();
+            if (!stopped) return { success: false, message: 'current action still executing, skipped', interrupted: true, timedout: false };
 
             // clear bot logs and reset interrupt code
             this.agent.clearBotLogs();
@@ -95,6 +147,11 @@ export class ActionManager {
             this.executing = true;
             this.currentActionLabel = actionLabel;
             this.currentActionFn = actionFn;
+            this.audit.actions++;
+            this.commitment = { label: actionLabel, startedAt: Date.now(),
+                minUntil: Date.now() + (this._minMs || 0), attempt: 1 };
+            try { this.agent.memory_bank?.setCommitment(this.commitment); } catch {}
+            this._brain({ event: 'action_start', label: actionLabel });
 
             // timeout in minutes
             if (timeout > 0) {
@@ -105,6 +162,16 @@ export class ActionManager {
             await actionFn();
 
             // mark action as finished + cleanup
+            if (this.agent.bot.interrupt_code) {
+                this.audit.interrupts++;
+                this.pendingResume.push({ ...this.commitment, interruptedAt: Date.now() });
+                this.pendingResume = this.pendingResume.slice(-4);
+            } else this.audit.completed++;
+            this._brain({ event: 'action_end', label: actionLabel,
+                interrupted: !!this.agent.bot.interrupt_code,
+                ms: this.commitment ? Date.now() - this.commitment.startedAt : null });
+            this.commitment = null;
+            try { this.agent.memory_bank?.setCommitment(null); } catch {}
             this.executing = false;
             this.currentActionLabel = '';
             this.currentActionFn = null;

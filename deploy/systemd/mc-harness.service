@@ -1,0 +1,19 @@
+[Unit]
+Description=Muse Minecraft VM-resident harness (danmaku FIFO/planner triggers/LLM file queue)
+After=network.target mc-server.service mc-viewer.service
+Wants=mc-server.service mc-viewer.service
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/minecraft/harness
+Environment=MC_DIR=/srv/minecraft
+Environment=HARNESS_DIR=/srv/minecraft/harness
+Environment=LLM_QUEUE_DIR=/srv/minecraft/harness/llm-queue
+ExecStart=/opt/node/bin/node /srv/minecraft/harness/harness.js
+Restart=always
+RestartSec=3
+CPUQuota=50%
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

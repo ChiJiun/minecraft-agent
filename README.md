@@ -2,7 +2,7 @@
 
 一個以 [Mineflayer](https://github.com/PrismarineJS/mineflayer) 為底層、由 Muse 規劃層驅動（模型呼叫全換 Muse 自己，不接外部 LLM API，見 docs/muse-adapter.md）的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
 
-> 狀態：bot、viewer、直播前端、彈幕、cam、replay、scripts 與文件已完整搬入 repo；不含世界存檔、帳號憑證或主機資訊。完整複製操作見 [docs/replication.md](docs/replication.md)，雙主機架構見 [docs/deployment-ssh.md](docs/deployment-ssh.md)，架構比較見 docs/comparison.md，Muse adapter 見 docs/muse-adapter.md。
+> 狀態：bot、viewer、直播前端、彈幕、cam、replay、scripts 與文件已完整搬入 repo；不含世界存檔、帳號憑證或主機資訊。完整複製操作見 [docs/vm-harness.md、docs/replication.md](docs/replication.md)，雙主機架構見 [docs/deployment-ssh.md](docs/deployment-ssh.md)，架構比較見 docs/comparison.md，Muse adapter 見 docs/muse-adapter.md。
 
 ## 架構
 
