@@ -784,8 +784,24 @@ function _pumpSkills () {
     }
   })
 }
+// FAST_FAIL_BREAKER_V1: a skill that keeps failing within ~3s (e.g. a
+// policy_deferred task re-queued at once) used to spin a tight loop that
+// flooded logs and starved the slot. Outer calls go through the breaker:
+// 3 fast failures in 60s -> cooldown 15s doubling to 2min; reflexes only get
+// a 1s minimum gap. Deduped/dropped calls are not counted as failures.
+const _skillBreaker = require('./runtime/fast-fail-breaker').createBreaker({ log: (...a) => log(...a) })
 async function runSkill (name, fn, verify) {
   if (_skillContext.getStore()) return runSkillLegacy(name, fn, verify)
+  const reflex = _REFLEX_SKILLS.has(name)
+  const gate = _skillBreaker.check(name, reflex)
+  if (!gate.ok) return false
+  const meta = { skipped: false }
+  const t0 = Date.now()
+  let ok = false
+  try { ok = await _runSkillUnguarded(name, fn, verify, meta); return ok }
+  finally { if (!meta.skipped) _skillBreaker.record(name, !!ok, Date.now() - t0, reflex) }
+}
+async function _runSkillUnguarded (name, fn, verify, meta = {}) {
   // NO_BLOCK_V1 dual-mutex merge: in embedded mode the Mindcraft
   // ActionManager is the ONLY outer queue. Autopilot and reflex intervals
   // used to run on this private queue in parallel with modes/commands.
@@ -802,14 +818,14 @@ async function runSkill (name, fn, verify) {
     let innerResult = false, innerRan = false
     const r = await globalThis.__museEnqueue('skill:' + name, async () => {
       innerRan = true
-      innerResult = await runSkill(name, fn, verify) // depth>0 now: private queue serializes vs nested dispatch
+      innerResult = await _runSkillUnguarded(name, fn, verify) // depth>0 now: private queue serializes vs nested dispatch
       return innerResult
     }, { priority: _REFLEX_SKILLS.has(name) ? 'reflex' : 'normal' })
-    if (!innerRan) { log('[單一執行槽] ActionManager去重/滿,跳過', name, r?.message || ''); return false }
+    if (!innerRan) { meta.skipped = true; log('[單一執行槽] ActionManager去重/滿,跳過', name, r?.message || ''); return false }
     return innerResult
   }
   const existing = _skillByName.get(name)
-  if (existing) { log('[單一執行槽] 去重', name, '已在執行/排隊,共用結果'); return existing.promise }
+  if (existing) { meta.skipped = true; log('[單一執行槽] 去重', name, '已在執行/排隊,共用結果'); return existing.promise }
   let resolve, reject
   const promise = new Promise((res, rej) => { resolve = res; reject = rej })
   const entry = { name, fn, verify, promise, resolve, reject, queuedAt: Date.now() }
@@ -823,7 +839,7 @@ async function runSkill (name, fn, verify) {
     _skillQueue.unshift(entry)
     log('[單一執行槽] 反射插隊', name, '中斷', _skillRunning.name)
   } else if (_skillQueue.length >= 8) {
-    _skillByName.delete(name); log('[單一執行槽] 佇列滿丟棄', name); return false
+    _skillByName.delete(name); meta.skipped = true; log('[單一執行槽] 佇列滿丟棄', name); return false
   } else _skillQueue.push(entry)
   _pumpSkills()
   return promise
@@ -5593,7 +5609,7 @@ if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn',
 
 bot.on('death', () => {
   memory.metrics.deaths++; writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
-  taskGeneration++; globalThis.__deathAt = Date.now()
+  taskGeneration++; globalThis.__deathAt = Date.now(); _skillBreaker.reset()
   try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {} // 審計0225:死亡立即停舊任務移動/挖掘
   taskQueue = []; queuePreview = ''
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
