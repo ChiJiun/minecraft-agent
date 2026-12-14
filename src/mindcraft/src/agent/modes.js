@@ -20,6 +20,7 @@ const survival_modes_list = SURVIVAL_MODES.map(m => ({
     update: async function (agent) {
         const executor = resolveSurvivalExecutor(agent);
         if (!executor) return; // not wired: registered, not executed
+        if (m.priority < 60 && agent.actions.executing) return; // low-priority modes only when idle
         const snapshot = snapshotFromBot(agent.bot);
         if (!m.when(snapshot)) return;
         execute(this, agent, async () => {

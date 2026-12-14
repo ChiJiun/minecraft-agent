@@ -5453,7 +5453,8 @@ async function dispatchSurvival (id, args = {}) {
   globalThis.__externalTaskPending = true
   try {
     const t0 = Date.now()
-    while (currentSkill && Date.now() - t0 < 180000) await sleep(400)
+    while (currentSkill && Date.now() - t0 < 30000) await sleep(400)
+    if (currentSkill) { log('[Mindcraft] command dispatch timeout, autopilot busy', id, currentSkill); return false }
     log('[Mindcraft] command dispatch', id, 'count=', n ?? 'default')
     return await fn(Number(n) || undefined)
   } finally { globalThis.__externalTaskPending = false }
