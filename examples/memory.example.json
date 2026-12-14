@@ -1,0 +1,16 @@
+{
+  "_comment": "Schema example only. Actual game memory (base/chest coordinates, inventory, deaths, task history) is runtime state and is NOT committed.",
+  "base": null,
+  "bed": null,
+  "chests": [],
+  "foodReserve": {
+    "carriedTarget": 8,
+    "chestTarget": 16
+  },
+  "metrics": {
+    "deaths": 0,
+    "advancements": 0
+  },
+  "lessons": [],
+  "taskExperience": []
+}
