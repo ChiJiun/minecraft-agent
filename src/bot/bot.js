@@ -13,6 +13,9 @@ const bot = EMBEDDED ? globalThis.__museBot : mineflayer.createBot({
   host: process.env.MC_HOST || '127.0.0.1', port: Number(process.env.MC_PORT || 25565), username: process.env.MC_USERNAME || process.env.BOT_NAME || 'muse', version: process.env.MC_VERSION || '1.21.4', auth: process.env.MC_AUTH || 'offline'
 })
 if (!bot.pathfinder) bot.loadPlugin(pathfinder)
+// FAST_FIND_V1: bot.findBlocks built a Block per cell (~4096/section); snapshot 11-type scan cost ~300ms sync at shorelines.
+// Same octahedron/palette/stop rule on raw state ids; function matchers fall back to the original. See runtime/fast-find-blocks.js.
+try { require('./runtime/fast-find-blocks').installFastFindBlocks(bot) } catch (e) { console.log('[fastFindBlocks] 安裝失敗', e.message) }
 // ===== 技能包整合 2026-12-13（pin 版本、授權見 imported-skills.md）=====
 // mineflayer-armor-manager@2.0.1 MIT：撿到盔甲自動穿戴升級
 // mineflayer-tool@1.2.0 MIT：依方塊/附魔選最佳工具
