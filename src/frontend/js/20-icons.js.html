@@ -69,8 +69,8 @@ function iconCandidates (name) {
 
       function iconUrl (name) { return TEX + (ICON_MAP[name] || iconCandidates(name)[0].replace(/\.png$/, '')) + '.png' }
       function blockIconUrl (name) { return iconUrl(name) }
-      window.__duetIconUrl = iconUrl
-      window.__duetIconCandidates = name => [iconUrl(name), ...iconCandidates(name).map(p => TEX + p)].filter((v, i, a) => a.indexOf(v) === i)
+      window.__museIconUrl = iconUrl
+      window.__museIconCandidates = name => [iconUrl(name), ...iconCandidates(name).map(p => TEX + p)].filter((v, i, a) => a.indexOf(v) === i)
       let shieldIconUrl = null
       function makeShieldIcon () {
         if (shieldIconUrl) return shieldIconUrl
@@ -92,11 +92,11 @@ function iconCandidates (name) {
         shieldIconUrl = c.toDataURL()
         return shieldIconUrl
       }
-      window.__duetShieldIcon = makeShieldIcon
+      window.__museShieldIcon = makeShieldIcon
       function attachIcon (img, name, onFail) {
         if (name === 'shield') { img.onerror = null; img.classList.add('shield-icon'); img.src = makeShieldIcon(); return }
         img.classList.remove('shield-icon')
-        const cands = window.__duetIconCandidates(name)
+        const cands = window.__museIconCandidates(name)
         let i = 0, tries = 0
         img.onerror = () => {
           i++
@@ -107,4 +107,4 @@ function iconCandidates (name) {
         }
         img.src = cands[0]
       }
-      window.__duetAttachIcon = attachIcon
+      window.__museAttachIcon = attachIcon

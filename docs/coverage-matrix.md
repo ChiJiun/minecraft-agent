@@ -11,10 +11,10 @@
 | 反射 modes | Mindcraft | 移植模式 | MODES 註冊表 + 戰鬥/逃水/夜間/進食反射 | ✅ |
 | 技能 library | Mindcraft | 採用插件+自建技能 | Mineflayer 插件群 + 生存技能 | ✅ |
 | Memory bank | Mindcraft | 重寫 | memory.json + checkpoint + 經驗記憶 | ✅ |
-| Self-prompter | Mindcraft | 重寫 | Duet planner idle 注入小目標 | ✅ |
+| Self-prompter | Mindcraft | 重寫 | Muse planner idle 注入小目標 | ✅ |
 | Preflight selector | DEPS/JARVIS | 重寫 | `preflightTask` 缺前置延後不盲跑 | ✅ |
 | 依賴圖 skill graph | Plan4MC | 移植演算法概念 | `SKILL_GRAPH/graphPlan/graphFrontier` | ✅ |
-| 模型呼叫 | 全部 | **換 Duet** | planner/reviewer/critic 皆 Duet，無外部 LLM API | ✅ |
+| 模型呼叫 | 全部 | **換 Muse** | planner/reviewer/critic 皆 Muse，無外部 LLM API | ✅ |
 
 ## 獨有優點（保留）
 

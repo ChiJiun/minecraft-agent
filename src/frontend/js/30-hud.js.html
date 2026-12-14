@@ -71,7 +71,7 @@
         const name = held ? held.name : null
         const hand = document.getElementById('hand')
         const img = document.getElementById('hand-img')
-        const first = window.__duetViewMode ? window.__duetViewMode() === 'first' : true
+        const first = window.__museViewMode ? window.__museViewMode() === 'first' : true
         hand.style.display = first ? 'block' : 'none'
         if (name !== lastHeldName) {
           lastHeldName = name
@@ -134,16 +134,16 @@
         }
         if (s.pos) { lastPos = s.pos; lastPosT = now }
       }
-      window.__duetRenderStatus = s => renderStatus(s) // QA 唯讀渲染入口(副手盾牌注入驗證)
+      window.__museRenderStatus = s => renderStatus(s) // QA 唯讀渲染入口(副手盾牌注入驗證)
       ;(function fovLoop () {
         requestAnimationFrame(fovLoop)
-        const cam = window.__duetCam
+        const cam = window.__museCam
         if (cam && Math.abs(cam.fov - targetFov) > 0.01) {
           cam.fov += (targetFov - cam.fov) * 0.08
           cam.updateProjectionMatrix()
         }
       })()
-      // 死亡次數：socket duet-status 不帶 deaths，輪詢 status.json（front 合併 memory metrics）快取供資訊格渲染
+      // 死亡次數：socket muse-status 不帶 deaths，輪詢 status.json（front 合併 memory metrics）快取供資訊格渲染
       ;(function deathsPoll () {
         const upd = () => fetch('/status.json', { cache: 'no-store' }).then(r => r.json()).then(s => { if (s.deaths != null) window.__deaths = Math.max(window.__deaths || 0, s.deaths) }).catch(() => {}) // RENDER_FIX_V1:死亡數單調不減,來源歸零也不倒退顯示
         upd(); setInterval(upd, 5000)

@@ -1,14 +1,14 @@
 # minecraft-agent
 
-一個以 [Mineflayer](https://github.com/PrismarineJS/mineflayer) 為底層、由 Duet 規劃層驅動（模型呼叫全換 Duet 自己，不接外部 LLM API，見 docs/duet-adapter.md）的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
+一個以 [Mineflayer](https://github.com/PrismarineJS/mineflayer) 為底層、由 Muse 規劃層驅動（模型呼叫全換 Muse 自己，不接外部 LLM API，見 docs/muse-adapter.md）的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
 
-> 狀態：bot、直播前端、彈幕 FIFO 與文件已整理入 repo；不含世界存檔、帳號憑證或部署資訊。架構比較見 docs/comparison.md，Duet adapter 見 docs/duet-adapter.md。
+> 狀態：bot、直播前端、彈幕 FIFO 與文件已整理入 repo；不含世界存檔、帳號憑證或部署資訊。架構比較見 docs/comparison.md，Muse adapter 見 docs/muse-adapter.md。
 
 ## 架構
 
 ```mermaid
 flowchart TB
-    subgraph Planner["規劃層 (Duet adapter, 非即時)"]
+    subgraph Planner["規劃層 (Muse adapter, 非即時)"]
         P1[里程碑 / 目標樹規劃]
         P2[失敗歸因與重規劃]
         P3[經驗記憶檢索]
@@ -44,7 +44,7 @@ flowchart TB
 
 設計原則：
 
-- **規劃與執行分離**：Duet 只做非即時規劃與失敗歸因；即時生存（戰鬥、逃水、吃東西）由反射層與技能層在本地完成，不等待模型回應。
+- **規劃與執行分離**：Muse 只做非即時規劃與失敗歸因；即時生存（戰鬥、逃水、吃東西）由反射層與技能層在本地完成，不等待模型回應。
 - **任務承諾（task commitment）**：每個任務有最小執行時間、背包增量（delta）驗證、失敗熔斷與中斷後恢復，避免在目標之間反覆橫跳。
 - **確定性驗證優先**：成功與否由遊戲狀態（背包、位置、血量）判定，不由模型自評。
 
@@ -59,7 +59,7 @@ flowchart TB
 | [GITM](https://github.com/OpenGVLab/GITM) | 無授權（未釋出程式碼） | **clean-room**：只借鑑概念，自行實作 | 目標分解（Decomposer → Planner → Interface 三層）、成功動作序列摘要成 text memory |
 | [DEPS / MC-Planner](https://github.com/CraftJarvis/MC-Planner) | 無授權 | **clean-room**：只借鑑概念，自行實作 | 失敗歸因迴圈：Describe → Explain → Plan → Select |
 | [JARVIS-1](https://github.com/CraftJarvis/JARVIS-1) | 無授權 | **clean-room**：只借鑑概念，自行實作 | memory-augmented planning：成功經驗（場景＋計畫）存成可檢索記憶，規劃時 in-context 引用 |
-| [Plan4MC](https://github.com/PKU-RL/Plan4MC) | MIT | 參考 skill-graph 搜尋演算法（RL policy 不移植） | 科技樹式 skill dependency graph 規劃：依背包與前置條件遞迴找依賴，減少每步詢問 Duet |
+| [Plan4MC](https://github.com/PKU-RL/Plan4MC) | MIT | 參考 skill-graph 搜尋演算法（RL policy 不移植） | 科技樹式 skill dependency graph 規劃：依背包與前置條件遞迴找依賴，減少每步詢問 Muse |
 | Mineflayer 插件群 | MIT（見下） | npm 依賴，版本 pin 死 | pathfinder（尋路）、collectblock（收集）、tool（選工具）、armor-manager（自動穿裝）、pvp（戰鬥）、hawkeye（遠程瞄準）、prismarine-viewer（直播畫面） |
 
 注意：`mineflayer-auto-eat` 本體雖為 MIT，但其傳遞依賴含 GPL-3.0 套件，因此**本專案不使用 auto-eat**，進食邏輯自行實作。
@@ -99,7 +99,7 @@ minecraft-agent/
 ## 安全邊界
 
 - **憑證不進 repo**：token、密碼、session、伺服器位址一律放在 `.env` 或本機設定檔，並由 `.gitignore` 排除。提交前請檢查 `git status` 與 diff。
-- **觀眾輸入視為不可信**：留言只能進入「建議佇列」，經審核與白名單任務對照後才可能被採納；留言永遠不能直接執行程式碼、改設定或取得憑證。Duet 寫程式（coder sandbox）功能預設關閉或受白名單與沙箱限制。
+- **觀眾輸入視為不可信**：留言只能進入「建議佇列」，經審核與白名單任務對照後才可能被採納；留言永遠不能直接執行程式碼、改設定或取得憑證。Muse 寫程式（coder sandbox）功能預設關閉或受白名單與沙箱限制。
 - **不連未授權伺服器**：只連你自己擁有或明確允許 bot 的伺服器；遵守伺服器規則，不用於作弊、 griefing 或繞過封鎖。
 - **直播隱私**：直播畫面與狀態快照不應露出帳號 email、伺服器位址、座標以外的私人資訊或任何憑證。
 - **資源上限**：公開直播時應設同時觀看人數與單連線流量上限，避免出口頻寬被打爆。

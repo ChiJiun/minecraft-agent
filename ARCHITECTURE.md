@@ -1,10 +1,10 @@
 # Architecture
 
-minecraft-agent 分三層：非即時的 Duet 規劃層（planner/reviewer/critic 皆 Duet）、即時的 Node.js 執行層、以及 Mineflayer bot 本體。規劃層決定「做什麼」，執行層負責「安全地做完」，反射層保證「活著」。
+minecraft-agent 分三層：非即時的 Muse 規劃層（planner/reviewer/critic 皆 Muse）、即時的 Node.js 執行層、以及 Mineflayer bot 本體。規劃層決定「做什麼」，執行層負責「安全地做完」，反射層保證「活著」。
 
 ```mermaid
 flowchart LR
-    subgraph L1["規劃層 (Duet adapter)"]
+    subgraph L1["規劃層 (Muse adapter)"]
         A[目標樹 / 里程碑]
         B[失敗歸因 DEPS-style]
         C[經驗檢索 JARVIS-style]
@@ -32,7 +32,7 @@ flowchart LR
 
 ## 1. 規劃層（非即時）
 
-- **目標樹**：主線是通關（木 → 石 → 鐵 → 鑽石 → 地獄 → 終界），之後是全部進度。里程碑以「前置條件 → 產出」表達，靈感來自 Plan4MC 的 skill dependency graph：能用圖搜尋解決的依賴就不詢問 Duet，省 token 也更穩定。
+- **目標樹**：主線是通關（木 → 石 → 鐵 → 鑽石 → 地獄 → 終界），之後是全部進度。里程碑以「前置條件 → 產出」表達，靈感來自 Plan4MC 的 skill dependency graph：能用圖搜尋解決的依賴就不詢問 Muse，省 token 也更穩定。
 - **失敗歸因**：任務失敗時先分類（缺前置、目標不存在、路徑失敗、反射中斷、政策延後、部分進度），再決定重試、換策略或排前置任務——DEPS 的 Describe → Explain → Plan → Select 迴圈的 clean-room 實作。
 - **經驗記憶**：成功與失敗的（場景摘要＋計畫＋結果）存成可檢索紀錄，規劃時引用相關經驗——JARVIS-1 memory-augmented planning 的 clean-room 實作；GITM 的三層分解（Decomposer → Planner → Interface）與 text memory 同樣只借鑑概念。
 - **觀眾留言**：留言先經審核（回覆與採納分離：回覆不代表採納），採納的建議只對應到白名單任務 id 進入佇列，永遠不直接執行任意指令或程式碼。

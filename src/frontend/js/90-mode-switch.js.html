@@ -8,16 +8,16 @@
       const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
       // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示
       const gStyle=document.createElement('style')
-      gStyle.textContent='canvas,#real-video{filter:brightness(var(--duet-bright,1)) contrast(var(--duet-contrast,1)) saturate(1.05)}#bright-label{position:fixed;left:10px;bottom:118px;z-index:30;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#ffe9a8;font-size:12px;pointer-events:none;display:none}body.ui-hidden #bright-label{display:none!important}'
+      gStyle.textContent='canvas,#real-video{filter:brightness(var(--muse-bright,1)) contrast(var(--muse-contrast,1)) saturate(1.05)}#bright-label{position:fixed;left:10px;bottom:118px;z-index:30;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#ffe9a8;font-size:12px;pointer-events:none;display:none}body.ui-hidden #bright-label{display:none!important}'
       document.head.appendChild(gStyle)
-      let gamma='bright'; try{gamma=localStorage.getItem('duet_gamma')||'bright'}catch(e){}
+      let gamma='bright'; try{gamma=localStorage.getItem('muse_gamma')||'bright'}catch(e){}
       const gBtn=document.createElement('button'); gBtn.id='gamma-btn'
       gBtn.style.cssText=btn.style.cssText
-      function applyGamma(){window.__duetGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ 增亮':'🌙 原版';if(gamma==='vanilla')document.documentElement.style.setProperty('--duet-bright',1);document.documentElement.style.setProperty('--duet-contrast',1)}
-      gBtn.addEventListener('click',()=>{gamma=gamma==='bright'?'vanilla':'bright';try{localStorage.setItem('duet_gamma',gamma)}catch(e){}applyGamma()})
+      function applyGamma(){window.__museGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ 增亮':'🌙 原版';if(gamma==='vanilla')document.documentElement.style.setProperty('--muse-bright',1);document.documentElement.style.setProperty('--muse-contrast',1)}
+      gBtn.addEventListener('click',()=>{gamma=gamma==='bright'?'vanilla':'bright';try{localStorage.setItem('muse_gamma',gamma)}catch(e){}applyGamma()})
       vs.insertBefore(gBtn, btn.nextSibling); applyGamma()
       const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ 增亮中'; document.body.appendChild(bLabel)
-      let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+      let mode = (document.cookie.match(/muse_mode=(real|viewer)/) || [])[1] || 'viewer'
       let hls = null
       function startStream () {
         const src = '/stream/live.m3u8'
@@ -49,14 +49,14 @@
         tvb.style.visibility = real ? 'hidden' : ''
         tvb.style.pointerEvents = real ? 'none' : ''
         if (real) { startStream() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src') }
-        window.__duetMode = mode
+        window.__museMode = mode
       }
       video.addEventListener('playing', () => {
         const l = document.getElementById('loading'); if (l && mode === 'real') l.style.display = 'none'
       })
       btn.addEventListener('click', () => {
         mode = mode === 'real' ? 'viewer' : 'real'
-        document.cookie = 'duet_mode=' + mode + '; path=/; max-age=31536000; SameSite=Lax'
+        document.cookie = 'muse_mode=' + mode + '; path=/; max-age=31536000; SameSite=Lax'
         apply()
       })
       apply()

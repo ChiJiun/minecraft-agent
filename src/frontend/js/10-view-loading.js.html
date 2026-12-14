@@ -1,7 +1,7 @@
     <script>
       // 每位觀眾各自切換：cookie 記住自己的視角，不影響他人
       function currentView () {
-        const m = document.cookie.match(/duet_view=(first|third)/)
+        const m = document.cookie.match(/muse_view=(first|third)/)
         return m ? m[1] : null
       }
       function showLabel (first) {
@@ -11,18 +11,18 @@
       if (cv) showLabel(cv === 'first')
       else fetch('/view-mode').then(r => r.json()).then(d => showLabel(d.firstPerson)).catch(() => showLabel(true))
       document.getElementById('toggle-view-btn').addEventListener('click', () => {
-        if (window.__duetToggleView) { showLabel(window.__duetToggleView() === 'first'); return }
+        if (window.__museToggleView) { showLabel(window.__museToggleView() === 'first'); return }
         const cur = currentView()
         const next = cur === 'third' ? 'first' : 'third'
-        document.cookie = 'duet_view=' + next + '; path=/; max-age=31536000; SameSite=Lax'
+        document.cookie = 'muse_view=' + next + '; path=/; max-age=31536000; SameSite=Lax'
         location.reload()
       })
-      window.addEventListener('duet-view-changed', e => showLabel(e.detail === 'first'))
+      window.addEventListener('muse-view-changed', e => showLabel(e.detail === 'first'))
       // 遮罩等地形 mesh 真的可見才消失，避免藍天空窗；20 秒保底避免卡死
-      window.addEventListener('duet-terrain-ready', () => {
+      window.addEventListener('muse-terrain-ready', () => {
         const l = document.getElementById('loading'); if (l) l.style.display = 'none'
       })
-      window.addEventListener('duet-terrain-progress', e => {
+      window.addEventListener('muse-terrain-progress', e => {
         const sub = document.getElementById('loading-sub')
         if (sub) sub.textContent = '正在接收世界區塊…已載入 ' + e.detail + ' 區地形'
       })

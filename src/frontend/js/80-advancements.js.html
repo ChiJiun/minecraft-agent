@@ -5,7 +5,7 @@ const FALLBACK={done:['story/root','story/mine_stone','story/upgrade_tools','adv
 let adv=FALLBACK, tab='story';
 const TEX='textures/1.21.4/';
 const BLOCKS=/grass_block|netherrack|end_stone|hay_block|obsidian|nether_bricks|purpur|beehive|bee_nest|honey_block|lodestone|respawn_anchor|beacon|jukebox|crafter|redstone_lamp|note_block|chest$|polished|crying|ancient/;
-function icon(n){return window.__duetIconUrl?window.__duetIconUrl(n):TEX+'items/'+n+'.png'}
+function icon(n){return window.__museIconUrl?window.__museIconUrl(n):TEX+'items/'+n+'.png'}
 function depth(d){let n=0,c=d;const m={};DEFS.forEach(x=>m[x[0]]=x);while(c&&c[1]){n++;c=m[c[1]]}return n}
 function render(){
  const done=new Set(adv.done||[]);const total=DEFS.length;
@@ -42,7 +42,7 @@ function toggle(force){const o=document.getElementById('adv-overlay');const open
  o.classList.toggle('open',open);if(open){render();fetch('/status.json',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.advancements){adv=s.advancements;render()}}).catch(()=>{})}}
 document.getElementById('adv-btn').onclick=()=>toggle();document.getElementById('adv-close').onclick=()=>toggle(false);document.getElementById('adv-overlay').addEventListener('click',e=>{if(e.target.id==='adv-overlay')toggle(false)});
 document.addEventListener('keydown',e=>{if(e.code==='KeyL')toggle();if(e.code==='Escape')toggle(false)});
-window.__duetAdv={toggle,render,get adv(){return adv}};
+window.__museAdv={toggle,render,get adv(){return adv}};
 })();
 </script>
 

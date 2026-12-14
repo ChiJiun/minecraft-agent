@@ -12,7 +12,7 @@
       let bannerTimer = null
       function updateBanner () {
         const banner = document.getElementById('conn-banner')
-        if (!outageSince || window.__duetPaused) { banner.style.display = 'none'; return }
+        if (!outageSince || window.__musePaused) { banner.style.display = 'none'; return }
         const secs = Math.round((Date.now() - outageSince) / 1000)
         if (secs < 4) { banner.style.display = 'none'; return } // 寬限期：短斷不打擾
         banner.style.display = 'block'
@@ -30,22 +30,22 @@
         if (bannerTimer) { clearInterval(bannerTimer); bannerTimer = null }
         document.getElementById('conn-banner').style.display = 'none'
       }
-      hudSocket.on('duet-status', s => { lastStatusAt = Date.now(); markRecovered(); renderStatus(s) })
-      hudSocket.on('disconnect', () => { if (!window.__duetPaused) markOutage() })
+      hudSocket.on('muse-status', s => { lastStatusAt = Date.now(); markRecovered(); renderStatus(s) })
+      hudSocket.on('disconnect', () => { if (!window.__musePaused) markOutage() })
       hudSocket.on('connect', () => { /* 等第一筆 status 才算恢復，避免假恢復閃爍 */ })
       hudSocket.io.on('reconnect_attempt', n => { reconnectAttempts = n })
-      // 主 viewer socket（bundle 暴露 __duetSocket）：同樣納入中斷提示
+      // 主 viewer socket（bundle 暴露 __museSocket）：同樣納入中斷提示
       ;(function hookMainSocket () {
-        const ms = window.__duetSocket
+        const ms = window.__museSocket
         if (!ms) { setTimeout(hookMainSocket, 500); return }
-        ms.on('disconnect', () => { if (!window.__duetPaused) markOutage() })
+        ms.on('disconnect', () => { if (!window.__musePaused) markOutage() })
         ms.on('connect', () => { if (Date.now() - lastStatusAt < 3000) markRecovered() })
       })()
-      window.addEventListener('duet-reconnected', () => { if (Date.now() - lastStatusAt < 3000) markRecovered() })
+      window.addEventListener('muse-reconnected', () => { if (Date.now() - lastStatusAt < 3000) markRecovered() })
       // 看門狗：status 超過 8 秒沒更新視為假連線，強制重連；中斷期間輪詢 status.json，
       // 伺服器一回來就主動把兩個 socket 拉起來，不等退避計時。
       setInterval(() => {
-        if (window.__duetPaused) return
+        if (window.__musePaused) return
         const staleMs = Date.now() - lastStatusAt
         if (staleMs > 8000) {
           markOutage()
@@ -56,7 +56,7 @@
           }).then(s => {
             lastStatusAt = Date.now(); markRecovered(); renderStatus(s)
             if (!hudSocket.connected) hudSocket.connect()
-            const ms = window.__duetSocket
+            const ms = window.__museSocket
             if (ms && !ms.connected) ms.connect()
           }).catch(() => {
             if (hudSocket.connected && staleMs > 15000) { hudSocket.disconnect(); hudSocket.connect() }
@@ -65,7 +65,7 @@
       }, 3000)
       // 人數已滿：8 秒內沒收到第一幀且人數達上限 → 顯示友善頁面自動重試
       let gotFrame = false
-      window.addEventListener('duet-first-frame', () => { gotFrame = true })
+      window.addEventListener('muse-first-frame', () => { gotFrame = true })
       setTimeout(() => {
         fetch('/status.json').then(r => r.json()).then(s => {
           if (!gotFrame && s.viewers >= s.maxViewers) {
@@ -81,8 +81,8 @@
       document.addEventListener('visibilitychange', () => { hiddenSince = document.hidden ? Date.now() : null })
       setInterval(() => {
         if (hiddenSince && Date.now() - hiddenSince > 300000) {
-          window.__duetPaused = true
-          if (window.__duetDisconnect) window.__duetDisconnect()
+          window.__musePaused = true
+          if (window.__museDisconnect) window.__museDisconnect()
           hudSocket.disconnect()
           const o = document.getElementById('full-overlay')
           o.querySelector('div').textContent = '⏸️ 已暫停觀看（分頁隱藏太久）'

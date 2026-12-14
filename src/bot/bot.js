@@ -1,4 +1,4 @@
-// Duet 的 Minecraft 生存機器人：第一人稱直播 + 自主生存行為迴圈
+// Muse 的 Minecraft 生存機器人：第一人稱直播 + 自主生存行為迴圈
 // 連本機/自架 Minecraft 伺服器，viewer port 由 VIEWER_PORT 設定
 const mineflayer = require('mineflayer')
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
@@ -858,10 +858,10 @@ function readAdvancements () {
     const next = ADV_IDS.filter(id => !done.includes(id)).slice(0, 8)
     _advCache = { done, doneCount: done.length, total: ADV_IDS.length, byTab, recent, next, recipesDone: Object.keys(raw).filter(k => k.includes(':recipes/') && raw[k].done).length }
   } catch (e) { _advCache = { done: [], doneCount: 0, total: ADV_IDS.length, byTab: {}, recent: [], next: ADV_IDS.slice(0, 8), error: String(e.message || e) } }
-  _advAt = Date.now(); bot.duetAdvancements = _advCache; return _advCache
+  _advAt = Date.now(); bot.museAdvancements = _advCache; return _advCache
 }
 
-function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[子步驟]' : '[goal切換]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `原因:${reason}` : '', posStr()); currentGoal = g; const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.duetGoal = `Muse 全成就挑戰 Day ${day}｜成就 ${adv.doneCount}/${adv.total}｜${g}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
+function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[子步驟]' : '[goal切換]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `原因:${reason}` : '', posStr()); currentGoal = g; const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = `Muse 全成就挑戰 Day ${day}｜成就 ${adv.doneCount}/${adv.total}｜${g}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
 
 
 
@@ -1017,7 +1017,7 @@ setInterval(() => {
 }, 5000)
 // ===== Flagship harness end =====
 
-// ===== LLM規劃迴圈（Duet子代理當大腦，無外部API）=====
+// ===== LLM規劃迴圈（Muse子代理當大腦，無外部API）=====
 // 介面檔案（內部，不對外）：state.json 狀態快照、plan-queue.json 規劃者任務佇列、plan-result.json 執行結果
 const STATE_FILE = path.join(__dirname, 'state.json')
 const PLAN_FILE = path.join(__dirname, 'plan-queue.json')
@@ -1506,7 +1506,7 @@ function writeStateSnapshot () {
     const tod = bot.time ? bot.time.timeOfDay : null
     let biome = null; try { const b = bot.blockAt(pos); biome = b && b.biome ? (b.biome.name || b.biome.id) : null } catch {}
     const snap = {
-      schemaVersion: 2, harness: 'duet-flagship-v2',
+      schemaVersion: 2, harness: 'muse-flagship-v2',
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
       yaw: bot.entity.yaw, pitch: bot.entity.pitch, velocity: bot.entity.velocity ? [+bot.entity.velocity.x.toFixed(2), +bot.entity.velocity.y.toFixed(2), +bot.entity.velocity.z.toFixed(2)] : null,
       onGround: !!bot.entity.onGround, dimension: bot.game ? bot.game.dimension : null, biome,
@@ -1533,7 +1533,7 @@ function writeStateSnapshot () {
       humanTechniques: KNOWLEDGE.humanTechniques ? Object.fromEntries(Object.entries(KNOWLEDGE.humanTechniques.categories || {}).map(([k, v]) => [k, v.rules])) : null,
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
-    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.duetGoal = `Muse 全成就挑戰 Day ${_day}｜成就 ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
+    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = `Muse 全成就挑戰 Day ${_day}｜成就 ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
     fs.writeFileSync(STATE_FILE, JSON.stringify(snap, null, 2)); writeMetrics()
   } catch (e) { log('[狀態快照失敗]', e.message) }
 }
@@ -1909,7 +1909,7 @@ function offhandState () {
 async function ensureOffhand (reason = '情境檢查', force = false) {
   try {
     if (!started || !bot.entity || bot.health <= 0) return false
-    bot.duetOffhand = offhandState()
+    bot.museOffhand = offhandState()
     const now = Date.now()
     const hostile = typeof nearestHostile === 'function' ? nearestHostile(24) : null
     const hostileDist = hostile ? bot.entity.position.distanceTo(hostile.position) : null
@@ -1934,7 +1934,7 @@ async function ensureOffhand (reason = '情境檢查', force = false) {
       await bot.equip(it, 'off-hand')
       const after = bot.inventory.slots[45]
       if (after && after.name === dec.name) {
-        offhandUse = dec; bot.duetOffhand = offhandState()
+        offhandUse = dec; bot.museOffhand = offhandState()
         log('[副手]', dec.name, '用途=', dec.purpose, '原因=', dec.reason, '觸發=', reason, '主手保持=', bot.heldItem ? bot.heldItem.name : '空手', mainBefore === (bot.heldItem ? bot.heldItem.name : null) ? '' : '(主手被換,異常)')
         return true
       }
@@ -2131,12 +2131,12 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     }
     busyLooking = true
     handUseBusy = 'dig'
-    // 直播 crack 貼面：status 暴露挖掘目標與進度（viewer statusData 讀 bot.duetDigging）
+    // 直播 crack 貼面：status 暴露挖掘目標與進度（viewer statusData 讀 bot.museDigging）
     let digMs = 1500
     try { digMs = Math.max(200, bot.digTime(fresh)) } catch {}
-    bot.duetDigging = { x: fresh.position.x, y: fresh.position.y, z: fresh.position.z, name: fresh.name, startedAt: Date.now(), durationMs: digMs }
+    bot.museDigging = { x: fresh.position.x, y: fresh.position.y, z: fresh.position.z, name: fresh.name, startedAt: Date.now(), durationMs: digMs }
     let hostileAbort = false // audit1455
-    if (opts.keepJump && digMs > 6000) { const _h0 = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h0) { log('[挖掘中止] 水中慢挖預估', Math.round(digMs / 1000), 's>6s且敵對', _h0.name, bot.entity.position.distanceTo(_h0.position).toFixed(1), '格<=8,不續挖改游泳/封隔', fresh.name); busyLooking = false; bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } }
+    if (opts.keepJump && digMs > 6000) { const _h0 = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h0) { log('[挖掘中止] 水中慢挖預估', Math.round(digMs / 1000), 's>6s且敵對', _h0.name, bot.entity.position.distanceTo(_h0.position).toFixed(1), '格<=8,不續挖改游泳/封隔', fresh.name); busyLooking = false; bot.museDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } }
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
       if (opts.keepJump) { try { bot.setControlState('jump', true) } catch {} }
       try {
@@ -2156,7 +2156,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     // 逾時依 bot.digTime(硬度/工具/頭沉水/離地倍率)估算,不封短頂;逾時先不中止進行中的dig,續等同一挖掘完成。
     const digTimeoutMs = Math.min(300000, Math.max(8000, digMs * 1.6 + 4000))
     if (digMs > 8000) log('[挖掘估時]', fresh.name, 'digMs=', Math.round(digMs), 'timeoutMs=', Math.round(digTimeoutMs), 'held=', bot.heldItem?.name || '空手', 'eyeWater=', eyeInWater(), 'onGround=', bot.entity.onGround)
-    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); busyLooking = false; bot.duetDigging = null; return false } // audit1155
+    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); busyLooking = false; bot.museDigging = null; return false } // audit1155
     const digPromise = bot.dig(fresh, true, 'raycast')
     try {
       try {
@@ -2167,18 +2167,18 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
         await withTimeout(digPromise, Math.max(30000, digMs), `挖掘續等 ${fresh.name}`)
       }
     } catch (e) {
-      if (hostileAbort || bot.health <= 0) { log('[挖掘中止] 敵對/死亡中止不續挖同一目標', fresh.name, 'hp=', bot.health); clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.duetDigging = null; return false } // audit1455
+      if (hostileAbort || bot.health <= 0) { log('[挖掘中止] 敵對/死亡中止不續挖同一目標', fresh.name, 'hp=', bot.health); clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = null; return false } // audit1455
       log('[挖掘中斷]', fresh.name, 'at', targetPos.toString(), e.message, `第${attempt}次，續挖同一目標`)
       try { bot.stopDigging() } catch {}
       clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''
-      busyLooking = false; bot.duetDigging = null
+      busyLooking = false; bot.museDigging = null
       // 審計0155:Block not in view 原地 250ms 連重試3次同秒全敗(17:56 oak_log);換站位貼近再續挖
       if (/not in view/i.test(e.message) && attempt < 3) await gotoNear(targetPos, 1, 8000, toolNames)
       await sleep(400)
       continue
     }
     clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''
-    busyLooking = false; bot.duetDigging = null
+    busyLooking = false; bot.museDigging = null
     // 等伺服器同步：方塊真的消失才算挖完；被還原就原地續挖，不回報假成功
     await sleep(400)
     const after = bot.blockAt(targetPos)
@@ -5403,7 +5403,7 @@ bot.on('health', () => {
 })
 bot.on('chat', (user, msg) => {
   log(`[chat] ${user}: ${msg}`)
-  if (msg.trim() === '!status') bot.chat(`Duet 在 ${posStr()} 血量${bot.health} 飽食${bot.food} 目標:${currentGoal} 背包:${invStr()}`)
+  if (msg.trim() === '!status') bot.chat(`Muse 在 ${posStr()} 血量${bot.health} 飽食${bot.food} 目標:${currentGoal} 背包:${invStr()}`)
 })
 // 連線 watchdog：physicsTick 心跳，長時間無 tick 視為假連線，退出交 systemd 重連
 let lastPhysicsAt = Date.now()

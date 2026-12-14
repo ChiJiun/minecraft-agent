@@ -4,7 +4,7 @@
 
 | 角色 | 負責 |
 |---|---|
-| Muse 主機（Duet 所在） | planner / reviewer / critic、彈幕 FIFO、審計、開發與部署指令 |
+| Muse 主機（Muse 所在） | planner / reviewer / critic、彈幕 FIFO、審計、開發與部署指令 |
 | 遊戲 VM | Paper 伺服器、Mineflayer bot、直播 viewer、回放錄製 |
 
 遊戲 VM 只跑 Minecraft 相關服務；bot 只連本機伺服器，
