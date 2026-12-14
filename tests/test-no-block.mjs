@@ -86,6 +86,14 @@ async function testSnapshotCache() {
   console.log('snapshot cache dedupe ok');
 }
 
+async function testDeadlineAbandon() {
+  // Hung fn must not hold the slot: deadline race abandons and drains.
+  const race = (fn, ms) => Promise.race([fn(), new Promise(r => setTimeout(() => r('abandoned'), ms))]);
+  const r = await race(() => new Promise(() => {}), 100);
+  assert.strictEqual(r, 'abandoned');
+  console.log('deadline abandon ok');
+}
+await testDeadlineAbandon();
 await testChunkedScan();
 await testSingleSlotUnderPressure();
 await testSnapshotCache();

@@ -771,7 +771,7 @@ function _pumpSkills () {
   if (entry.name === 'fleeOrFight') { globalThis.__combatReflex = true; globalThis.__inCombatReflex = true }
   if (entry.name === 'escapeWater') { globalThis.__waterReflex = true; globalThis.__inWaterReflex = true }
   _skillContext.run({ name: entry.name }, async () => {
-    try { entry.resolve(await runSkillLegacy(entry.name, entry.fn, entry.verify)) }
+    try { entry.resolve(await Promise.race([runSkillLegacy(entry.name, entry.fn, entry.verify), new Promise(r => setTimeout(() => { log('[單一執行槽] 技能逾時放棄', entry.name, '12min,釋放執行槽'); globalThis.__policyCancel = true; try { bot.pathfinder.setGoal(null) } catch {}; r(false) }, 12 * 60 * 1000))])) } // NO_BLOCK_V2 hung skill cannot hold slot forever
     catch (e) { entry.reject(e) }
     finally {
       if (entry.name === 'fleeOrFight') { globalThis.__inCombatReflex = false; globalThis.__combatReflex = false }
@@ -1888,7 +1888,7 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
   }
   __gotoActive = { seq: __myGoto, label }
   try {
-    bot.pathfinder.tickTimeout = label === '逃跑' ? 20 : 8 // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
+    bot.pathfinder.tickTimeout = label === '逃跑' ? 12 : 5 // NO_BLOCK_V2 A* sync budget cut // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
     const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== '逃跑' && !globalThis.__inCombatReflex && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
@@ -2314,7 +2314,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     // 逾時依 bot.digTime(硬度/工具/頭沉水/離地倍率)估算,不封短頂;逾時先不中止進行中的dig,續等同一挖掘完成。
     const digTimeoutMs = Math.min(300000, Math.max(8000, digMs * 1.6 + 4000))
     if (digMs > 8000) log('[挖掘估時]', fresh.name, 'digMs=', Math.round(digMs), 'timeoutMs=', Math.round(digTimeoutMs), 'held=', bot.heldItem?.name || '空手', 'eyeWater=', eyeInWater(), 'onGround=', bot.entity.onGround)
-    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); busyLooking = false; bot.museDigging = bot.duetDigging = null; return false } // audit1155
+    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); clearInterval(digVigilance); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // NO_BLOCK_V2: leaked vigilance interval + handUseBusy blocked all later digging/craft/eat // audit1155
     const digPromise = bot.dig(fresh, true, 'raycast')
     try {
       try {
@@ -5558,9 +5558,9 @@ function onSpawnInit () {
   movements.maxDropDown = 2
   movements.scafoldingBlocks = []
   bot.pathfinder.setMovements(movements)
-  bot.pathfinder.tickTimeout = 8 // EXEC_SERIAL_V2: A* sync budget per tick
-  bot.pathfinder.thinkTimeout = 2000 // 原5000,無路更快放棄換招
-  bot.pathfinder.searchRadius = 96 // 原無限,長途回基地仍涵蓋
+  bot.pathfinder.tickTimeout = 5 // NO_BLOCK_V2: A* sync budget per tick
+  bot.pathfinder.thinkTimeout = 1200 // 原5000,無路更快放棄換招
+  bot.pathfinder.searchRadius = 64 // 原無限,長途回基地仍涵蓋
   started = true
   log('已進入世界，直播畫面在 port', process.env.VIEWER_PORT || 3007, '第一人稱')
   stateLog('spawn')

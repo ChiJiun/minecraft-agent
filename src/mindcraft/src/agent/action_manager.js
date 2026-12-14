@@ -85,17 +85,16 @@ export class ActionManager {
         try { this.agent.memory_bank?.addBrainLog(entry); } catch {}
     }
 
-    async resumeAction(actionFn, timeout) {
-        return this._executeResume(actionFn, timeout);
+    async resumeAction(actionFn, timeout) { // NO_BLOCK_V2: was signature-shifted + bypassed queue
+        return this.enqueue(this.resume_name || 'resume', actionFn || this.resume_func, { timeout });
     }
 
     async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0 } = {}) { this._minMs = minMs;
-        if (!actionContext.getStore()?.pump && !actionContext.getStore()) return this.enqueue(actionLabel, actionFn, { timeout, minMs });
-        if (resume) {
-            return this._executeResume(actionLabel, actionFn, timeout);
-        } else {
-            return this._executeAction(actionLabel, actionFn, timeout);
-        }
+        const store = actionContext.getStore();
+        if (store?.pump) return this._executeAction(actionLabel, actionFn, timeout); // pump entry: execute now
+        if (store?.id && store.id === this._currentEntryId) return actionFn(); // nested: inline, never stop() self
+        if (resume) { this.resume_func = actionFn; this.resume_name = actionLabel; }
+        return this.enqueue(actionLabel, actionFn, { timeout, minMs });
     }
 
     async stop() {
@@ -127,7 +126,7 @@ export class ActionManager {
         const new_resume = actionFn != null;
         if (new_resume) { // start new resume
             this.resume_func = actionFn;
-            assert(actionLabel != null, 'actionLabel is required for new resume');
+            if (actionLabel == null) return { success: false, message: 'actionLabel required', interrupted: false, timedout: false };
             this.resume_name = actionLabel;
         }
         if (this.resume_func != null && (this.agent.isIdle() || new_resume) && (!this.agent.self_prompter.isActive() || new_resume)) {
@@ -192,8 +191,25 @@ export class ActionManager {
             // start the action
             this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1);
             globalThis.__museActionDepth = (globalThis.__museActionDepth || 0) + 1; // NO_BLOCK_V1: bot runSkill sees it is inside the single slot
-            try { await actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn); }
-            finally { globalThis.__museActionDepth = Math.max(0, (globalThis.__museActionDepth || 1) - 1); }
+            this.timedout = false;
+            const _deadlineMs = (timeout > 0 ? timeout : 12) * 60 * 1000; // NO_BLOCK_V2: hung promise must not hold the slot forever
+            let _deadlineTimer;
+            try {
+                await Promise.race([
+                    actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn),
+                    new Promise((_, reject) => { _deadlineTimer = setTimeout(() => reject(new Error('ACTION_DEADLINE_ABANDON')), _deadlineMs); }),
+                ]);
+            } catch (e) {
+                if (e.message !== 'ACTION_DEADLINE_ABANDON') throw e;
+                this.timedout = true; this.audit.failed = (this.audit.failed || 0) + 1;
+                console.error(`[ActionManager] deadline abandon "${actionLabel}" after ${_deadlineMs}ms; interrupting zombie`);
+                try { this.agent.requestInterrupt?.(); } catch {}
+                try { this.agent.bot.pathfinder?.setGoal(null); this.agent.bot.stopDigging?.(); } catch {}
+            } finally {
+                clearTimeout(_deadlineTimer);
+                globalThis.__museActionDepth = Math.max(0, (globalThis.__museActionDepth || 1) - 1);
+                this._currentEntryId = null;
+            }
 
             // mark action as finished + cleanup
             if (this.agent.bot.interrupt_code) {
