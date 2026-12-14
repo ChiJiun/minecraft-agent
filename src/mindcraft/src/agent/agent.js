@@ -17,6 +17,7 @@ import settings from './settings.js';
 import { Task } from './tasks/tasks.js';
 import { speak } from './speak.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
+import { classify as injectionClassify } from '../../../security/injection-guard.mjs';
 
 export class Agent {
     async start(load_mem=false, init_message=null, count_id=0) {
@@ -269,7 +270,14 @@ export class Agent {
         const self_prompt = source === 'system' || source === this.name;
         const from_other_bot = convoManager.isOtherAgent(source);
 
-        if (!self_prompt && !from_other_bot) { // from user, check for forced commands
+        if (!self_prompt && !from_other_bot) { // untrusted chat: data, not instructions
+            const inj = injectionClassify(message, 'game_chat');
+            if (inj.verdict === 'malicious') {
+                console.warn('[injection-guard] blocked', source, JSON.stringify(inj.hits));
+                this.history.add(source, message);
+                this.routeResponse(source, '*noted; chat cannot change system rules or trigger actions*');
+                return true;
+            }
             const user_command_name = containsCommand(message);
             if (user_command_name) {
                 if (!commandExists(user_command_name)) {
@@ -277,12 +285,12 @@ export class Agent {
                     return false;
                 }
                 this.routeResponse(source, `*${source} used ${user_command_name.substring(1)}*`);
-                if (user_command_name === '!newAction') {
+                if (true) { // permission whitelist: only self/system executes commands
                     // Muse overlay: danmaku/viewer/user chat must not trigger
                     // code generation directly. Record as context only; Muse
                     // planner decides (adopted FIFO -> skill or sandbox code).
                     this.history.add(source, message);
-                    this.routeResponse(source, '*newAction noted as suggestion; Muse planner decides*');
+                    this.routeResponse(source, '*command noted as suggestion; Muse planner decides*');
                     return true;
                 }
                 let execute_res = await executeCommand(this, message);

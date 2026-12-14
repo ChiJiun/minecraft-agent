@@ -136,7 +136,7 @@ minecraft-agent/
 以 [Mindcraft](https://github.com/mindcraft-bots/mindcraft)（MIT）為主體
 （`src/mindcraft/`：Agent、ActionManager、modes、SelfPrompter、MemoryBank、
 commands、skills），模型呼叫換成 Muse 檔案佇列 provider
-（`src/mindcraft/src/models/muse.js`），不接外部 LLM API，`!newAction` 停用。
+（`src/mindcraft/src/models/muse.js`），不接外部 LLM API，newAction 經 sandbox 執行，彈幕/聊天不能直接觸發；見 docs/prompt-injection.md。
 直播 HUD、副手、彈幕 FIFO、回放、流量保護、食物/夜間/任務承諾等獨有功能
 以 overlay 疊加，覆蓋清單見 [docs/coverage-checklist.md](docs/coverage-checklist.md)。
 啟動：`npm run start:mindcraft`。

@@ -12,9 +12,9 @@
 import argparse, json, os, shlex, subprocess, sys, time
 from datetime import datetime, timezone
 
-SSH = ["ssh", "-i", os.environ.get("SSH_KEY_PATH", "~/.ssh/id_ed25519"),
+SSH = ["ssh", "-i", os.path.expanduser(os.environ.get("SSH_KEY_PATH", "~/.ssh/id_ed25519")),
        "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes",
-       os.environ.get("GAME_VM_SSH", "user@game-vm")]  # set GAME_VM_SSH/SSH_KEY_PATH; add ProxyCommand via ~/.ssh/config if needed
+       os.environ.get("GAME_VM_SSH", "user@game-vm")]
 
 DIRECT_TASKS = {'eat','escapeWater','sealShelter','nightShelter','sleep','placeTorch','craftTorches','equipArmor','collectDrops','gatherWood','mineStone','craftChain','huntFood','cookFood','mineCoal','mineIron','explore','unstuck','organizeInventory','discardJunk'}
 REMOTE_DIRECT = r'''
@@ -95,14 +95,25 @@ def main():
         "source": "danmaku_adopted",
     }
     tasks = detail["suggestedTasks"]
-    direct = bool(tasks) and len(tasks) <= 3 and all(t in DIRECT_TASKS for t in tasks)
+    # 提示詞注入防護：採納摘要來自不可信彈幕，惡意注入封鎖一切觸發，
+    # 疑似注入禁止 direct 直達與 newAction 候選，強制 planner 判斷。
+    try:
+        import injection_guard
+        inj = injection_guard.check(a.summary, source="danmaku_adopted")
+    except Exception:
+        inj = {"verdict": "clean", "hits": []}
+    detail["injection"] = inj
+    if inj["verdict"] == "malicious":
+        print(json.dumps({"blocked": True, "reason": "prompt_injection", "injection": inj}, ensure_ascii=False))
+        return 3
+    direct = bool(tasks) and len(tasks) <= 3 and all(t in DIRECT_TASKS for t in tasks) and inj["verdict"] == "clean"
     # DANMAKU_NEWACTION_V1: FIFO reply first, then classify. Simple adopted
     # suggestions run predefined whitelist skills directly; complex ones go
     # to Muse planner, which may generate sandbox code (!newAction/coder
     # queue) -- danmaku text itself is never executed as code. Critic checks
     # inventory/state delta, task-commitment schedules it, result feeds back
     # to danmaku reply + experience library.
-    detail["route"] = "predefined_skill" if direct else "claude_newaction_candidate"
+    detail["route"] = "predefined_skill" if direct else ("planner_untrusted" if inj["verdict"] != "clean" else "claude_newaction_candidate")
     detail["critic"] = "verify inventory/state delta before claiming success"
     detail["commitment"] = "task-commitment slot; emergency interrupt then resume"
     detail["feedback"] = "report outcome to danmaku + record taskExperience"
