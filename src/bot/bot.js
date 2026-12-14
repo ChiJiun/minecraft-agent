@@ -51,7 +51,7 @@ const sleep = async ms => {
     }
     const remain = end - Date.now()
     if (remain <= 0) return
-    await new Promise(r => setTimeout(r, Math.min(remain, urgentInterrupt ? 100 : remain)))
+    await new Promise(r => setTimeout(r, Math.min(remain, 200))) // 分片檢查中斷旗標,長sleep不延遲反射
   }
 }
 const LOGS = ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log', 'mangrove_log', 'cherry_log', 'pale_oak_log']
@@ -316,10 +316,15 @@ if (KNOWLEDGE.humanTechniques && (!memory.humanTechniquesSeed || memory.humanTec
 // 反射/規劃查詢人類技巧：techniqueFor('combat') 等，查不到回 null 不影響主迴圈
 function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; const cat = (ht.reflexIndex || {})[key] || key; return (ht.categories || {})[cat] || null } catch { return null } }
 let _memBakAt = 0
-function saveMemory () { // RENDER_FIX_V1:原子寫入(tmp+rename),重啟截斷不再毀檔;.bak 每60s留最後完好版
+let _saveMemTimer = null
+function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;原子 tmp+rename
+  if (_saveMemTimer) return
+  _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow() }, 500)
+}
+function _saveMemoryNow () {
   try {
-    const tmp = MEMORY_FILE + '.tmp'
-    fs.writeFileSync(tmp, JSON.stringify(memory, null, 2)); fs.renameSync(tmp, MEMORY_FILE)
+    const tmp = MEMORY_FILE + '.tmp-' + process.pid
+    fs.writeFile(tmp, JSON.stringify(memory, null, 2), () => { try { fs.renameSync(tmp, MEMORY_FILE) } catch {} })
     if (Date.now() - _memBakAt > 60000) { _memBakAt = Date.now(); try { fs.copyFileSync(MEMORY_FILE, MEMORY_FILE + '.bak') } catch {} }
   } catch (e) { log('[記憶寫入失敗]', e.message) }
 }
@@ -987,9 +992,8 @@ function requestReflex (reason, ev) {
   try { bot.clearControlStates() } catch {}
   log('[事件匯流排] 緊急反射啟動', reason, 'hp=', bot.health, '敵對=', near ? near.name + '@' + nearD.toFixed(1) : '無', '事件seq=', ev && ev.seq)
   ;(async () => {
-    globalThis.__inCombatReflex = true
     try {
-      const acted = typeof fleeOrFight === 'function' ? await runSkill('fleeOrFight', () => fleeOrFight(), () => true) : false
+      const acted = typeof fleeOrFight === 'function' ? await runSkill('fleeOrFight', async () => { globalThis.__inCombatReflex = true; try { return await fleeOrFight() } finally { globalThis.__inCombatReflex = false } }, () => true) : false
       if ((!acted || bot.health < 16) && typeof eatIfNeeded === 'function') await eatIfNeeded()
       log('[事件匯流排] 緊急反射完成', reason, '反應延遲ms=', Date.now() - t0, 'hp=', bot.health)
     } catch (e) { log('[事件匯流排] 反射錯誤', e.message) } finally {

@@ -31,7 +31,7 @@ export class ActionManager {
         // (queueing it behind itself deadlocked); every external caller --
         // modes, commands, plan, adopted, autopilot, coder -- shares one
         // serial queue. Reflex jumps queued work but never runs parallel.
-        if (actionContext.getStore()?.label) return actionFn();
+        const _store = actionContext.getStore(); if (_store?.label && _store.id === this._currentEntryId) return actionFn(); // ALS洩漏防護:舊context不inline
         if (dedupe && (this._reserved.has(actionLabel) || this.queue.some(q => q.actionLabel === actionLabel))) {
             this.audit.deduped = (this.audit.deduped || 0) + 1;
             return Promise.resolve({ success: false, message: 'deduped', interrupted: true, timedout: false });
@@ -190,7 +190,7 @@ export class ActionManager {
             }
 
             // start the action
-            await actionContext.run({ label: actionLabel }, actionFn);
+            this._currentEntryId = (this._entrySeq = (this._entrySeq || 0) + 1); await actionContext.run({ label: actionLabel, id: this._currentEntryId }, actionFn);
 
             // mark action as finished + cleanup
             if (this.agent.bot.interrupt_code) {
