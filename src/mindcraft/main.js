@@ -8,6 +8,8 @@ import { fileURLToPath } from 'url';
 import { Agent } from './src/agent/agent.js';
 import settings, { setSettings } from './src/agent/settings.js';
 import { attachOverlay } from './src/agent/overlay.js';
+import { setSurvivalExecutor } from './src/agent/commands/survival.js';
+import { createRequire } from 'module';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const profile = JSON.parse(fs.readFileSync(path.join(here, 'profiles/muse.json'), 'utf8'));
@@ -41,10 +43,29 @@ setSettings({
     log_all_prompts: false,
     task: null,
 });
+process.env.MUSE_SURVIVAL_RUNTIME = '1'; // set before overlay attaches
 const agent = new Agent();
 const origStart = agent.start.bind(agent);
-agent.start = async (...a) => { const r = origStart(...a); const t = setInterval(() => { if (agent.bot) { clearInterval(t); attachOverlay(agent); } }, 500); return r; };
-agent.start(true, null, 0).then(() => {
-    const goal = process.env.MUSE_GOAL || 'Survive and progress toward beating the Ender Dragon, then all advancements. Keep cooked food reserve, shelter before hostile-spawn darkness, upgrade tools and armor.';
-    const t = setInterval(() => { if (agent.bot?.entity) { clearInterval(t); agent.self_prompter.start(goal); } }, 2000);
-});
+// MINDCRAFT_EMBEDDED_V1: after spawn, attach the survival runtime to the
+// same bot instance and inject it as the commands/modes executor. The
+// runtime autopilot + Muse plan-queue drive progression; SelfPrompter
+// stays off so two planners never fight over the single execution slot.
+function attachRuntime() {
+    if (!agent.bot?.entity) return false;
+    try {
+        globalThis.__museBot = agent.bot;
+        process.env.MUSE_EMBEDDED = '1';
+        process.env.MUSE_SURVIVAL_RUNTIME = '1';
+        const require = createRequire(import.meta.url);
+        const runtimePath = process.env.MUSE_RUNTIME_PATH || path.join(here, '../bot/bot.js');
+        const runtime = require(runtimePath);
+        setSurvivalExecutor(agent, async (id, args) => runtime.dispatchSurvival(id, args));
+        for (const m of ['self_preservation', 'cowardice', 'self_defense', 'unstuck', 'hunting', 'torch_placing', 'item_collecting', 'elbow_room']) {
+            try { agent.bot.modes.setOn(m, false); } catch {}
+        }
+        console.log('[mindcraft] survival runtime attached, executor wired, framework=mindcraft');
+    } catch (e) { console.error('[mindcraft] runtime attach failed', e); }
+    return true;
+}
+agent.start = async (...a) => { const r = origStart(...a); const t = setInterval(() => { if (agent.bot) { clearInterval(t); attachOverlay(agent); const t2 = setInterval(() => { if (attachRuntime()) clearInterval(t2); }, 1000); } }, 500); return r; };
+agent.start(true, null, 0);

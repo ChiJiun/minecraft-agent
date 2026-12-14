@@ -1,10 +1,11 @@
 import { getBlockId, getItemId } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
+import { survivalList } from './survival.js';
 
 let suppressNoDomainWarning = true;
 
-const commandList = queryList.concat(actionsList);
+const commandList = queryList.concat(actionsList, survivalList);
 const commandMap = {};
 for (let command of commandList) {
     commandMap[command.name] = command;
@@ -182,7 +183,7 @@ export function truncCommandMessage(message) {
 }
 
 export function isAction(name) {
-    return actionsList.find(action => action.name === name) !== undefined;
+    return actionsList.concat(survivalList).find(action => action.name === name) !== undefined;
 }
 
 /**
