@@ -5,8 +5,8 @@
 (function(){const c=document.createElement('div');c.id='stat-chip';c.textContent='👥 …';document.body.appendChild(c);
 const tb=document.createElement('div');tb.id='token-banner';tb.style.display='none';document.body.appendChild(tb);
 function renderToken(t){if(!t||t.mode==='normal'||!t.mode){tb.style.display='none';return}
- if(t.noticeLevel==='exhausted'||(t.additionalUsedPct>0)||t.freeWeeklyPct>=100){tb.className='critical exhausted';tb.textContent='🚨 免費額度已用完：Muse 暫停規劃，只剩反射技能自動遊玩'+(t.resets?'｜額度重置：'+t.resets:'')}
- else{tb.className='critical';tb.textContent='⚠️ 免費額度已用 '+(t.freeWeeklyPct??90)+'%：保護啟動，Muse 暫停規劃，只剩反射技能'+(t.resets?'｜額度重置：'+t.resets:'')}
+ if(t.noticeLevel==='exhausted'||(t.additionalUsedPct>0)||t.freeWeeklyPct>=100){tb.className='critical exhausted';tb.textContent='🚨 Free quota exhausted: Muse planning paused, reflex skills only'+(t.resets?' | Quota resets: '+t.resets:'')}
+ else{tb.className='critical';tb.textContent='⚠️ Free quota '+(t.freeWeeklyPct??90)+'% used: protection on, Muse planning paused, reflex skills only'+(t.resets?' | Quota resets: '+t.resets:'')}
  tb.style.display='block'}
 let busy=false;
 async function upd(){if(busy)return;busy=true;try{const s=await(await fetch('/status.json',{cache:'no-store'})).json();

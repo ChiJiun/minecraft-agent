@@ -6,7 +6,7 @@
     sendBtn=document.getElementById('dm-send'),msgEl=document.getElementById('dm-msg'),inputToggle=document.getElementById('dm-input-toggle'),inputs=document.getElementById('dm-inputs');
   let on=(localStorage.getItem('dm_on')||((document.cookie.match(/dm_on=([01])/)||[])[1]))!=='0'; // 彈幕獨立開關，與UI總開關分開，偏好記住
   nameEl.value=localStorage.getItem('dm_name')||'';
-  function applyToggle(){layer.style.display=on?'':'none';toggle.textContent=on?'💬 開':'💬 關';toggle.classList.toggle('off',!on)}
+  function applyToggle(){layer.style.display=on?'':'none';toggle.textContent=on?'💬 On':'💬 Off';toggle.classList.toggle('off',!on)}
   toggle.onclick=()=>{on=!on;localStorage.setItem('dm_on',on?'1':'0');document.cookie='dm_on='+(on?'1':'0')+'; path=/; max-age=31536000; SameSite=Lax';applyToggle()};
   applyToggle();
   let inputOn=(localStorage.getItem('dm_input')||((document.cookie.match(/dm_input=([01])/)||[])[1]))!=='0';
@@ -22,7 +22,7 @@
     s=s.replace(/[，,、；;]?\s*(同類留言)?合併計票[，,、；;]?\s*/g,'，');
     s=s.replace(/^(已回覆過|合併計票|未採納|不採納|採納|暫緩|沉澱|不沉澱|盲點收到)[：:，,、\s]*/,'');
     s=s.replace(/(^|[。；;，,])\s*(未採納|不採納|採納|暫緩|沉澱|不沉澱)(?=[^，。；;：:]{0,20}[：:，,])/g,'$1');
-    s=s.replace(/已採納/g,'').replace(/未採納/g,'先不做').replace(/不沉澱/g,'').replace(/沉澱/g,'').replace(/採納/g,'');
+    s=s.replace(/已採納/g,'').replace(/未採納/g,'').replace(/不沉澱/g,'').replace(/沉澱/g,'').replace(/採納/g,'');
     s=s.replace(/^[，,、；;：:\s]+/,'').replace(/([：:])\s*[，,、]\s*/g,'$1').replace(/，{2,}/g,'，').replace(/，。/g,'。');
     return s.trim()||String(t||'');
   }
@@ -68,8 +68,8 @@
         body:JSON.stringify({name:nameEl.value.trim(),text})});
       const d=await r.json().catch(()=>({}));
       if(r.ok&&d.msg){lastTs=Math.max(lastTs,d.msg.ts);fly(d.msg);textEl.value=''}
-      else hint(d.error||'送出失敗，稍後再試');
-    }catch(e){hint('連線中斷，稍後再試')}
+      else hint(d.error||'Failed to send — try again later');
+    }catch(e){hint('Connection lost — try again later')}
     sendBtn.disabled=false;textEl.focus();
   }
   sendBtn.onclick=send;

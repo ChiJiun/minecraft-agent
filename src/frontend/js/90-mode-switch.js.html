@@ -3,7 +3,7 @@
     (function () {
       const video = document.getElementById('real-video')
       const btn = document.createElement('button')
-      btn.id = 'mode-btn'; btn.textContent = '🎥 真實'
+      btn.id = 'mode-btn'; btn.textContent = '🎥 Real'
       btn.style.cssText = 'padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;margin-left:8px'
       const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
       // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示
@@ -13,10 +13,10 @@
       let gamma='bright'; try{gamma=localStorage.getItem('duet_gamma')||'bright'}catch(e){}
       const gBtn=document.createElement('button'); gBtn.id='gamma-btn'
       gBtn.style.cssText=btn.style.cssText
-      function applyGamma(){window.__duetGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ 增亮':'🌙 原版';if(gamma==='vanilla')document.documentElement.style.setProperty('--duet-bright',1);document.documentElement.style.setProperty('--duet-contrast',1)}
+      function applyGamma(){window.__duetGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ Bright':'🌙 Vanilla';if(gamma==='vanilla')document.documentElement.style.setProperty('--duet-bright',1);document.documentElement.style.setProperty('--duet-contrast',1)}
       gBtn.addEventListener('click',()=>{gamma=gamma==='bright'?'vanilla':'bright';try{localStorage.setItem('duet_gamma',gamma)}catch(e){}applyGamma()})
       vs.insertBefore(gBtn, btn.nextSibling); applyGamma()
-      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ 增亮中'; document.body.appendChild(bLabel)
+      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ Brightening'; document.body.appendChild(bLabel)
       let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
       let hls = null
       function startStream () {
@@ -38,13 +38,13 @@
       function apply () {
         const real = mode === 'real'
         video.style.display = real ? 'block' : 'none'
-        btn.textContent = real ? '🎥 真實' : '🖥 絲滑'
+        btn.textContent = real ? '🎥 Real' : '🖥 Smooth'
         // 真實模式用原版手部/準星，隱藏 viewer 疊加動畫；HUD/E背包/L成就保留
         for (const id of ['hand', 'crosshair', 'crack-overlay', 'vignette', 'hurt-flash']) {
           const el = document.getElementById(id); if (el) el.style.visibility = real ? 'hidden' : ''
         }
         document.getElementById('view-mode-label').textContent = real
-          ? '第一人稱跟隨' : document.getElementById('view-mode-label').textContent
+          ? 'First-person follow' : document.getElementById('view-mode-label').textContent
         const tvb = document.getElementById('toggle-view-btn')
         tvb.style.visibility = real ? 'hidden' : ''
         tvb.style.pointerEvents = real ? 'none' : ''

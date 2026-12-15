@@ -1,44 +1,44 @@
   </head>
   <body>
     <div id="loading" style="position:fixed;inset:0;z-index:10000;background:#101418;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:20px;gap:12px;padding:20px;box-sizing:border-box;text-align:center;">
-      <div>⛏️ Muse Minecraft 直播載入中…</div>
-      <div id="loading-sub" style="font-size:14px;opacity:.75">正在接收世界區塊，第一次載入需要幾秒</div>
-      <button id="loading-skip" style="display:none;padding:8px 18px;font-size:15px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer">先看畫面（地形可能還在載入）</button>
+      <div>⛏️ Loading Muse Minecraft livestream…</div>
+      <div id="loading-sub" style="font-size:14px;opacity:.75">Receiving world chunks — first load takes a few seconds</div>
+      <button id="loading-skip" style="display:none;padding:8px 18px;font-size:15px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer">Watch now (terrain may still be loading)</button>
     </div>
     <div id="full-overlay" style="display:none;position:fixed;inset:0;z-index:10001;background:rgba(16,20,24,.92);color:#fff;flex-direction:column;align-items:center;justify-content:center;font-size:22px;gap:14px;text-align:center;padding:20px;">
-      <div>👥 目前觀看人數已滿</div>
-      <div style="font-size:15px;opacity:.8">為了控制流量同時觀看人數有限，<span id="retry-count">30</span> 秒後自動重試…</div>
-      <button onclick="location.reload()" style="padding:10px 22px;font-size:16px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;">立即重試</button>
+      <div>👥 Viewer limit reached</div>
+      <div style="font-size:15px;opacity:.8">Simultaneous viewers are capped to control bandwidth. Retrying in <span id="retry-count">30</span>s…</div>
+      <button onclick="location.reload()" style="padding:10px 22px;font-size:16px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;">Retry now</button>
     </div>
     <div class="hud" id="view-switch">
-      <button id="toggle-view-btn" title="切換視角 (F5)">🔄 視角</button>
-      <span id="view-mode-label">載入中…</span>
+      <button id="toggle-view-btn" title="Switch view (F5)">🔄 View</button>
+      <span id="view-mode-label">Loading…</span>
     </div>
     <div class="hud" id="info-panel"></div>
-    <div class="hud" id="goal-title-top">🎯 主線目標：通關打龍｜全成就挑戰</div>
-    <div class="hud" id="goal-bar"><div class="goal-row goal-main"><small>🎯 主線</small><b>通關打龍｜全成就挑戰</b></div><div class="goal-row goal-current"><small>當前目標</small><b>Muse 準備中…</b></div><div class="goal-row goal-small"><small>小目標</small><b>規劃中</b></div></div>
-    <div class="hud" id="conn-banner" style="display:none;top:56px;left:50%;transform:translateX(-50%);background:rgba(140,95,10,.88);padding:7px 16px;border-radius:8px;font-size:15px;white-space:nowrap;">🔄 更新中，自動重連…</div>
+    <div class="hud" id="goal-title-top">🎯 Main goal: Beat the dragon | All advancements</div>
+    <div class="hud" id="goal-bar"><div class="goal-row goal-main"><small>🎯 Main</small><b>Beat the dragon | All advancements</b></div><div class="goal-row goal-current"><small>Current</small><b>Muse is getting ready…</b></div><div class="goal-row goal-small"><small>Sub-goal</small><b>Planning</b></div></div>
+    <div class="hud" id="conn-banner" style="display:none;top:56px;left:50%;transform:translateX(-50%);background:rgba(140,95,10,.88);padding:7px 16px;border-radius:8px;font-size:15px;white-space:nowrap;">🔄 Updating — reconnecting…</div>
     <div class="hud" id="crosshair"></div>
     <div id="vignette"></div><div id="hurt-flash"></div><div id="crack-overlay"></div>
     <div id="hand"><div class="arm"></div><img id="hand-img" alt="" style="display:none"></div>
     <div id="offhand-hand" style="display:none"><div class="arm"></div><img id="offhand-img" alt=""></div>
     <div class="hud" id="bottom-hud">
-      <div id="vitals"><div id="hearts"></div><div id="food"></div><div id="air" style="display:none" title="氧氣"></div></div>
+      <div id="vitals"><div id="hearts"></div><div id="food"></div><div id="air" style="display:none" title="Oxygen"></div></div>
       <div id="xp-wrap"><div id="xp-bar"></div><div id="xp-level"></div></div>
-      <div id="hotbar-row"><div id="offhand-slot" data-label="副手" class="slot offhand-empty" title="副手（空）"></div><div id="hotbar"></div></div>
+      <div id="hotbar-row"><div id="offhand-slot" data-label="Offhand" class="slot offhand-empty" title="Offhand (empty)"></div><div id="hotbar"></div></div>
     </div>
 
-    <button class="hud" id="inv-btn" title="背包 (E)">🎒 背包</button>
+    <button class="hud" id="inv-btn" title="Inventory (E)">🎒 Inventory</button>
     <div id="inv-overlay">
       <div id="inv-panel">
-        <div class="inv-title">背包<button id="inv-close" title="關閉">✕</button></div>
+        <div class="inv-title">Inventory<button id="inv-close" title="Close">✕</button></div>
         <div id="inv-top">
           <div id="inv-armor"></div>
           <div id="inv-player"><div class="face">🧑</div><div>muse</div></div>
           <div id="inv-craft-wrap">
-            <div style="font-size:14px">合成</div>
+            <div style="font-size:14px">Crafting</div>
             <div id="inv-craft"><div id="inv-craft-grid"></div><div id="inv-arrow">➔</div><div id="inv-result"></div></div>
-            <div id="inv-offhand-wrap" style="display:flex;align-items:center;gap:8px"><div id="inv-offhand"></div><span style="font-size:13px">副手</span></div>
+            <div id="inv-offhand-wrap" style="display:flex;align-items:center;gap:8px"><div id="inv-offhand"></div><span style="font-size:13px">Offhand</span></div>
           </div>
         </div>
         <div class="inv-grid" id="inv-main"></div>

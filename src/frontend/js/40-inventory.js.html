@@ -16,7 +16,7 @@
           }
           d.addEventListener('mouseenter', e => {
             const tip = document.getElementById('inv-tip')
-            tip.textContent = (it.displayName || it.name) + (it.maxDurability ? '　耐久 ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : '')
+            tip.textContent = (it.displayName || it.name) + (it.maxDurability ? ' durability ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : '')
             tip.style.display = 'block'
           })
           d.addEventListener('mousemove', e => {
@@ -26,7 +26,7 @@
           d.addEventListener('mouseleave', () => { document.getElementById('inv-tip').style.display = 'none' })
           d.addEventListener('click', () => {
             const tip = document.getElementById('inv-tip')
-            tip.textContent = (it.displayName || it.name) + (it.count > 1 ? ' ×' + it.count : '') + (it.maxDurability ? '　耐久 ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : ''); tip.style.display = 'block'
+            tip.textContent = (it.displayName || it.name) + (it.count > 1 ? ' ×' + it.count : '') + (it.maxDurability ? ' durability ' + (it.maxDurability - (it.durabilityUsed || 0)) + '/' + it.maxDurability : ''); tip.style.display = 'block'
             const r = d.getBoundingClientRect(); tip.style.left = Math.max(6, Math.min(window.innerWidth - 190, r.left)) + 'px'; tip.style.top = Math.max(6, r.top - 38) + 'px'
           })
         }

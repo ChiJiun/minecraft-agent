@@ -36,8 +36,8 @@
         if (anchorBottom > 0) banner.style.setProperty('top', Math.round(anchorBottom + 8) + 'px', 'important')
         banner.style.display = 'block'
         banner.textContent = secs < 60
-          ? '🔄 更新中，自動重連…（已 ' + secs + ' 秒，畫面保留中）'
-          : '🔄 更新中，自動重連…（已 ' + secs + ' 秒，第 ' + reconnectAttempts + ' 次嘗試，不需重新整理）'
+          ? '🔄 Updating — reconnecting… (' + secs + 's, keeping last frame)'
+          : '🔄 Updating — reconnecting… (' + secs + 's, attempt ' + reconnectAttempts + ', no refresh needed)'
       }
       window.addEventListener('resize', () => { if (outageSince) updateBanner() }) // 轉向/縮放後重排斷線提示位置
       function markOutage () {
@@ -105,7 +105,7 @@
           if (window.__duetDisconnect) window.__duetDisconnect()
           hudSocket.disconnect()
           const o = document.getElementById('full-overlay')
-          o.querySelector('div').textContent = '⏸️ 已暫停觀看（分頁隱藏太久）'
+          o.querySelector('div').textContent = '⏸️ Viewing paused (tab hidden too long)'
           o.style.display = 'flex'
           hiddenSince = null
         }

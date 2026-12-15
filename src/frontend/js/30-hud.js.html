@@ -1,3 +1,101 @@
+      // UI_EN_V1: frontend display text in English; bot goal strings arrive in Chinese, translate known phrases
+      window.__duetEn = function (s) {
+        if (s == null) return s
+        let t = String(s)
+        const map = [
+          ['策略死亡先存物資:依重要程度存入箱子','Strategic death: storing valuables in chest by importance'],
+          ['策略死亡重置:物資已存箱驗證,換滿血滿飽食(非意外死亡)','Strategic death reset: gear stored and verified, restoring full health/food'],
+          ['策略死亡重置:背包低價值不存箱(非意外死亡)','Strategic death reset: low-value inventory, no chest needed'],
+          ['策略死亡重置(存箱完成換滿血)','Strategic death reset (gear stored, full health)'],
+          ['取回策略死亡存箱物資:箱子','Retrieving stored gear: chest'],
+          ['死亡重生中,依新狀態重新規劃','Respawning — replanning from new state'],
+          ['狀態變化,重新規劃中','State changed — replanning'],
+          ['依新狀態重新規劃','Replanning from new state'],
+          ['進食完成還原目標','Resuming goal after eating'],
+          ['核心常駐收集食物','Gathering food (core task)'],
+          ['採集食物(莓果/作物/乾草/瓜)','Gathering food (berries/crops/hay/melon)'],
+          ['烹飪全部生食成熟食','Cooking all raw food'],
+          ['岸邊釣魚補食物','Fishing for food'],
+          ['收集小麥種子','Collecting wheat seeds'],
+          ['建立小麥農場(留種子)','Building wheat farm (keeping seeds)'],
+          ['農場收割重種留種子','Harvesting and replanting farm'],
+          ['建造動物圈(留種畜)','Building animal pen (keeping breeders)'],
+          ['繁殖種畜(留飼料)','Breeding animals (keeping feed)'],
+          ['整理背包（盔甲/快捷欄/堆疊/箱子）','Organizing inventory (armor/hotbar/stacks/chest)'],
+          ['開局基礎課程:蓋家/床/盾/武器/盔甲','Starter course: house/bed/shield/weapon/armor'],
+          ['樹屋基地主結構','Treehouse base structure'],
+          ['建造庇護所過夜','Building shelter for the night'],
+          ['挖緊急洞封頂過夜','Digging emergency hole and sealing for the night'],
+          ['夜間立即挖洞封閉過夜','Night: digging in and sealing up'],
+          ['封閉庇護等待天亮','Sheltering until dawn'],
+          ['夜晚低血庇護等待天亮','Low health at night: sheltering until dawn'],
+          ['夜晚庇護等待天亮','Sheltering until dawn'],
+          ['天亮低血等待殘敵清除','Dawn, low health: waiting for mobs to clear'],
+          ['天亮離開庇護所','Leaving shelter at dawn'],
+          ['夜間權衡續推進','Night tradeoff: pushing on'],
+          ['夜間地下工作/探礦','Night underground work / mining'],
+          ['夜間地下工作','Night underground work'],
+          ['低血撤退回床','Low health: retreating to bed'],
+          ['黃昏回床','Returning to bed at dusk'],
+          ['回床睡覺','Returning to bed to sleep'],
+          ['睡床跳過夜晚','Sleeping to skip the night'],
+          ['安放床設重生','placing bed and setting respawn'],
+          ['路過村莊床機會型取得','Taking village bed opportunistically'],
+          ['水中自救上岸','Escaping water to shore'],
+          ['脫困離開封閉空間','Escaping enclosed space'],
+          ['脫困回地表','Escaping back to the surface'],
+          ['階梯礦道挖鐵','Staircase mining for iron'],
+          ['回地面冶煉鐵','Returning to surface to smelt iron'],
+          ['冶煉生鐵做盾','Smelting iron for a shield'],
+          ['冶煉生鐵','Smelting raw iron'],
+          ['村民交易','Trading with villagers'],
+          ['附魔裝備','Enchanting gear'],
+          ['主動迎戰','Engaging'],
+          ['迎戰','Fighting'],
+          ['避開危險','Avoiding danger'],
+          ['拉開與','Keeping distance from'],
+          ['距離',''],
+          ['狩獵','Hunting'],
+          ['取得食物','for food'],
+          ['進食','Eating'],
+          ['砍樹採集木頭','Chopping wood'],
+          ['挖石頭取得鵝卵石','Mining stone for cobblestone'],
+          ['挖礦','Mining'],
+          ['冶煉','Smelting'],
+          ['去記憶中的','Heading to remembered'],
+          ['群','herd'],
+          ['朝已知','Approaching known'],
+          ['接近獵食','to hunt'],
+          ['附近無動物，換區找食物','No animals nearby — relocating to find food'],
+          ['附近無','No nearby '],
+          ['，換區找',' — relocating to search'],
+          ['短距探索(生活圈成立)','Short-range exploring (living circle established)'],
+          ['探索周遭','Exploring surroundings'],
+          ['探索中','Exploring'],
+          ['規劃中','Planning'],
+          ['準備中','Getting ready'],
+          ['小目標','Sub-goal'],['當前目標','Current goal'],['主線目標','Main goal'],['成就','Advancements'],['目標','target'],
+          ['身上','carried '],
+          ['箱子','chest '],
+          ['距天亮約','dawn in ~'],
+          ['分鐘',' min'],
+          ['無鎬','no pickaxe'],
+          ['回基地','Returning to base'],
+          ['回到基地','Returning to base'],
+          ['回選址續建','Returning to site to continue building'],
+          ['蓋家','Building house'],
+          ['收集食物','Gathering food'],
+          ['夜晚政策','night policy'],
+          ['Coder沙盒技能','Coder sandbox skill'],
+          ['格擋','Blocking'],['照明','Lighting'],['保命','Lifesaver'],['回血','Healing'],['墊高封洞','Pillar/seal'],
+          ['低血/低飽食副手食物','low health/food offhand food'],['低血圖騰保命','low-health totem'],
+          ['副手火把備用','offhand torch backup'],['副手方塊備用','offhand block backup'],['副手食物備用','offhand food backup'],
+          ['副手物品待情境判定','offhand item pending situation check'],
+        ]
+        for (const [a, b] of map) t = t.split(a).join(b)
+        t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'pending resume')
+        return t
+      }
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
         const d = document.createElement('div')
@@ -10,7 +108,7 @@
           const f = full || it
           if (f && f.maxDurability) {
             const used = f.durabilityUsed || 0
-            d.title = (f.displayName || it.name) + ' 耐久 ' + (f.maxDurability - used) + '/' + f.maxDurability
+            d.title = (f.displayName || it.name) + ' durability ' + (f.maxDurability - used) + '/' + f.maxDurability
             if (used > 0) {
               const frac = Math.max(0, 1 - used / f.maxDurability)
               const bar = document.createElement('div'); bar.className = 'dur'
@@ -39,9 +137,9 @@
           const fresh = hudSlotEl(off, off, false)
           offEl.className = fresh.className + (off ? '' : ' offhand-empty')
           offEl.innerHTML = fresh.innerHTML
-          const purpose = off ? ((offhandInfo && offhandInfo.purpose) || ({ shield: '格擋', torch: '照明', totem_of_undying: '保命' })[off.name] || (/cooked_|bread|apple|berries|carrot|melon/.test(off.name) ? '回血' : '墊高封洞')) : ''
-          offEl.dataset.label = off ? '副手·' + purpose : '副手'
-          offEl.title = off ? '副手：' + (fresh.title || off.name) + '（用途：' + purpose + ((offhandInfo && offhandInfo.reason) ? '，' + offhandInfo.reason : '') + '）' : '副手（空）'
+          const purpose = off ? ((offhandInfo && offhandInfo.purpose) || ({ shield: 'Blocking', torch: 'Lighting', totem_of_undying: 'Lifesaver' })[off.name] || (/cooked_|bread|apple|berries|carrot|melon/.test(off.name) ? 'Healing' : 'Pillar/seal')) : ''
+          offEl.dataset.label = off ? 'Offhand · ' + window.__duetEn(purpose) : 'Offhand'
+          offEl.title = off ? 'Offhand: ' + (fresh.title || off.name) + ' (purpose: ' + window.__duetEn(purpose) + ((offhandInfo && offhandInfo.reason) ? ', ' + window.__duetEn(offhandInfo.reason) : '') + ')' : 'Offhand (empty)'
           offEl.style.display = 'block'
         }
       }
@@ -118,15 +216,15 @@
         document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : ''
         const p = s.pos || {}
         const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
-        const parts = String(s.goal || '探索中').split('｜').map(t => t.trim())
+        const parts = String(s.goal || 'Exploring').split('｜').map(t => t.trim())
         const titleM = (parts[0] || '').match(/^(.*?)\s*(Day\s*\d+)?$/)
-        const title = '主線通關打龍｜全成就挑戰'
+        const title = 'Beat the dragon | All advancements'
         const day = titleM[2] || ''
         const adv = parts.find(t => /^成就/.test(t)) || ''
         // 三層目標：主線（標題列）／當前目標（正在做的）／小目標（承諾子目標，去掉秒數與次數雜訊）
         const smallGoal = (parts.find(t => /^小目標/.test(t)) || '').replace(/^小目標[:：]\s*/, '')
-          .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || '規劃中'
-        const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join('｜') || '探索中'
+          .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || 'Planning'
+        const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join(' | ') || 'Exploring'
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
         // GAME_TIME_V1 遊戲時間/晝夜：tod 0=06:00、6000=正午、12000=18:00 日落、18000=午夜
         const tod = s.timeOfDay
@@ -134,17 +232,17 @@
         if (tod != null) {
           const hh = String(Math.floor(((tod / 1000) + 6) % 24)).padStart(2, '0')
           const mm = String(Math.floor((tod % 1000) / 1000 * 60)).padStart(2, '0')
-          const phase = tod < 1000 ? '🌅 清晨' : tod < 5000 ? '☀️ 上午' : tod < 7000 ? '☀️ 中午' : tod < 11000 ? '☀️ 下午' : tod < 13000 ? '🌇 黃昏' : tod < 17000 ? '🌙 夜晚' : tod < 22000 ? '🌙 深夜' : '🌅 黎明'
+          const phase = tod < 1000 ? '🌅 Morning' : tod < 5000 ? '☀️ Late morning' : tod < 7000 ? '☀️ Noon' : tod < 11000 ? '☀️ Afternoon' : tod < 13000 ? '🌇 Dusk' : tod < 17000 ? '🌙 Night' : tod < 22000 ? '🌙 Late night' : '🌅 Dawn'
           gameTime = phase + ' ' + hh + ':' + mm
         }
-        document.getElementById('goal-title-top').textContent = '🎯 主線目標：' + title.replace(/^主線/, '')
+        document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title
         document.getElementById('goal-bar').innerHTML =
-          '<div class="goal-row goal-main"><small>🎯 主線</small><b>' + esc(title.replace(/^主線/, '')) + '</b></div>' +
-          '<div class="goal-row goal-current"><small>當前目標</small><b>' + esc(goal) + '</b></div>' +
-          '<div class="goal-row goal-small"><small>小目標</small><b>' + esc(smallGoal) + '</b></div>' +
-          '<span class="goal-cells goal-meta">' + cell('天數', day) + cell('遊戲時間', gameTime) + cell('成就', adv.replace(/^成就\s*/, '')) +
-          cell('死亡', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
-          cell('座標', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
+          '<div class="goal-row goal-main"><small>🎯 Main</small><b>' + esc(title) + '</b></div>' +
+          '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
+          '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
+          '<span class="goal-cells goal-meta">' + cell('Day', day) + cell('Game time', gameTime) + cell('Advancements', adv.replace(/^成就\s*/, '')) +
+          cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
+          cell('Position', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
       }
       // 疾跑 FOV（原版 dynamic FOV）：依座標變化估速度，疾跑時 FOV 70→77 平滑過渡
       let lastPos = null; let lastPosT = 0; let targetFov = 70
