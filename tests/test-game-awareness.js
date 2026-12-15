@@ -152,16 +152,21 @@ t('rules block mining without a pickaxe and never block survival', () => {
   assert.strictEqual(rb.evaluate('escapeWater', { inWater: true, hp: 3, threatLevel: 'critical' }).blocked, null)
 })
 
-t('known food nearby beats random explore when the goal is food', () => {
+t('known food nearby is flagged when exploring for food', () => {
   const rb = createRulebook()
   const r = rb.evaluate('explore', { goalIsFood: true, knownFoodDist: 40 })
-  assert.strictEqual(r.blocked.instead, 'huntFood')
+  assert.strictEqual(r.blocked, null, 'warn only: the hunt itself walks to the remembered herd')
+  assert.ok(r.warnings.some(w => w.instead === 'huntFood'))
 })
 
-t('a rule never blocks its own replacement task', () => {
+t('a rule never blocks its own replacement task; bed and base are never blocked for dusk', () => {
   const rb = createRulebook()
-  const r = rb.evaluate('huntFood', { goalIsFood: true, knownFoodDist: 40 })
-  assert.strictEqual(r.blocked, null)
+  assert.strictEqual(rb.evaluate('cookFood', { rawFood: 0 }).blocked.instead, 'huntFood')
+  assert.strictEqual(rb.evaluate('craftChain', { hasPickaxe: false }).blocked, null)
+  const dusk = { secondsToSpawn: 60, hasShield: false, armorPieces: 0, feasible: false, feasibleReasons: ['dusk'] }
+  assert.strictEqual(rb.evaluate('getWoolBed', dusk).blocked, null)
+  assert.strictEqual(rb.evaluate('starterBase', dusk).blocked, null)
+  assert.strictEqual(rb.evaluate('huntFood', dusk).blocked.instead, 'nightShelter')
 })
 
 t('critical threat blocks any task; ranged with LOS at low hp too (#61)', () => {
@@ -233,6 +238,47 @@ t('brief is short, shows risks and the failed prediction, and strips chat-like t
   assert.ok(lines.length <= 18)
   assert.ok(/威脅/.test(b.text) && /沒達到預期/.test(b.text) && /血少了 8/.test(b.text))
   assert.ok(!/[\n<>].*ignore/.test(lines[1]), 'no injected newline or tags')
+})
+
+// ---------- facade (what bot.js calls) ----------
+const os = require('os'); const fs = require('fs'); const path = require('path')
+const { createAwareness } = require('../src/bot/runtime/awareness.js')
+t('facade: tick, remembered food, rule block, experience, persistence, kill switch', () => {
+  let now = T0
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-')), 'awareness.json')
+  const writes = []
+  const writeAtomic = (f, fn) => { writes.push(f); fs.writeFileSync(f, fn()) }
+  const a = createAwareness({ file, writeAtomic, env: {}, now: () => now })
+  assert.strictEqual(a.goalMode, 'shadow')
+  a.tick({ pos: [0, 64, 0], entities: [{ name: 'cow', pos: [50, 64, 0] }, { name: 'cow', pos: [52, 64, 1] }], self: { hp: 20 } })
+  now += 60_000
+  a.tick({ pos: [0, 64, 0], entities: [{ name: 'skeleton', pos: [10, 64, 0], hostile: true, los: true }], self: { hp: 9 } })
+  assert.strictEqual(a.knownFood([0, 64, 0])[0].what, 'cow')
+  assert.ok(a.threat().rangedWithLos === 1)
+  const pre = a.preCheck('gatherWood', { pos: [0, 64, 0], hp: 9 })
+  assert.strictEqual(pre.allow, false, 'low hp + skeleton with line of sight blocks wood gathering')
+  assert.strictEqual(pre.rule.instead, 'retreat')
+  const ok = a.preCheck('escapeWater', { pos: [0, 64, 0], hp: 3, inWater: true })
+  assert.strictEqual(ok.allow, true, 'survival never blocked')
+  a.postRecord('huntFood', a.preCheck('huntFood', { pos: [0, 64, 0], hp: 20, state: { y: 64, hp: 20 } }), { ok: true, seconds: 40 })
+  a.recordDeath([5, 64, 5], 'skeleton')
+  assert.ok(writes.length >= 1 && fs.existsSync(file))
+  const b = createAwareness({ file, env: {}, now: () => now })
+  assert.ok(b.hazardAt([5, 64, 5]).score >= 8, 'death spot survives restart')
+  const snap = b.snapshot({ pos: [0, 64, 0], hp: 20, food: 20 })
+  assert.ok(snap.enabled && typeof snap.brief === 'string' && snap.brief.length < 1500)
+  const off = createAwareness({ env: { MUSE_AWARENESS: '0' } })
+  assert.strictEqual(off.preCheck('mineIron', { hasPickaxe: false }).allow, true)
+  assert.strictEqual(off.tick({ pos: [0, 0, 0] }), null)
+  const warnOnly = createAwareness({ env: { MUSE_AWARENESS_BLOCK: '0' } })
+  assert.strictEqual(warnOnly.preCheck('mineIron', { hasPickaxe: false }).allow, true)
+})
+
+t('bot.js wiring is present and tagged', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
+  for (const needle of ["require('./runtime/awareness')", 'aw().preCheck(name', 'aw().postRecord(name', 'aw().onHealth(bot.health)', 'aw().recordDeath(', 'aw().recordUnreachable(', 'aw().knownFood(', '_awOrderSides(p, _dirsL)', 'goalScorerTop()', 'awareness: _awSnap', 'BRIEF_FILE'])
+    assert.ok(src.includes(needle), 'missing wiring: ' + needle)
+  assert.ok((src.match(/AWARENESS_V1|GOAL_SCORE_V1/g) || []).length >= 8, 'wiring tagged for the live sync')
 })
 
 console.log(`\ngame-awareness: ${passed} passed`)

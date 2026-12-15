@@ -78,3 +78,7 @@ prof/
 .render-fidelity-build/
 .render-fidelity-build-index/
 src/viewer/render-fidelity/compare/out/
+
+# AWARENESS_V1 runtime memory (spatial memory, experience) and planner brief
+awareness.json
+situation-brief.txt
