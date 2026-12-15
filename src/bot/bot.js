@@ -580,7 +580,10 @@ function buildInfoMemory (now = Date.now()) {
     const contents = c.contents || null
     chests.push({ ...a, contents, contentsStale: !contents || !a.seenAt || now - a.seenAt > 86400000 })
   }
-  const list = (arr, ttl) => (Array.isArray(arr) ? arr : []).filter(e => e && Number.isFinite(+e.x)).map(e => ({ kind: e.kind || e.name || e.what || null, name: e.name || e.kind || null, x: Math.round(+e.x), y: Math.round(+e.y ?? 0), z: Math.round(+e.z), count: e.count ?? null, seenAt: e.seenAt || e.at || null, stale: !!e.stale || (!!e.seenAt && now - e.seenAt > ttl) })).filter(e => !e.seenAt || now - e.seenAt <= ttl * 2).slice(0, 200)
+  // INFO_RESOURCES_V1:recordPlaceMemory 舊格式 {what,pos:[x,y,z],at} 與新格式 {name,x,y,z,seenAt} 都要讀,
+  // 否則資源/動物/危險記錄被 list() 濾掉,資訊記憶看不到(使用者問工作台/村莊/神殿是否包含時查出)。
+  const list = (arr, ttl) => { const seen = new Map(); for (const e of (Array.isArray(arr) ? arr : [])) { if (!e) continue; const px = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const py = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const pz = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null); if (!Number.isFinite(+px) || !Number.isFinite(+pz)) continue; const seenAt = e.seenAt || e.at || null; const item = { kind: e.kind || e.name || e.what || null, name: e.name || e.what || e.kind || null, x: Math.round(+px), y: Math.round(+py || 0), z: Math.round(+pz), count: e.count ?? null, seenAt, stale: !!e.stale || (!!seenAt && now - seenAt > ttl) }; if (seenAt && now - seenAt > ttl * 2) continue; const key = item.name + '@' + item.x + ',' + item.y + ',' + item.z; if (!seen.has(key) || (seenAt || 0) > (seen.get(key).seenAt || 0)) seen.set(key, item) } return [...seen.values()].sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0)).slice(0, 200) }
+  const mergeLists = (...arrs) => arrs.flatMap(a => Array.isArray(a) ? a : [])
   // INFO_MEMORY_V2:知道自己有什麼/東西在哪/各種遊戲資訊,隨遊戲動態調整
   let self = null; let inventory = {}; let equipment = {}; let progress = null; let world = null
   try {
@@ -609,19 +612,25 @@ function buildInfoMemory (now = Date.now()) {
       for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
     }
   } catch {}
-  return { version: 3, kind: 'info-memory', updatedAt: new Date(now).toISOString(),
-    _schema: { self: '位置/血量/飽食/氧氣/經驗/手持/維度/目標', inventory: '背包物品總量', equipment: '盔甲主副手工具耐久', progress: '成就/死亡/基地階段/里程碑', world: '天數/時間/晝夜/天氣/生物群系', anchors: '家基地床農場礦洞庇護重生死亡箱子座標+距離', chests: '箱子座標內容新鮮度', resources: '礦物樹木作物等資源點(7天失效)', animals: '動物群位置(1小時失效)', villages: '村莊位置', dangers: '危險點(1天失效)', unreachable: '不可達點(15分鐘失效)', stock: '箱子庫存總量', nearby: '周邊敵對動物方塊即時快照', tasks: '當前目標與佇列', food: '食物儲備' },
+  const _out = { version: 4, kind: 'info-memory', updatedAt: new Date(now).toISOString(),
+    _schema: { self: '位置/血量/飽食/氧氣/經驗/手持/維度/目標', inventory: '背包物品總量', equipment: '盔甲主副手工具耐久', progress: '成就/死亡/基地階段/里程碑', world: '天數/時間/晝夜/天氣/生物群系', anchors: '家基地床農場礦洞庇護重生死亡箱子座標+距離', chests: '箱子座標內容新鮮度', resources: '礦物樹木等資源點(7天失效)', workstations: '工作台熔爐附魔台鐵砧釀造台等工作站座標', structures: '村莊神殿遺跡要塞傳送門刷怪籠等結構線索座標', crops: '作物漿果甘蔗西瓜南瓜乾草等食物資源點', water: '水源與熔岩位置(農場/釣魚/危險)', animals: '動物群位置(1小時失效)', villages: '村莊位置(村民/鐘/床/工作站群聚推定)', dangers: '危險點(1天失效)', unreachable: '不可達點(15分鐘失效)', stock: '箱子庫存總量', nearby: '周邊敵對動物方塊即時快照', tasks: '當前目標與佇列', food: '食物儲備' },
     nearby, tasks, food,
     note: '資訊記憶:自己有什麼(背包/裝備耐久)、東西在哪(錨點/箱子內容/資源動物危險)、進度成就、位置、時間天氣,動態更新;經驗記憶在 memory.json。stale=可能失效,引用前 agent 自行判斷。',
     self, inventory, equipment, progress, world,
     anchors, chests,
-    resources: list(pl.resources, 7 * 86400000),
-    animals: list(pl.animals, 3600000),
-    villages: list(pl.villages, 30 * 86400000),
-    dangers: list(pl.dangers, 86400000),
+    resources: list(mergeLists(pl.resources, pl.gathered), 7 * 86400000),
+    workstations: list(mergeLists(pl.workstations, (pl.salvage || []).filter(e => /crafting_table|furnace|smoker|enchanting_table|anvil|brewing_stand|grindstone|smithing_table|stonecutter|cartography_table|fletching_table|loom|lectern|composter|cauldron|bell/.test(e.what || e.name || ''))), 30 * 86400000),
+    structures: list(pl.structures, 90 * 86400000),
+    crops: list(pl.crops, 3 * 86400000),
+    water: list(pl.water, 30 * 86400000),
+    animals: list(mergeLists(pl.animals, pl.herds), 3600000),
+    villages: list(mergeLists(pl.villages, pl.village), 30 * 86400000),
+    dangers: list(mergeLists(pl.dangers, pl.danger), 86400000),
     unreachable: list(pl.unreachable, 900000),
     stock: { chestContents: memory.chestContents || null, chestAt: memory.chestAt || null },
-    counts: { anchors: Object.keys(anchors).length, chests: chests.length, resources: list(pl.resources, 7 * 86400000).length, animals: list(pl.animals, 3600000).length } }
+    counts: {} }
+  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, structuresTotal: _out.structures.length }
+  return _out
 }
 function syncInfoMemory (force = false) {
   const now = Date.now(); if (!force && now - _infoMemAt < 5000) return _infoMem
@@ -693,13 +702,13 @@ try {
   bot.on('death', () => touchInfoMemory('death', true))
   bot.on('respawn', () => touchInfoMemory('respawn', true))
   bot.on('message', m => { try { const t = m.toString(); if (/advancement|進度|成就/.test(t)) { _advAt = 0; touchInfoMemory('advancement', true) } } catch {} })
-  const _interestingBlock = /chest|barrel|bed|furnace|crafting_table|_ore|spawner|wheat|carrots|potatoes|beetroots|sugar_cane|melon|pumpkin|bee_nest|beehive/
+  const _interestingBlock = /chest|barrel|bed|furnace|smoker|crafting_table|enchanting_table|anvil|brewing_stand|grindstone|smithing_table|stonecutter|cartography_table|fletching_table|loom|lectern|composter|cauldron|bell|_ore|spawner|wheat|carrots|potatoes|beetroots|sugar_cane|melon|pumpkin|hay_block|cocoa|bamboo|bee_nest|beehive|water|lava|mossy_|chiseled_|cracked_|prismarine|sea_lantern|end_portal|nether_portal|respawn_anchor|beacon|conduit|lodestone/
   bot.on('blockUpdate', (oldB, newB) => { try { const n = (newB && newB.name) || (oldB && oldB.name) || ''; if (_interestingBlock.test(n)) touchInfoMemory('block:' + n) } catch {} })
   const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || e.name === 'villager') } catch { return false } }
   bot.on('entitySpawn', e => { if (_nearEnt(e)) touchInfoMemory('entity:' + e.name) })
   bot.on('entityGone', e => { if (_nearEnt(e)) touchInfoMemory('entity-gone:' + e.name) })
 } catch {}
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')) } }
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(失效?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
@@ -1162,7 +1171,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     const _rQ = nightRisk(); if (_rQ.nightTradeoff && _rQ.nightTradeoff.choice !== 'continue' && (_rQ.surfaceSpawn || _rQ.leadWindow || _rQ.deepDark || isNight())) { // NIGHT_TRADEOFF_V1:佇列跟隨agent夜間選擇,床/物資本身不強制切夜間佇列
       if (_rQ.nightTradeoff.choice === 'sleep') push('sleep', '夜間權衡選擇睡床跳夜設重生點', [])
       else push('nightShelter', '夜間權衡選擇庇護:先封閉/回基地再工作', ['stone_sword'])
-      if (reserve.carryRaw > 0) push('cookFood', '夜間庇護內烹飪全部生食', [])
+      if (reserve.carryRaw > 0 && chooseFuel(1)[0]) push('cookFood', '夜間庇護內烹飪全部生食', []) // RAW_EAT_V1 無燃料不排cookFood迴圈,餓時生食效用判斷直接吃
       if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', '庇護所箱子調節熟食與多餘物資', [])
       if (memory.farm && _rQ.enclosed && bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 24) push('farmCycle', '已封閉基地夜間農耕', ['stone_hoe']) // audit2225:臨時封洞≠基地,農場174格外夜間排farmCycle挖穿庇護外出致死亡#89;與nightWork baseDist<=24一致
       { const nmQ = nightMine(); if (nmQ.ok) push('staircaseMine', '庇護內地下挖礦:' + nmQ.reason, ['stone_pickaxe','wooden_pickaxe']) }
@@ -1191,7 +1200,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     }
     else if (!reserve.secure) {
       // 核心常駐:先烹飪/開箱調節,再狩獵釣魚採集農耕畜牧;食物未達標不排挖礦遠征
-      if (reserve.carryRaw > 0) push('cookFood', '烹飪全部生食', [])
+      if (reserve.carryRaw > 0 && chooseFuel(1)[0]) push('cookFood', '烹飪全部生食', []) // RAW_EAT_V1 無燃料先補燃料/直接吃,不迴圈
       if (reserve.deficitCarry > 0 && reserve.chestCooked > 0) push('chestStore', '開箱補身上熟食到8', [])
       push('collectFood', '核心常駐收集食物 身上' + reserve.carryCooked + '/8 箱子' + reserve.chestCooked + '/16', ['stone_sword'])
       { const _hb = (() => { try { return homeBuildInfo() } catch { return null } })(); if (_hb && ['build_home', 'gather_materials'].includes(_hb.action)) push('starterBase', '蓋家權衡' + _hb.score + ':' + _hb.reason, ['stone_sword']) } // HOME_BUILD_V1 熟食未滿也依權衡蓋家,不被食物佇列永久擠掉
@@ -2581,7 +2590,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 工作站 ${_im.counts.workstations || 0}(${(_im.workstations || []).join(';') || '無'}) 結構 ${_im.counts.structures || 0}(${(_im.structures || []).join(';') || '無'}) 村莊 ${_im.counts.villages || 0} 作物 ${_im.counts.crops || 0} 水源 ${_im.counts.water || 0} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -3717,17 +3726,58 @@ function opportunisticDecision (i = {}) { // 純函式:價值-繞路-風險評�
   return { score: Math.round(score), take: score > 18, reason: `價值${value}x需${need}-繞路${Math.round(detour)}格-風險${Math.round(risk)}` }
 }
 let __oppBusy = false; let __oppLastAt = 0; const __oppFailed = new Map()
+const INFO_PLACE_ALIAS = { danger: 'dangers', village: 'villages', herds: 'animals', gathered: 'resources' } // INFO_RESOURCES_V1
 function recordPlaceMemory (kind, what, pos) {
   try {
+    kind = INFO_PLACE_ALIAS[kind] || kind
     memory.places = memory.places || {}
     const list = memory.places[kind] = memory.places[kind] || []
-    const key = `${what}@${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
-    const ex = list.find(x => x.key === key)
-    if (ex) ex.at = Date.now(); else list.push({ key, what, pos: [Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)], at: Date.now() })
-    if (list.length > 80) list.splice(0, list.length - 80)
+    const x = Math.floor(pos.x); const y = Math.floor(pos.y); const z = Math.floor(pos.z)
+    const key = `${what}@${x},${y},${z}`
+    const ex = list.find(e => e.key === key)
+    if (ex) { ex.at = Date.now(); ex.seenAt = ex.at; ex.x = x; ex.y = y; ex.z = z; ex.name = what; ex.what = what; ex.pos = [x, y, z] } else list.push({ key, what, name: what, x, y, z, pos: [x, y, z], at: Date.now(), seenAt: Date.now() })
+    if (list.length > 200) list.splice(0, list.length - 200)
     saveMemory(); try { touchInfoMemory('place:' + kind + ':' + what) } catch {} // INFO_EVENT_V1 資源/動物/危險發現即更新
   } catch {}
 }
+// INFO_RESOURCES_V1 (2026-12-15 使用者:資訊記憶會包含工作台熔爐附魔台村莊神殿遺跡等各種資源?)
+// 定期掃描半徑32:工作站/結構線索/礦物/作物/水源/動物/村民,動態寫入 memory.places -> info-memory.json。
+// 結構是線索推定(苔石/雕紋磚/海晶石/刷怪籠/傳送門/村民+鐘床工作站群聚),不是伺服器結構清單,agent 依新鮮度判斷。
+const INFO_WORKSTATIONS = ['crafting_table','furnace','blast_furnace','smoker','enchanting_table','anvil','chipped_anvil','damaged_anvil','brewing_stand','grindstone','smithing_table','stonecutter','cartography_table','fletching_table','loom','lectern','composter','cauldron','bell']
+const INFO_STRUCTURE_HINTS = ['spawner','mossy_cobblestone','mossy_stone_bricks','chiseled_stone_bricks','cracked_stone_bricks','infested_stone_bricks','prismarine','prismarine_bricks','dark_prismarine','sea_lantern','end_portal_frame','nether_portal','respawn_anchor','beacon','conduit','lodestone','dragon_egg','sculk_shrieker','sculk_catalyst','reinforced_deepslate','chiseled_sandstone','cut_sandstone','smooth_sandstone','chiseled_red_sandstone','terracotta','glazed_terracotta','cobweb','rail','powered_rail','detector_rail','activator_rail']
+const INFO_CROPS_SCAN = ['wheat','carrots','potatoes','beetroots','sweet_berry_bush','sugar_cane','melon','pumpkin','hay_block','cocoa','bamboo','kelp','nether_wart','glow_berries']
+let _infoScanAt = 0
+function scanInfoResources () {
+  try {
+    if (!bot.entity || bot.health <= 0 || Date.now() - _infoScanAt < 20000) return
+    _infoScanAt = Date.now()
+    const names = [...INFO_WORKSTATIONS, ...INFO_STRUCTURE_HINTS, ...INFO_CROPS_SCAN, ...Object.keys(OPP_ORES), 'water', 'lava', 'bee_nest', 'beehive']
+    const ids = names.map(n => bot.registry.blocksByName[n] && bot.registry.blocksByName[n].id).filter(v => v != null)
+    const pts = bot.findBlocks({ matching: ids, maxDistance: 32, count: 160 }) || []
+    const perName = {}
+    let villageSignals = 0; let villagePt = null
+    for (const pt of pts) {
+      const b = bot.blockAt(pt); if (!b) continue
+      perName[b.name] = (perName[b.name] || 0) + 1
+      if (perName[b.name] > 4 && !INFO_WORKSTATIONS.includes(b.name)) continue // 同類只記最近幾點,避免水/作物洗版
+      if (INFO_WORKSTATIONS.includes(b.name)) { recordPlaceMemory('workstations', b.name, pt); if (['bell','lectern','composter','fletching_table','cartography_table','grindstone'].includes(b.name)) { villageSignals++; villagePt = pt } }
+      else if (INFO_STRUCTURE_HINTS.includes(b.name)) recordPlaceMemory('structures', b.name, pt)
+      else if (INFO_CROPS_SCAN.includes(b.name)) recordPlaceMemory('crops', b.name, pt)
+      else if (b.name === 'water' || b.name === 'lava') { recordPlaceMemory('water', b.name, pt); if (b.name === 'lava') recordPlaceMemory('dangers', 'lava', pt) }
+      else if (OPP_ORES[b.name]) recordPlaceMemory('resources', b.name, pt)
+      else if (b.name === 'bee_nest' || b.name === 'beehive') recordPlaceMemory('resources', b.name, pt)
+    }
+    const p = bot.entity.position
+    for (const e of Object.values(bot.entities || {})) {
+      if (!e || !e.position || e === bot.entity || e.position.distanceTo(p) > 48) continue
+      if (ANIMALS.includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
+      else if (e.name === 'villager') { recordPlaceMemory('villages', 'villager', e.position); villageSignals += 2; villagePt = e.position }
+      else if (e.name === 'iron_golem' || e.name === 'wandering_trader') recordPlaceMemory('structures', e.name, e.position)
+    }
+    if (villageSignals >= 3 && villagePt) recordPlaceMemory('villages', 'village-signal', villagePt)
+  } catch {}
+}
+setInterval(() => { try { if (typeof started !== 'undefined' && started) scanInfoResources() } catch {} }, 20000).unref?.()
 async function salvageLootContainer (pt, name) { // SALVAGE_V2:路邊箱子/木桶先取物資,空了才回收箱體
   const block = bot.blockAt(pt); if (!block || block.name !== name) return false
   if (bot.entity.position.distanceTo(pt) > 4) await gotoNear(pt, 2, 12000)
@@ -4717,10 +4767,44 @@ async function mineStone (target = 11) {
   stateLog('mineStone完成')
 }
 
+// RAW_EAT_V1 使用者:生食它不願意吃嗎。生安全肉本來就會吃(log實證beef/porkchop),
+// 但生雞/腐肉只有hp<8或food<10二元緊急門、且無燃料時cookFood迴圈不吃也不換策略。
+// 改連續效用:飢餓/血量需求 x 實際增益+飽和 - 中毒期望成本 - 烹飪機會成本(有爐有燃料留著煮更划算,
+// 無燃料/無爐機會成本低該吃就吃)。無硬門檻,agent依局面判斷。
+const FOOD_VALUE = { cooked_beef: [8, 12.8, 0], cooked_porkchop: [8, 12.8, 0], cooked_chicken: [6, 7.2, 0], cooked_mutton: [6, 9.6, 0], cooked_rabbit: [5, 6, 0], cooked_cod: [5, 6, 0], cooked_salmon: [6, 9.6, 0], bread: [5, 6, 0], baked_potato: [5, 6, 0], carrot: [3, 3.6, 0], apple: [4, 2.4, 0], sweet_berries: [2, 0.4, 0], melon_slice: [2, 1.2, 0], dried_kelp: [1, 0.6, 0], beef: [3, 1.8, 0], porkchop: [3, 1.8, 0], mutton: [2, 1.2, 0], rabbit: [3, 1.8, 0], chicken: [2, 1.2, 0.3], cod: [2, 0.4, 0], salmon: [2, 0.4, 0], rotten_flesh: [4, 0.8, 0.8] } // [飢餓,飽和,中毒機率] 生雞30%飢餓效果/腐肉80%
+const RAW_COOKED_GAIN = { beef: 8, porkchop: 8, chicken: 6, mutton: 6, rabbit: 5, cod: 5, salmon: 6 }
+function eatDecisionFor (name, ctx) {
+  const v = FOOD_VALUE[name]; if (!v) return null
+  const food = ctx.food; const hp = ctx.hp
+  const need = Math.max(0, 18 - food) / 18 * 2 + Math.max(0, 16 - hp) / 16 * 2 + (food < 6 ? 1 : 0) + (hp < 8 ? 0.8 : 0)
+  const gain = Math.min(v[0], Math.max(0, 20 - food))
+  const poisonCost = v[2] * (5.5 + Math.max(0, 12 - hp) * 0.3) * (food > 6 ? 1 : 0.4) // 快餓死時中毒成本相對低,先活下來
+  const cookCost = RAW_COOKED_GAIN[name] ? (RAW_COOKED_GAIN[name] - v[0]) * (ctx.cookOpp || 0) * Math.max(0.15, 1 - need * 0.7) : 0
+  const score = gain * (0.6 + need) + v[1] * 0.25 * (0.5 + need * 0.5) - poisonCost - cookCost
+  return { name, score: Math.round(score * 100) / 100, need: Math.round(need * 100) / 100, gain, poisonCost: Math.round(poisonCost * 100) / 100, cookCost: Math.round(cookCost * 100) / 100, cookOpp: ctx.cookOpp || 0 }
+}
+function cookOpportunity () { // 有爐有燃料=留生食煮划算;無燃料/無爐=機會成本低
+  try {
+    const hasFurnace = has('furnace') || findBlocks(['furnace'], 6, 4).length > 0
+    const hasFuel = typeof chooseFuel === 'function' && !!chooseFuel(1)[0]
+    if (hasFurnace && hasFuel) return 0.9
+    if (hasFurnace) return 0.25 // 有爐無燃料:等燃料不確定,餓了就吃
+    if (countAny(['cobblestone', 'cobbled_deepslate']) >= 8 && hasFuel) return 0.55
+    return 0.1
+  } catch { return 0.1 }
+}
+function chooseFoodToEat () {
+  const ctx = { food: bot.food, hp: bot.health, cookOpp: cookOpportunity() }
+  const ranked = FOODS.filter(n => item(n)).map(n => eatDecisionFor(n, ctx)).filter(Boolean).sort((a, b) => b.score - a.score)
+  if (!ranked.length) return null
+  const best = ranked[0]
+  if (Date.now() - (globalThis.__rawEatLogAt || 0) > 30000) { globalThis.__rawEatLogAt = Date.now(); log('[生食判斷]', ranked.slice(0, 4).map(r => r.name + ':' + r.score + '(中毒-' + r.poisonCost + ' 烹飪機會-' + r.cookCost + ')').join(' '), 'food=', bot.food, 'hp=', bot.health.toFixed(1), 'cookOpp=', ctx.cookOpp) }
+  return best.score > 0 ? item(best.name) : null // 效用為負(不餓+留著煮/中毒不划算)就不吃,等烹飪或更餓再判
+}
 async function eatIfNeeded () {
   // 教練修復：回血需要飽食>=18。低血量時只要沒吃滿就吃，不要等餓到15以下。
   if (bot.food >= 20) return false
-  if (bot.food >= 18 && bot.health >= 16) return false
+  if (bot.food >= 18 && bot.health >= 16) { if (countAny(RAW_FOOD_ITEMS) && Date.now() - (globalThis.__rawEatLogAt || 0) > 60000) { globalThis.__rawEatLogAt = Date.now(); const _d = eatDecisionFor(RAW_FOOD_ITEMS.find(n => item(n)), { food: bot.food, hp: bot.health, cookOpp: cookOpportunity() }); log('[生食判斷] 飽食', bot.food, 'hp', bot.health.toFixed(1), '生食效用', _d && _d.name, _d && _d.score, '不餓先留著烹飪/備用') } return false }
   if (handUseBusy && handUseBusy !== 'eat') { log('[互斥] 進食延後,主手使用中=', handUseBusy); return false }
   if (windowOpenNow()) { log('[互斥] 視窗開啟不進食,先關窗'); return false }
   if (globalThis.__inWaterReflex) return false // 水中自救擁有控制權,不搶
@@ -4740,11 +4824,7 @@ async function eatIfNeeded () {
     for (let i = 0; i < 4 && bot.food < 20 && (bot.food < 18 || bot.health < 16); i++) {
       if (physicallyInWater() && !bot.vehicle && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 12)) { log('[水中進食] 氧氣下降,中斷進食先上岸 oxygen=', bot.oxygenLevel); break }
       if (typeof nearestHostile === 'function' && nearestHostile(6) && !globalThis.__inCombatReflex) { log('[進食] 敵對貼近,先處理戰鬥'); break }
-      const emergencyEat = bot.health < 8 || bot.food < 10
-      const food = cooked.map(n => item(n)).find(Boolean) ||
-        (count('carrot') > SEED_RESERVE.carrot || emergencyEat ? item('carrot') : null) ||
-        FOODS.filter(n => n !== 'chicken' && n !== 'rotten_flesh' && n !== 'carrot').map(n => item(n)).find(Boolean) ||
-        (emergencyEat ? item('chicken') || item('rotten_flesh') : null) // 留胡蘿蔔種源;生雞/腐肉只緊急
+      const food = chooseFoodToEat() // RAW_EAT_V1 連續效用選食,生雞/腐肉不再二元緊急門
       if (!food) break
       const inWater = physicallyInWater() && !bot.vehicle
       const moving = !!(bot.pathfinder && bot.pathfinder.isMoving())
@@ -5793,7 +5873,7 @@ async function cookFood () { // FOOD_CORE_V1 cook:全部生食種類逐批烹飪
   if (!countAny(RAW_FOOD_ITEMS)) return false
   if (!has('furnace') && countAny(['cobblestone','cobbled_deepslate']) >= 8) await ensureBasics()
   if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) { const _cb = countAny(['cobblestone', 'cobbled_deepslate']); log('[烹飪前置] 無熔爐且圓石', _cb + '/8,先挖石補熔爐再烹,不計失敗 audit2225'); globalThis.__policyCancel = true; lastFailureReason = '缺熔爐前置:圓石' + _cb + '/8,先mineStone補熔爐'; return false }
-  if (!chooseFuel(1)[0]) { log('[烹飪取消] 無可用燃料(保留木棍4/原木2)'); return false }
+  if (!chooseFuel(1)[0]) { log('[烹飪前置] 無可用燃料,政策延後不計失敗,先補木材/煤或依生食效用直接吃 RAW_EAT_V1'); globalThis.__policyCancel = true; lastFailureReason = '缺燃料前置:先gatherWood/mineCoal補燃料,或餓時直接吃生食'; return false }
   const cookedBefore = countAny(COOKED_FOODS); const rawBefore = countAny(RAW_FOOD_ITEMS)
   setGoal('烹飪全部生食成熟食')
   const p = bot.entity.position.floored()
