@@ -130,7 +130,7 @@ bot 做不到或風險過高，列為不採用，改用穩健替代。
 
 ## 2026-12-14 增補（階段 0→1，bot hp 低/無食物/無鐵時最相關）
 
-已寫入 game VM `knowledge.json` humanTechniques（12 類 75 條，
+已寫入 遊戲 VM `knowledge.json` humanTechniques（12 類 75 條，
 importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 本次不為知識更新中斷直播重啟）：
 - **營火**（3 木棍+1 煤/木炭+3 原木）：同時煮 4 份、30 秒/份、
@@ -178,7 +178,7 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 
 ## 開局基礎課程 starterBase（2026-12-14 攻略落地）
 
-研究全文與來源：`<workspace>/minecraft/...`（官方 minecraft.net/help + 社群 Minecraft Wiki，材料為配方核算）。
+研究全文與來源：`<workspace>/minecraft/starter-base/guide.md`（官方 minecraft.net/help + 社群 Minecraft Wiki，材料為配方核算）。
 
 - 順序：原木→工作台→木鎬（只做這一件木工具）→石鎬/石斧/石劍→同色羊毛3+木板3床→封閉明亮小屋→睡覺；無羊毛先封門+火把過夜。
 - 小屋：5×5、牆高3、平屋頂，殼體71塊（牆46含門洞+屋頂25），建材用圓石/泥土/木板混合；室內工作台/熔爐/箱子/床/火把，木門6木板=3門。
@@ -187,7 +187,7 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 - bot 實作：`starterBase` 技能分階段持久化（選址平坦近樹避水→備料71→牆→家具/床→屋頂→門→食物備份存箱），石工具齊後主迴圈優先，白天 hp>=12 才施工，夜晚庇護優先；ensureBasics 負責石劍斧/門/盾/鐵甲順序合成穿戴。
 
 ## 新手教學補強（2026-12-14，不重複既有75條）
-報告：`<workspace>/minecraft/...`。
+報告：`<workspace>/minecraft/beginner-guide/report-2026-12-14.md`。
 - 船：5同種木板，石工具齊且木板盈餘才做並放快捷欄；水上移動/逃溺屍優先上船，自動駕駛待驗證。
 - 床邊恢復包：備用鎬劍斧盾、食物、火把16、封洞方塊32；死亡掉落約5分鐘消失，先拿恢復包且安全才撿屍，lastDeath記錄位置/期限。
 - 照明審計：室內外、門口、屋頂、屋簷、洞口、樹下暗面；starterBase門外火把已程式化，外圍柵欄/蜘蛛lip為第二階段。
@@ -195,7 +195,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 - 不採用keepInventory/bonus chest/改難度/墊柱過夜/全套皮甲。
 
 ## 木炭自舉/光照刷怪/釣魚備援（2026-12-14 01:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 13類83條→14類90條（importedAt=2026-12-14-guide0158，備份 knowledge.json.bak-guide-20261214-0158；不為知識更新重啟，下次重啟同步 seed）。
+對照現況：白天 hp20 food19、火把僅4、無煤/木炭、原木9、熔爐1、無熟食、成就6/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 13類83條→14類90條（importedAt=2026-12-14-guide0158，備份 knowledge.json.bak-guide-20261214-0158；不為知識更新重啟，下次重啟同步 seed）。
 - **木炭自舉**：熔爐上格原木（木板不可）、下格先燒木板/木棍，第一顆後燒木炭，1木炭燒8原木淨得7；1木炭+1木棍=4火把。火把<16且原木>=4+有熔爐先燒木炭，不等挖煤（bot 主迴圈已有 smeltGeneric 燒木炭邏輯，缺的是規劃知識）。真煤留村民交易/煤塊，日常用木炭。
 - **光照0才刷怪**（1.18+，舊 <=7 過時）：火把光14，礦道/基地間距10–12格即防刷怪，省火把；照明審計只查光照0暗格。
 - **刷怪距離圈**：24格內不生成、32–128隨機消失、>128立即消失；基地128格內洞穴暗面佔怪上限，優先照明封洞。
@@ -211,7 +212,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 - 互斥：開合成/熔爐/箱子視窗、拉弓、舉盾、攻擊、進食、挖掘共用主手/視窗，依序做不疊加。
 
 ## 燃料批次/幻翼/武器與鐵甲效率（2026-12-14 02:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 15類97條→16類106條（新增 smeltingFuel 類，importedAt=2026-12-14-guide0258，備份 knowledge.json.bak-guide-20261214-0258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 hp20 food20、成就6/105、僅木鎬、圓石6、目標挖石20（石器→鐵器門檻）。
+已寫入 遊戲 VM knowledge.json humanTechniques 15類97條→16類106條（新增 smeltingFuel 類，importedAt=2026-12-14-guide0258，備份 knowledge.json.bak-guide-20261214-0258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **燃料對齊批次**：煤/木炭=8份、原木/木板=1.5份（2木板=3份）、木棍=0.5份（2木棍=1份）、木製工具=1份不看耐久（快斷木鎬燒掉）；用煤湊滿8份輸入混批（生鐵+生肉+原木燒木炭），不足改木板小批，熔爐燒著時補輸入吃餘火；岩漿桶100份/煤塊80份只適合大批。
 - **幻翼**：3遊戲日（72000tick）沒上床/沒死，夜晚露天海平面以上生成俯衝；上床即重置（不必睡完整夜），至少每3晚睡一次，屋頂/地下不生成。
 - **清晨掃怪**：殭屍/骷髏日光燃燒（水/雨/頭盔/陰影不燒），苦力怕/女巫留到白天先掃；蜘蛛亮處中立，不打不惹。
@@ -221,7 +223,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Smelting?mobileaction=toggle_view_mobile 、https://minecraft.wiki/w/Phantom 、https://minecraft.wiki/w/Light#Block_light 、https://minecraft.wiki/w/Stone_Axe 、https://minecraft.pl/en/wiki/armor 、https://minecraft.wiki/w/Haybale
 
 ## 動物食物/同色羊毛床/鐵礦跟挖（2026-12-14 03:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 16類106條→17類117條（新增 animalHusbandry 類，importedAt=2026-12-14-guide0358，備份 knowledge.json.bak-guide-20261214-0358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 hp20 food14 飽和0、石工具齊、火把12、無食物/無鐵、佇列 starterBase→huntFood→getWoolBed、附近有鐵礦/煤礦、成就6/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 16類106條→17類117條（新增 animalHusbandry 類，importedAt=2026-12-14-guide0358，備份 knowledge.json.bak-guide-20261214-0358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **獵物優先序**：牛/豬 1–3 生肉 > 羊 1–2 > 雞 1；幼體不掉肉/羊毛不殺。生雞肉 30% 中飢餓永遠煮熟；腐肉 80% 中飢餓只斷糧安全時一次吃多塊（效果不疊加）。
 - **床羊毛須同色**（木板可混）：只追同一色、白羊約 82% 優先；4 線=1 羊毛備援。剪刀 2 鐵剪羊 1–3 羊毛且羊活著吃草再生，殺羊只 1 羊毛；羊少/無床時盾後可先剪刀湊床，鐵鎬延後。
 - **留種畜**：被動上限 10、約 20 秒才嘗試生成（草地光照≥9），本地殺光補充慢；每種留 ≥2 成年、先繁殖再殺多餘，手持繁殖食物引誘（牛羊小麥、豬胡蘿蔔/馬鈴薯/甜菜根、雞種子），冷卻 5 分鐘、幼體 20 分鐘長大。雞 5–10 分鐘下蛋、丟蛋 1/8 孵雞。
@@ -230,7 +233,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Tutorials/Quick_ways_to_get_food 、https://minecraft.wiki/w/Wool#Red 、https://gamerespawned.com/blog/what-do-sheep-eat/ 、https://minecraft.fandom.com/wiki/Bed 、https://nixivt.com/blog/best-y-level-for-iron/ 、https://minecraft.wiki/w/Tutorial:Mining/Ore_veins 、https://minecraft.wiki/w/Food#Hunger 、https://guide.astroworldmc.com/how-mob-spawning-works-minecraft 、https://minecraft.pl/en/wiki/animals
 
 ## 緊急覓食/水域保命/流浪商人（2026-12-14 04:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 17類117條→18類128條（新增 emergencyForaging 類，importedAt=2026-12-14-guide0458，備份 knowledge.json.bak-guide-20261214-0458；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 hp10.5 food8 飽和0、無食物/無甲、圓石106火把13、附近鱈魚群22格與流浪商人11格、成就6/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 17類117條→18類128條（新增 emergencyForaging 類，importedAt=2026-12-14-guide0458，備份 knowledge.json.bak-guide-20261214-0458；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **鱈魚緊急食物**：3HP 石劍一擊、必掉1生鱈魚（5%骨粉）、3–6隻成群，熟鱈魚5/6；只打淺水岸邊不追深水。food=8 吃2份熟鱈魚到18才慢回血、3份到20快回血，只吃1份不回血。
 - **蘋果期望值**：橡木/黑橡木葉0.5%掉蘋果（期望200葉1顆，4/2.4），只順路撿不專程；甜莓2/0.4、乾海帶1/0.6墊底不繞路。
 - **飢餓/溺水時限**：food=0 每4秒-1HP無視盔甲（簡單停10/普通停1/困難餓死，難度未知按困難）；回血1HP耗6疲勞=疾跑60格/游泳600格，避傷最省食物。水下空氣15秒、耗盡每秒-2HP，水下任務預算≤10秒上浮；船/搭橋渡水不耗飢餓。
@@ -238,7 +242,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Apple 、https://minecraft.wiki/w/Food#Hunger 、https://minecraft.wiki/w/Tutorials/Hunger_Management 、https://minecraft.wiki/w/Raw_Cod 、https://minecraft.wiki/w/Water#Appearance 、https://minecraft.fandom.com/wiki/Wandering_Trader 、https://minespecs.com/blog/wandering-trader-guide/
 
 ## 雷雨/溺屍/工具合併/找羊換區（2026-12-14 05:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 18類128條→19類139條（新增 stormDrownedRepair 類，importedAt=2026-12-14-guide0558，備份 knowledge.json.bak-guide-20261214-0558；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天雷雨、hp20 food19、石工具齊（石鎬耐久35+129）、熟牛排2、火把15、無床無鐵、附近溺屍20格、找羊/挖鐵/挖煤剛失敗。
+已寫入 遊戲 VM knowledge.json humanTechniques 18類128條→19類139條（新增 stormDrownedRepair 類，importedAt=2026-12-14-guide0558，備份 knowledge.json.bak-guide-20261214-0558；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **雷雨白天刷怪**：天空光照壓低、方塊光照0處白天生成敵對怪，殭屍骷髏雨中不燒；雷雨約3–13分鐘回庇護做冶煉合成，有床任何時段可睡跳過。閃電5HP+點火，避雷針3銅吸引32格防起火（銅盈餘後裝）。
 - **雷擊轉化3格**：苦力怕→閃電苦力怕遠離、村民→女巫先關室內。**骷髏陷阱馬**走近10格變4名附魔弓騎士，無盾無鐵甲繞開等15分鐘消失。
 - **溺屍晝夜**：晴天白天只追水中目標，陸地安全不下水打；夜晚/雷雨上岸。三叉戟6.25%持有×8.5%掉落≈188隻1把，早期不刷；持戟者約2秒投一次，拉開10格/上陸/舉盾。
@@ -247,7 +252,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Tutorial:Thunderstorm_survival 、https://Minecraft.wiki/w/Storm 、https://chunkscan.com/drowned 、https://gamertagmythras.com/blog/minecraft/minecraft-trident-guide 、https://gamerespawned.com/blog/how-to-repair-tools-bow-trident/ 、https://anvilcalc.com/guides/how-to-repair-items 、https://minecraft.wiki/w/Sheep
 
 ## 重生重建/白天預算/白樺/苦力怕引信（2026-12-14 06:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 19類139條→20類150條（新增 respawnDayBudget 類，importedAt=2026-12-14-guide0658，備份 knowledge.json.bak-guide-20261214-0658；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：剛重生、白天 tod約7400、hp16 food17、僅木鎬+白樺原木6/木板5/木棍6/泥土8、無食物無床無火把、佇列 gatherWood→mineStone→craftChain→huntFood、成就6/105、死亡21次。
+已寫入 遊戲 VM knowledge.json humanTechniques 19類139條→20類150條（新增 respawnDayBudget 類，importedAt=2026-12-14-guide0658，備份 knowledge.json.bak-guide-20261214-0658；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **白天預算公式**：tod12000日落、12542可睡、13188地表刷怪、23460亡靈燃燒；剩餘分鐘=(12542-tod)/1200。tod≥9000不開新探索，≥10500回庇護/封洞。
 - **先升級再批量**：木工具速度2/耐久59、石4/131；先挖3圓石做石鎬，不要木鎬挖滿20。原木徒手3秒/木斧1.5/石斧0.75，用鎬砍樹=徒手還耗耐久。
 - **挖掘站穩**：腳不觸地慢5倍、頭在水下再5倍、水中漂浮慢25倍；先落地/上岸再挖。
@@ -259,7 +265,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.pl/en/news/how-long-is-a-day-and-night-in-minecraft-the-day-cycle-in-minutes 、https://minecraft.wiki/w/Durability 、https://minecraft.wiki/w/Break 、https://Minecraft.wiki/w/Tree_farming 、https://theminecraftwiki.com/wiki/creeper/ 、https://minecraft.wiki/w/Tutorials/Safe_Home 、https://minecraft.wiki/w/Barrel 、https://Minecraft.wiki/w/XP
 
 ## 夜間封洞與階梯挖鐵準備（2026-12-14 07:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 20類150條→21類161條（新增 nightMinePrep 類，importedAt=2026-12-14-guide0758，備份 knowledge.json.bak-guide-20261214-0758；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：夜晚封洞等待、hp20 food20、石工具齊、白樺原木10/圓石35/泥土33/熔爐1/木棍9、無火把無煤無食物、床距122格、佇列 nightShelter→staircaseMine（天亮挖鐵）。log 顯示「無火把且缺煤 coal=0」——缺的是木炭路徑套用，不是材料。
+已寫入 遊戲 VM knowledge.json humanTechniques 20類150條→21類161條（新增 nightMinePrep 類，importedAt=2026-12-14-guide0758，備份 knowledge.json.bak-guide-20261214-0758；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **夜間不空等**：洞內燒2原木→2木炭=8火把（熔爐密封小洞無窒息機制），或從庇護所內直接開始1x2階梯礦道，夜間進度變天亮挖鐵進度；離開回收熔爐。
 - **封洞刷怪條件**：光照0+實心地面+上方2格+距玩家>24格；自佔小洞在排除圈內安全，擴挖暗隧道>24格身後會刷怪，每10-12格插火把或封段。
 - **階梯幾何**：1寬2高、1前進1下降，先挖頭高格看清再挖腳高；Y71→Y16共55階約110格，火把右牆去程/左牆回程，岔路獨特方塊標主道。
@@ -269,7 +276,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Tutorial:Mining 、https://minecraft.wiki/w/Tutorials/Shelter_Types 、https://gamerespawned.com/blog/where-to-find-iron/ 、https://guideworlds.com/guides/minecraft-survival-first-base-to-iron 、https://cakehosting.net/en/blog/how-to-build-a-tree-farm
 
 ## 獵捕執行與圈養陷阱（2026-12-14 08:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 21類161條→22類172條（新增 huntExecutionTrap 類，importedAt=2026-12-14-guide0858，備份 knowledge.json.bak-guide-20261214-0858；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6496、hp20 food20、石工具齊、圓石61/木板15/船1/熔爐1/門3/柵欄3、無食物無火把無鐵無床、佇列 starterBase→huntFood→getWoolBed、starterBase 因附近無 sheep 失敗、huntFood 成功率 10.7%。
+已寫入 遊戲 VM knowledge.json humanTechniques 21類161條→22類172條（新增 huntExecutionTrap 類，importedAt=2026-12-14-guide0858，備份 knowledge.json.bak-guide-20261214-0858；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **擊殺下數**：牛/豬10HP、羊8HP、雞4HP；石劍5傷滿蓄力牛豬羊2下、雞1下，石斧9傷1下殺羊、跳劈13.5傷1下殺牛豬。等滿蓄力（石劍0.625秒/石斧1.25秒）+目標0.5秒無敵，連點打折多打下數讓動物跑更遠。
 - **恐慌只限被打那隻**：原版同群其他動物保持冷靜，一次鎖定1隻打完再換；追不上停下等冷靜，不長距離疾跑追逐。
 - **石劍橫掃誤傷獸群**：站地+蓄力≥84.8%劍擊對周圍1格生物1傷+擊退，被掃到也恐慌四散；獸群密集改石斧（無橫掃）或引離群體2格再用劍。
@@ -287,7 +295,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://www.minecraft.net/en-us/article/how-survive-your-first-day 、https://minecraft.wiki/w/Tutorial:Beginner%27s_guide 、https://minecraft.wiki/w/Tutorial:Navigation 、https://minecraft.wiki/w/Tutorial:Tips_and_tricks 、https://minecraft.wiki/w/Pick_up
 
 ## 找村莊與農耕自給（2026-12-14 09:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 23類183條→24類194條（新增 villageSearchFarm 類，importedAt=2026-12-14-guide0958，備份 knowledge.json.bak-guide-20261214-0958；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6235、hp19.2 food15、石工具齊、無食物/火把/床/鐵、背包僅原木1/木板7/木棍10/門3、佇列 starterBase→huntFood→getWoolBed、starterBase 因附近無 sheep 失敗。
+已寫入 遊戲 VM knowledge.json humanTechniques 23類183條→24類194條（新增 villageSearchFarm 類，importedAt=2026-12-14-guide0958，備份 knowledge.json.bak-guide-20261214-0958；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **村莊生態域**：Java 1.21.4 只生成平原/草甸/沙漠/熱帶草原/針葉林/雪原；森林/沼澤/山地無村莊，無羊無食物朝開闊平地直線換區，村莊同時解床/食物/作物。
 - **網格**：34×34 chunk（544格）嘗試1座、間隔≥8 chunk、只在合格生態域成立；直線穿新區塊，不在舊區塊繞圈。
 - **掃描**：高處/河岸看泥土路徑、平屋頂、鐘、農田、乾草捆等直線特徵；進村先睡床設重生→收作物/乾草捆（9小麥=3麵包）→留胡蘿蔔/馬鈴薯種源，不拆光村民床與工作站。
@@ -305,7 +314,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 常規玩家不競速：安全基地、食物農場、儲存備份、鐵甲附魔與死亡避免優先於趕進度。里程碑結算：基地→食物自給→鐵盾鐵甲→鑽石附魔→下界烈焰棒→終界之眼→打龍；每段遠征前檢查血量食物火把裝備備份回程，黃昏回基地。knowledge humanOpening 已改 13 條常規規則（25類207條）。
 
 ## 水中自救/沉船寶藏/燉湯回血（2026-12-14 11:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 25類207條→26類218條（新增 waterEscapeShipwreck 類，importedAt=2026-12-14-guide1158，備份 knowledge.json.bak-guide-20261214-1158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6481、hp8.7 food14 飽和0、無食物、火把2、圓石31、石工具齊、在水中自救上岸、附近鱈魚與水下箱子、基地約122格/床約240格、佇列 returnBase→eat（無食物必失敗）→organizeInventory、成就6/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 25類207條→26類218條（新增 waterEscapeShipwreck 類，importedAt=2026-12-14-guide1158，備份 knowledge.json.bak-guide-20261214-1158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **疾泳**：水面2.2格/秒、疾泳3.92（飢餓>6），方向由視線決定，看上+跳最快上浮、看下+潛行最快下潛；逆流可慢到0.39，朝最近淺灘直線游，陡岸墊圓石台階上岸。
 - **低血遠距回程**：food<18不回血，基地/床100格外先近處湊食物到18/20再走回（走路不耗飢餓）；佇列 eat 無食物必失敗，應先 huntFood/cookFood 或開補給箱。
 - **氣泡柱**：靈魂沙上升柱可呼吸緊急上浮；岩漿塊下沉柱拉人沉船要避開，站岩漿塊潛行防燙傷。
@@ -315,7 +325,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Swimming 、https://minecraft.fandom.com/wiki/Bubble_Column 、https://minecraft.1337wiki.com/shipwreck/ 、https://minecraft.bd/structures/shipwreck/ 、https://minecraft.wiki/w/Tutorials/Hunger_Management 、https://minecraft.fandom.com/wiki/Suspicious_Stew
 
 ## 瀕死保命分流（2026-12-14 12:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 26類218條→27類229條（新增 criticalHpTriage 類，importedAt=2026-12-14-guide1258，備份 knowledge.json.bak-guide-20261214-1258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6037、hp0.67 food11 飽和0、無食物無鎬無甲、圓石32/石劍斧鋤/熔爐/箱子、位置(38,73,883)崖邊（水面Y57-59、鐵礦Y59煤Y64在崖下）、附近無敵對、佇列 returnBase→eat（無食物）→organizeInventory、成就6/105、死亡39。
+已寫入 遊戲 VM knowledge.json humanTechniques 26類218條→27類229條（新增 criticalHpTriage 類，importedAt=2026-12-14-guide1258，備份 knowledge.json.bak-guide-20261214-1258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **分流門檻**：hp<8 停 explore/挖礦/戰鬥/下崖，只封箱+平地覓食+回血；hp8–14 平坦近庇護；hp≥15 且 food≥18 才恢復主線。
 - **一擊致死**：hp<2 無甲時殭屍（Normal 3HP）、骷髏箭（3–5HP）、仙人掌/甜莓/岩漿塊/營火（約1–2HP/秒）、窒息（2HP/秒）全都撐不過一下/一秒；不靠近敵對16格。
 - **落差**：3格內無傷、第4格起1HP/格，hp<1 跌4格即死；每步落差≤1優先、絕不>3，圓石墊階梯逐格降，崖邊全程潛行（不走出≥5/8格邊緣、偵測縮80%）。
@@ -326,7 +337,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://guide.astroworldmc.com/how-to-survive-a-long-fall 、https://minecraft.wiki/w/Food#Starvation 、https://minecraft.wiki/w/Zombie#Leader 、https://minecraft.wiki/w/Skeleton 、https://minecraft.fandom.com/wiki/Sneaking 、https://minecraft.wiki/w/Tutorial:Mob_grinder
 
 ## 死亡回收與溺屍脫戰（2026-12-14 13:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 27類229條→28類240條（新增 deathRecoveryDrowned 類，importedAt=2026-12-14-guide1358，備份 knowledge.json.bak-guide-20261214-1358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：剛被溺屍打死（死亡點 35,62,828）、空背包重生（-7,77,830）砍樹、hp20 food20、白天 tod約6000、成就6/105、佇列 gatherWood→craftChain→mineStone。
+已寫入 遊戲 VM knowledge.json humanTechniques 27類229條→28類240條（新增 deathRecoveryDrowned 類，importedAt=2026-12-14-guide1358，備份 knowledge.json.bak-guide-20261214-1358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **白天溺屍頭部規則（Java）**：無三叉戟溺屍白天只在玩家入水/頭沉水時攻擊，忽略陸地與船上玩家；脫戰先頭出水朝岸疾泳上岸/上船，不潛水逃、不水中回頭打。持戟者白天中立不先打。
 - **傷害節奏**：近戰約2.5HP/擊（Normal 無甲實測），滿血撐8下；打溺屍只站岸邊高1格擊退回水，石劍4下，水中不迎戰、≥2隻撤退。
 - **掉落回收**：6000 tick=5分鐘消失（載入區塊計時，經驗球同）；死亡點約200格內白天安全空背包立刻直奔不先做工具，優先工具盾甲>食物>火把床>礦物>大宗，水中掉落沿下游找。
@@ -345,7 +357,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 節奏：石工具→身上4熟食→順路羊床/小庇護→箱子→小基地牆門照明→完整8+16食物庫存→分批挖鐵存箱。床工作台熔爐箱子火把聚落先功能後擴建；無羊不夜間找羊，貧瘠出生地白天換生活圈，死亡先簡化重建不遠距撿屍重走失敗路線。來源：The Count、Trail & Error Dad、MrBini、Minecraft.net 首日/首夜與常規三日攻略，詳見 beginner-video-opening/report-2026-12-14.md；不抄逐字稿。
 
 ## 洞穴露天礦與塌方水流危害（2026-12-14 15:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 29類252條→30類263條（新增 caveOreHazards 類，importedAt=2026-12-14-guide1558，備份 knowledge.json.bak-guide-20261214-1558；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6575 但地下暗處（localDark/spawnableHere）、hp18 food13、無熟食、石工具齊、附近露天煤（29,59-60,812）與鐵（2,62-63,802）、佇列 collectFood→farmStart→animalPen、成就7/105（smelt_iron 已解）。
+已寫入 遊戲 VM knowledge.json humanTechniques 29類252條→30類263條（新增 caveOreHazards 類，importedAt=2026-12-14-guide1558，備份 knowledge.json.bak-guide-20261214-1558；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **白天地下光0照樣刷怪**：tod 白天不代表暗洞安全，先照明/封段再挖，身後未照明岔路封2格高勝過全照明。
 - **露天礦短挖門檻**：無熟食/food<14 只挖出口照明區視線內露天礦、約2分鐘時間盒，挖完回地表補食物；食物未過門檻不開洞穴遠征。
 - **煤團跟挖**：煤團可達37顆、露天生成減半往牆內跟挖1-2格；1煤=4火把/燒8份，早期約16煤即停。
@@ -357,7 +370,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://Minecraft.wiki/w/Tutorials/Exploring_caverns 、https://minecraft.wiki/w/Coal_Ore 、https://Minecraft.wiki/w/Pointed_Dripstone?oldid=3787024 、https://minespecs.com/blog/common-beginner-mistakes/ 、https://www.cloudspress.com/minecraft-caves-guide-types-dangers-and-best-finds/
 
 ## 雨天作業與早期遠程/梯子交通（2026-12-14 16:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 30類263條→31類274條（新增 rainBowLadder 類，importedAt=2026-12-14-guide1658，備份 knowledge.json.bak-guide-20261214-1658；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天雨天 tod6496、hp20 food19、石工具齊、背包燧石1/礫石1/圓石29、無熟食無床無火把、附近煤(33-35,64,875)與鐵(29-30,58-59,885-886)、成就7/105（state 成就讀取錯誤顯示0，以先前7為準）。
+已寫入 遊戲 VM knowledge.json humanTechniques 30類263條→31類274條（新增 rainBowLadder 類，importedAt=2026-12-14-guide1658，備份 knowledge.json.bak-guide-20261214-1658；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **普通雨≠雷雨**：白天雨光照約12地表不新刷怪可近基地作業；殭屍骷髏雨中不燒、溺屍雨天可上岸追人、刷怪 tod12969 較早。耕地自動濕潤、釣魚較快、營火雨中不熄、終界使者淋雨扣血亂傳不追打。
 - **燧石/線分配**：1燧石先保留（箭4支/製箭台需2顆且要有村民/打火石下界階段）；礫石10%掉燧石可重放重挖。線先留弓（3線+3木棍，蜘蛛0-2線平均1約打3隻），之後才釣竿/腳手架。
 - **箭經濟與弓**：1燧石+1棍+1羽毛=4箭，骷髏掉箭0-2、自己空箭可撿回；滿拉1秒6-11傷平均約9、快放1傷浪費，拉弓移速變潛行。製箭師32木棍=1綠寶石、1綠寶石=16箭，村莊可達時買箭勝自製（交易白名單未擴充只記座標）。
@@ -366,7 +380,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Rain 、https://minecraft.wiki/w/Bow 、https://minecraft.wiki/w/Flint 、https://minecraft.wiki/w/Ladder 、https://champbop.com/minecraft/fletcher-villager-trades-in-minecraft/
 
 ## 木斧例外/豬隻與橡樹苗（2026-12-14 17:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 31類274條→32類285條（新增 woodenWeaponPigOak 類，importedAt=2026-12-14-guide1758，備份 knowledge.json.bak-guide-20261214-1758；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天雨天 tod6574、hp20 food20 飽和3、僅木鎬、背包白樺原木5/木板6/木棍11/泥土7/箱子1/橡樹苗1、無熟食無床無火把、附近豬5.2格（共3隻）雞22.9格羊40格、鐵礦(-22,66,919)煤礦(-33,80,906)、目標獵豬佇列 collectFood→mineStone→craftChain、成就7/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 31類274條→32類285條（新增 woodenWeaponPigOak 類，importedAt=2026-12-14-guide1758，備份 knowledge.json.bak-guide-20261214-1758；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **木斧例外**：只做木鎬原則的例外——無石武器、獵物≤16格、木板≥3+木棍≥2+工作台可達，先做木斧（7傷/1.25秒，豬10HP兩下，兼砍樹）；不做木劍（4傷三下+橫掃驚群）。徒手1傷/木鎬2傷狩獵必丟獵物又耗鎬耐久。
 - **豬價值**：掉1–3生豬排，熟豬排8/12.8頂級；附近3隻最多獵1隻留2種畜。豬只認胡蘿蔔/馬鈴薯/甜菜根（約6格跟隨、>10格跟丟、毒馬鈴薯不可餵），無作物引不走只能船陷阱/記座標。
 - **橡樹苗**：基地旁草/泥土種下，光照≥9、上方5格3x3淨空、間距4–5格；橡木葉5%樹苗0.5%蘋果，白樺無蘋果但好砍，砍一補一。骨粉催苗45%/階段，優先小麥。
@@ -374,7 +389,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Wooden_Axe 、https://gamerespawned.com/blog/what-do-pigs-eat/ 、https://www.minerank.com/blog/pig-breeding 、https://champbop.com/minecraft/how-to-build-a-tree-farm-in-minecraft/ 、https://www.minepedia.app/farms/tree-farm/
 
 ## 蜘蛛線與牛麥（2026-12-14 18:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 32類285條→33類296條（新增 spiderStringCowWheat 類，importedAt=2026-12-14-guide1858，備份 knowledge.json.bak-guide-20261214-1858；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6710、hp20 food14、石工具齊、麥種4/石鋤/橡樹苗2、無熟食無床無火把無鐵、附近牛17格蜘蛛13格、崖下鐵煤、佇列 organizeInventory→explore（找羊）→collectFood→mineIron、成就7/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 32類285條→33類296條（新增 spiderStringCowWheat 類，importedAt=2026-12-14-guide1858，備份 knowledge.json.bak-guide-20261214-1858；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **蜘蛛看光照**：>=12中立、<=11敵對16格追擊，白天不燒、黃昏轉敵對，床邊白天蜘蛛入夜前處理；主動打會反擊，16HP石劍4下/石斧2下，hp>=15平坦才打。
 - **線不是床捷徑**：掉0-2平均1，4線=1白羊毛、床需12線約12隻；線優先弓3>釣竿2>羊毛，蜘蛛眼留釀造不吃。蜘蛛爬牆鑽1格縫，牆頂加外凸lip、封洞封頂。
 - **牛麥分辨**：牛掉牛肉1-3/皮革0-2，熟牛排頂級、皮革留書；只認小麥不認麥種（6格跟隨/10格跟丟），只有種子不能引牛繁殖。牛奶需3鐵桶、清狀態不回飽食，盾鐵鎬後。
@@ -383,7 +399,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Spider 、https://minecraft.wiki/w/Cow 、https://Minecraft.wiki/w/Crop_growth
 
 ## 低飢餓與水坑脫困（2026-12-14 19:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 33類296條→34類307條（新增 lowHungerWaterPit 類，importedAt=2026-12-14-guide1958，備份 knowledge.json.bak-guide-20261214-1958；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6767→8307、hp18 food3 飽和0、無熟食、小麥1/麥種7、石工具齊、泥土13/木板11/船1/門1/熔爐1、剛困水坑 all-directions-fluid、佇列 starterBase→collectFood→farmCycle→animalPen、成就8/105（plant_seed 已解）。
+已寫入 遊戲 VM knowledge.json humanTechniques 33類296條→34類307條（新增 lowHungerWaterPit 類，importedAt=2026-12-14-guide1958，備份 knowledge.json.bak-guide-20261214-1958；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **food=3 不是瀕死**：<=6 不能疾跑、<18 不回血、>0 不餓死；走路/潛行不增加疲勞，平地走回基地幾乎不掉飽食。疲勞換算每4.0扣1：游泳400格、跳躍80次、挖方塊800塊、攻擊/受傷40次、疾跑40格——低飽食避戰鬥受傷，游泳墊方塊脫困很便宜。
 - **補給兩段**：先+4到7恢復疾跑，再+15到18回血；麵包5/6只到8、熟牛排8/12.8兩份到19。小麥/麥種不能吃，3小麥=1麵包；只有小麥1時 farmCycle 須田裡>=2株成熟才優先，否則 collectFood 在 starterBase/animalPen 前。
 - **水坑脫困**：實心方塊取代水，泥土填腳下前方做台階逐格上岸、木板保留；船放水面渡河不耗飽食、坑太小先填土；門（Java）水下形成呼吸空間但不能爬。
@@ -392,7 +409,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Tutorials/Hunger_Management 、https://minecraft.wiki/w/Dried_Kelp 、https://minecraft.wiki/w/Berry_bush 、https://minecraft.wiki/w/Tutorials/Underwater_Home
 
 ## 露天礦接近幾何與站位（2026-12-14 20:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 34類307條→35類318條（新增 oreApproachGeometry 類，importedAt=2026-12-14-guide2058，備份 knowledge.json.bak-guide-20261214-2058；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6067、hp20 food17、石工具齊、無熟食無床無火把無鐵、背包木板9/木棍7/熔爐1、挖煤 (24,66,851) 被擋路石 (25,66,852) 卡視線反覆清障失敗、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 34類307條→35類318條（新增 oreApproachGeometry 類，importedAt=2026-12-14-guide2058，備份 knowledge.json.bak-guide-20261214-2058；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **挖掘距離4.5格從眼睛算**：最佳站位水平2-3格、礦在腳高到頭高；貼崖仰挖易被凸出方塊擋視線，先退1-2格或橫移斜角。
 - **視線第一命中才是目標**：準星先打到擋路石，挖礦必失敗；挖掉擋路方塊當接近通道（1寬2高、先頭高後腳高）或橫移1格，同站位失敗2次強制換站位，禁止原地重試。
 - **高礦墊柱不跳挖**：礦高出腳2格以上泥土/圓石墊1-2格，挖完挖腳下逐格下降；地板礦站相鄰格側挖、天花板礦站側邊斜挖，不站正上/正下方。
@@ -402,7 +420,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Mined 、https://minecraft.fandom.com/wiki/Tutorials/Pillar_jumping 、https://minecraft.wiki/w/Coal_Ore 、https://blog.curseforge.com/how-to-make-scaffolding-in-minecraft/
 
 ## 小麥骨粉麵包與白天苦力怕/半磚路（2026-12-14 21:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 35類318條→36類329條（新增 wheatBoneBreadCreeperPath 類，importedAt=2026-12-14-guide2158，備份 knowledge.json.bak-guide-20261214-2158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6724、hp20 food10 飽和0.8、石工具齊、小麥2/麥種4/骨頭1/箭2、火把8、圓石135、無熟食無床可達、苦力怕19.4格、佇列 collectFood→farmCycle→animalPen→chestStore、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 35類318條→36類329條（新增 wheatBoneBreadCreeperPath 類，importedAt=2026-12-14-guide2158，備份 knowledge.json.bak-guide-20261214-2158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **即時麵包**：小麥2差1株、骨頭1=3骨粉；骨粉每次推進2–5階段（共7），平均約2.4份催熟1株，3份通常夠但最低2+2+2=6不保證；逐份用在階段最高株、成熟立刻停，不平均灑幼苗。
 - **收割/分配**：只收階段7金黃（未熟只掉種子），成熟1小麥+1–4種子立刻補種；3小麥麵包優先、留4繁殖、9小麥乾草捆只是壓縮儲存。
 - **麵包時機**：5/6，food10吃1個到15不回血；hp滿留到food15吃剛好20，或2個連吃；hp<15且food<18立刻吃。
@@ -412,7 +431,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://minecraft.wiki/w/Bone_meal 、https://minecraft.wiki/w/Crop_farm 、https://minecraft.wiki/w/Composter?oldid=3856382 、https://minecraft.pl/en/wiki/mobs/creeper 、https://minecraft.wiki/w/Tutorial:Spawn-proofing 、https://minecraft.wiki/w/Slab
 
 ## 白天地下脫困與骷髏視線/門封口（2026-12-14 22:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 36類329條→37類340條（新增 enclosedEscapeSkeletonDoor 類，importedAt=2026-12-14-guide2258，備份 knowledge.json.bak-guide-20261214-2258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod2439 但地下封閉 localDark、hp20 food17、石工具齊、橡木門3/泥土19/副手圓石11、無熟食無床無火把、骷髏14.3格在下方、下方露天煤(29,60,897)鐵(30,59,886)、佇列 collectFood→farmCycle→animalPen、成就8/105、死亡50。
+已寫入 遊戲 VM knowledge.json humanTechniques 36類329條→37類340條（新增 enclosedEscapeSkeletonDoor 類，importedAt=2026-12-14-guide2258，備份 knowledge.json.bak-guide-20261214-2258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **白天地下暗≠夜晚**：tod 白天 skyLight=0 不等天亮、不排 collectFood 空轉，脫困插隊佇列，食物任務到地表才做。
 - **斜階梯上挖**：1寬2高前進1上升1、先挖頭高格，不直挖頭頂（沙礫窒息/水岩漿灌）；沙礫柱退後讓它落下、被埋橫挖；滴藍水/滴紅岩漿停挖橫移；朝基地/原木方向，不朝敵對水聲。
 - **骷髏視線**：偵測16格、15格有視線射擊、牆斷視線即安全；拉弓1秒+等2秒（困難1秒）間隔約3/2秒、箭1–5傷；無盾不直線衝、斜向橫移或換掩體；4格內後退邊射、石劍4下。白天無頭盔骷髏躲陰影不追地表，脫困即脫戰，不為骨頭下洞。
@@ -421,7 +441,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://guide.astroworldmc.com/how-to-fight-skeletons 、https://minecraft.wiki/w/Tutorials/Exploring_caves 、https://minecraft.fandom.com/wiki/Door 、https://minespecs.com/blog/common-beginner-mistakes/
 
 ## 殭屍偵測增援與煤鐵批次（2026-12-14 23:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 37類340條→38類351條（新增 zombieCaveIronBatch 類，importedAt=2026-12-14-guide2358，備份 knowledge.json.bak-guide-20261214-2358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6319 地下暗處 Y58、hp20 food20 飽和5、煤2/木棍5/木板1/原木1、無火把無熟食無床、煤礦1-2格鐵礦約10格、殭屍22.3格在下方Y45、佇列 mineStone→collectFood、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 37類340條→38類351條（新增 zombieCaveIronBatch 類，importedAt=2026-12-14-guide2358，備份 knowledge.json.bak-guide-20261214-2358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **殭屍偵測35格**（視線內，吼聲只16格）：22格外已可能鎖定，斷視線/封2格高才脫鎖。
 - **增援兩層**：全難度受傷呼叫同類；困難額外0-10%生成新殭屍（7-40格外），洞裡先封岔路再打。
 - **下數**：20HP+2甲，石劍約5下/石斧3下；嬰兒殭屍5%、1.5倍速、鑽1格縫，封洞封滿2格。
@@ -431,7 +452,8 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 來源：https://guide.astroworldmc.com/how-to-beat-a-zombie 、https://chunkscan.com/zombies 、https://minecraft.wiki/w/Tutorial:Mining 、https://minecraft.wiki/w/Coal 、https://minecraft.wiki/w/Torch
 
 ## 盈餘材料分配與停止採集（2026-12-15 00:58 攻略搜尋）
-已寫入 game VM knowledge.json humanTechniques 38類351條→39類362條（新增 surplusInventoryBudget 類，importedAt=2026-12-15-guide0058，備份 knowledge.json.bak-guide-20261215-0058；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+對照現況：白天 tod6160、hp17 food8、僅木鎬、橡木板13+白樺板4+木棍14+泥土43+白樺樹苗2、無熟食無火把、附近煤(5,65,849)鐵(15,62,853)工作台熔爐、佇列 mineStone→craftChain→collectFood、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 38類351條→39類362條（新增 surplusInventoryBudget 類，importedAt=2026-12-15-guide0058，備份 knowledge.json.bak-guide-20261215-0058；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
 - **停採集門檻**：木板≥12+木棍≥10+僅木鎬時瓶頸是圓石，停砍樹/轉板/做棍，時間投圓石/煤/食物三缺口。
 - **木板17分配**：鎖盾6（可混種）+床3=9不可動；剩8二選一船5同種或門6同種=3扇；已有箱子不做新箱。白樺4優先進盾混種，保留橡木同種整批給船/門。
 - **木棍14分配**：石工具5+火把4+鐵鎬預留2+備用3；木棍燃料只燒0.5份最差，盈餘留梯子/柵欄不燒。
@@ -441,3 +463,109 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 - **白樺樹苗2**：不燒（0.5份）不堆肥（30%），種基地旁光照≥9間距4-5格，砍一補一。
 - **順序/時間盒**：tod6160距刷怪約5.8分鐘，挖石2分→挖煤火把1分→狩獵煮食2分→回庇護預留1分；food8先石工具再狩獵，鐵礦記座標食物火把齊再挖。
 來源：http://minespecs.com/blog/essential-crafting-recipes/ 、https://minecraft.wiki/w/Stick 、https://minecraft.wiki/w/Shield#Ominous 、https://minecraft.1337wiki.com/dirt/ 、https://www.minecraft.net/en-us/article/taking-inventory--sapling
+
+## 砍樹幾何與同種批量（2026-12-15 01:58 攻略搜尋）
+對照現況：白天 tod約6125、hp20 food20、空背包重生、gatherWood 反覆 goto 失敗（目標原木在 y76、bot 在 y70）、craftChain 因混種木板不足4同種卡住、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 39類362條→40類373條（新增 treeChopGeometry 類，importedAt=2026-12-15-guide0158，備份 knowledge.json.bak-guide-20261215-0158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **goto 目標設樹幹旁地面**：不設 y+4 以上原木格（pathfinder 爬樹冠必失敗）；站距樹幹1格、砍腳高到頭高段。
+- **最低格往上砍**：白樺高5–7格、底部2–3列無葉先砍，再站樹樁/墊泥土逐格上升；清障只挖擋視線1–2片葉。
+- **同種批量**：工作台4/船5/門6木板須同種，空背包鎖單一樹種連砍4–6根再合成；1原木=4板，一棵白樺20–28板夠工作台+木鎬+盾預留，砍滿一棵即停進石器。
+- **樹葉衰減不手清**：距原木>6格自動衰減，掉落率同手挖（樹苗5%、木棍2%、橡木蘋果0.5%）；漏砍一根原木周圍6格葉永不衰減，須砍完整棵。一棵白樺50–60片葉期望2–3樹苗。
+- **墊高/倒木/安全**：頂段泥土墊柱邊墊邊砍、不跳砍不站葉上；橫躺倒木5–8格零清障優先；砍樹背對開闊地掃敵對、黃昏不砍。
+- **工具節奏/換樹**：徒手3秒/木斧1.5/石斧0.75秒，先升級再批量、不用鎬砍樹；同棵 goto 失敗2次換平地樹不重試。
+來源：https://minecraft.fandom.com/wiki/Birch_tree 、https://minecraft.fandom.com/wiki/Leaves 、https://minecraft.1337wiki.com/saplings/
+
+## 手持火把不發光/銅用途/箱子錨點（2026-12-15 02:58 攻略搜尋）
+對照現況：白天 tod8531 但地下 localDark blockLight=0、hp20 food11、石工具齊、副手火把35、煤2、圓石60、原銅18、無熟食無床、殭屍13.2格在下方、鐵礦附近、chestStore 連敗錨點失效、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 40類373條→41類384條（新增 copperTorchChestAnchor 類，importedAt=2026-12-15-guide0258，備份 knowledge.json.bak-guide-20261215-0258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **原版手持火把不發光**：Java 原版無動態光照，主/副手或掉落火把都不產生方塊光，放置才光14；副手35支但 blockLight=0 即證據，價值只是隨手可插。暗處邊走邊插、每10–12格補1支，插完驗證 blockLight>0，牆面插不擋路。
+- **銅非鐵替代**：1.21.4 銅不能做工具武器盔甲（銅工具是1.21.9+，勿套新版攻略），不能做盾/鐵鎬/水桶；原銅18只順燒存箱、9錠=1銅塊剛好2塊，不佔快捷欄不專程燒。早期實用只有避雷針3錠、銅門6錠=3扇、望遠鏡2錠+紫水晶（後期）。
+- **箱子開啟**：上方實心不透明方塊擋開箱，下半磚/樓梯/玻璃/冰/另一箱子 Java 可；雙箱同Y同朝向合併54格，潛行放保持單箱。
+- **錨點先驗證**：chestStore 到達後箱子不存在＝錨點失效，先查座標方塊、掃附近現存箱更新錨點，找不到做新箱放庇護旁；失敗2次換錨點，禁止反覆 goto 失效座標。存箱留石工具/火把16/食物/封洞32，盈餘圓石原銅建材存箱。
+- **地下順序**：food11 hp20 先插火把確認殭屍退路，短挖視線內露天鐵湊4一批或回地表狩獵二選一，時間盒約2分鐘。
+來源：https://stealthygaming.com/turn-on-dynamic-lighting-minecraft/ 、https://beebom.com/minecraft-copper/ 、https://minecraft.wiki/w/Chest#Large_Chest
+
+## 2x2背包合成與工作台攜帶（2026-12-15 03:58 攻略搜尋）
+對照現況：白天 tod約8400、hp20 food20、石斧石鎬、煤2/木棍6/火把8/圓石17、無熟食無床、附近煤鐵與散落工作台熔爐、craftChain 反覆 goto 工作台失敗、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 41類384條→42類395條（新增 inventoryCraftingTable 類，importedAt=2026-12-15-guide0358，備份 knowledge.json.bak-guide-20261215-0358；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **先分尺寸**：背包2x2隨地可做原木→木板、木棍、火把、工作台本身；石劍/石鎬/熔爐/箱子/床/船/門/盾/麵包寬或高=3才需工作台3x3。craftChain 失敗先查配方尺寸，不把所有合成都 goto 工作台。
+- **立即收益**：煤2+棍6原地2批火把+8=16達門檻，剩棍4，不等工作台。
+- **工作台可攜帶**：4木板（可混種）合成、斧拆回收必掉落；goto失敗2次原地新做（1原木=1台），舊台留補給點。熔爐回收須用鎬、先取爐內物。
+- **其他2x2**：剪刀鐵2對角、打火石鐵+燧石、碗木板3得4、拉桿、按鈕、工具合併。混種可：工作台/木棍/床/盾；須同種：船/門/箱子/半磚。
+來源：https://minecraft.wiki/w/Crafting 、https://minecraft.wiki/w/Tutorials/Your_first_10_minutes 、https://minecraft.fandom.com/wiki/2%C3%972_grid
+
+## 回血成本精算與軟著陸（2026-12-15 04:58 攻略搜尋）
+對照現況：白天 tod約7800、hp2.3（剛從20單次掉約17.7）food15 飽和0、無食物無床、石工具齊、火把14煤2、collectFood 連敗、chestStore 在低血跑377秒、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 42類395條→43類406條（新增 regenMathSoftLanding 類，importedAt=2026-12-15-guide0458，備份 knowledge.json.bak-guide-20261215-0458；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **回血成本**：每回1HP耗6疲勞=平均1.5點飽和+飽食；一份食物回血量≈(飽食-17+飽和)/1.5。food15吃熟牛排約回10HP、麵包/熟鱈魚約6HP、蘋果約2-3HP。
+- **生食陷阱**：生雞/生鱈魚/生羊肉2點從food15只到17不觸發回血；生牛/生豬3點剛到18只回1-2HP。生肉先煮，腐肉淨回約1HP墊底，蜘蛛眼低血不吃，金蘋果/蜂蜜瓶滿飽食可吃作急救。
+- **長任務中斷**：hp<8中斷整理/存箱/農耕，eat無食物是死佇列立刻換huntFood/cookFood；hp>=15或food>=18回血中才恢復主線。
+- **無動物換區**：被動上限10、400tick一試、草方塊光照>=9、24-128格、永不消失佔滿上限；基地附近連敗2次朝新草原直線換區塊，不原地等。
+- **軟著陸預鋪**：水/蛛網/細雪/黏液/甜莓叢/鷹架潛行免傷，乾草捆/蜂蜜塊x0.2，床墜距減半，梯子藤蔓重置；不靠MLG，農場基地落點預鋪、崖邊潛行圍欄。hp2.3硬地最多跌5格、乾草捆17格、床11格；鐘乳石墜距+2.5傷害加倍避開；甜莓叢落入靜止先清叢，移動每0.5秒傷1HP。
+來源：https://minecraft.wiki/w/Tutorials/Hunger_Management 、https://minecraft.wiki/w/Food#Starvation 、https://minecraft.wiki/w/Water_Bucket_Clutch 、https://guide.astroworldmc.com/how-mob-spawning-works-minecraft
+
+## 白天殭屍燃燒與低血脫戰（2026-12-15 05:58 攻略搜尋）
+對照現況：白天 tod約6535、hp2.3 food10、殭屍約10.7格逼近、床約3格、無食物、石工具齊、火把14煤2、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 43類406條→44類417條（新增 zombieDaylightEscape 類，importedAt=2026-12-15-guide0558，備份 knowledge.json.bak-guide-20261215-0558；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **白天不燒三查**：頭盔（日光磨損破裂才燒）/陰影/水中，雨與細雪滅火，屍殼永不燒；白天殭屍不假設自燃，引到開闊陽光拉距8格以上，燃燒中仍會攻擊。
+- **速度**：走路4.317/疾跑5.612/疾跑跳7.127格/秒，成年殭屍約走路速平地疾跑可甩，嬰兒殭屍更快須墊高封門；food>6才疾跑，拉開16格改走路保留儲備。
+- **墊高2格**防成年殭屍近戰（防不了骷髏/苦力怕/蜘蛛），逐格挖下；**門抬高1格**殭屍搆不到打不破，柵欄門同理。
+- **撿裝備永久化**：殭屍撿劍甲工具後不消失還可能拿武器打人，回收先看它手上裝備，逃跑不丟貴重物。
+- **消失圈**：>128格立即消失、32–128格30秒後每tick 1/800、32格內不消失；基地旁殭屍跑遠回來多半已消失。
+- **掉落精算**：稀有總2.5%三選一（鐵/胡蘿蔔/馬鈴薯各約0.83%，須玩家擊殺，燒死只掉腐肉0–2），不為種源刷殭屍；入水頭沉30+15秒轉溺屍，引水不是脫戰。
+來源：https://www.minepedia.app/mobs/zombie/ 、https://minecraft.wiki/w/Zombie#Leader 、https://www.mc-mod.net/the-real-reason-certain-mobs-despawn-unexpectedly/ 、https://minecraft.wiki/w/Step
+
+## 崖壁鐵煤批次與第一鐵精算（2026-12-15 06:58 攻略搜尋）
+對照現況：白天 tod約6685、hp20 food20、石工具齊、熟豬排1、副手火把8、木板1木棍0、圓石21、附近鐵礦3與煤礦3同在Y64崖面、無床無鐵、佇列 collectFood→farmCycle→animalPen→gatherWood、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 44類417條→45類428條（新增 cliffIronCoalBatch 類，importedAt=2026-12-15-guide0658，備份 knowledge.json.bak-guide-20261215-0658；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **Y64鐵只是小礦團**：主批次Y-24–56峰值16、高山批次Y80+、小批次Y-64–72均勻（礦團0–5塊）；Y64見3塊多半是整團大半，牆內跟挖1–2格就停，不開隧道湊鐵鎬，量產鐵下Y16。
+- **煤跟挖價值相反**：煤團可達37塊且露天煤50%被移除，牆後可能更多；同崖先挖煤到總煤約4（燃料+火把+備用）再挖鐵，兩者都用石鎬並驗證背包增量。
+- **木板木棍缺口**：木板1木棍0，砍2原木=8木板共9：盾6、2板做4棍（鐵鎬2+備用2）、剩1；冶煉背景進行同時砍樹。
+- **生鐵分配**：≥4盾+鐵鎬；=3先盾剩2保留等第4顆（有同色羊無床才改剪刀）；≤2只做盾。不湊批等待，1煤直接開燒3–4生鐵，盾早到手勝省燃料。
+- **崖壁回收/副手/時間盒**：礦下墊接物台、離開掃崖底；盾做好副手火把換盾；批次上限2分鐘，tod≥10500或敵對<16格停跟挖回庇護。
+來源：https://theseedmap.com/find/iron/ 、https://minecraft.fandom.com/wiki/Iron_ore 、https://theminecraftwiki.com/wiki/coal-ore/ 、https://www.howtocraft.net/minecraft/shield
+
+## 柱頂下降與廢石建材/黃昏回程（2026-12-15 07:58 攻略搜尋）
+對照現況：白天 tod約8440（距日落約178秒）、hp20 food20、y77柱頂、殭屍下方17格、無熟食無床、木板2、花崗岩9+安山岩12、樹苗6、explore 連敗、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 45類428條→46類439條（新增 pillarDescentJunkStone 類，importedAt=2026-12-15-guide0758，備份 knowledge.json.bak-guide-20261215-0758；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **柱頂先下降再探索**：遠處地面 goto 假成功，逐格挖腳下或落差≤3 跳下，落地才排地面任務；tod≥8000 停新探索回庇護。
+- **背對殭屍側下降**：偵測35格、陰影不燒，落地直回庇護不回頭打；蝙蝠=暗洞指標無害。
+- **廢石建材**：花崗岩/安山岩只裝飾，優先墊柱封洞消耗，圓石保留；切石機 Java 需1鐵+3石頭、變體不能替代配方，鐵甲後或村莊拿現成。
+- **鷹架後期**：6竹+1線=6，跳升潛降、水平6格、打底整柱回收，頂上潛行會穿下；線先留弓，bot 未實測不採用。
+- **樹苗種庇護旁**不全帶身上；滿飽食夜晚封洞靜止不耗飢餓，天亮先挖近庇護煤→補木板→狩獵→崖下鐵湊盾。
+來源：https://guide.astroworldmc.com/how-to-make-scaffolding 、https://minecraft.fandom.com/wiki/Granite 、https://minecraft.fandom.com/wiki/Andesite 、https://guide.astroworldmc.com/how-to-defend-your-base-from-mobs
+
+## 掠奪者巡邏隊迴避與不祥之瓶（2026-12-15 08:58 攻略搜尋）
+對照現況：白天 tod6941 但地下封閉 localDark、hp11.7 food16、無熟食無盾無甲無火把、骨頭2箭2、骷髏5.6格、掠奪者3名13–15格在地表、佇列 collectFood→farmCycle→animalPen→gatherWood、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 46類439條→47類450條（新增 pillagerPatrolAvoid 類，importedAt=2026-12-15-guide0858，備份 knowledge.json.bak-guide-20261215-0858；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **白天威脅**：世界5.5遊戲日後每10–11分鐘20%機率在24–48格外生成1–5名（1名隊長戴不祥旗幟），方塊光≤8即可、不看天空光、不日光燃燒，等天亮不消失；庇護周邊方塊光≥9防生成點但擋不住走過來的巡邏隊。
+- **10格挑釁線**：平時跟隨隊長遊蕩只盯人看，接近10格內或先攻擊才裝弩追擊（追擊可達64格）；13–15格外不朝它走，封門等遊蕩離開或選背對出口，斷視線脫戰。
+- **火力精算**：24HP、每3秒1箭、射程約8格、偵測32格、箭傷普通3–5/困難5–7HP；3名一輪9–21HP，hp11.7無甲無盾一兩輪致死，石劍5下/石斧3下才殺1名。打1名警示全隊、誤傷同伴不內鬥；盾完全擋弩箭，盾+hp≥15才逐一引掩體後打。
+- **隊長掉瓶不詛咒（1.21.4）**：必掉不祥旗幟+不祥之瓶（I–V隨機），不直接給不祥之兆；瓶存箱不喝，喝了100分鐘不祥之兆、進村30秒後襲擊，等鐵甲附魔齊全專程打襲擊拿村莊英雄折扣才喝。
+- **掉落時機**：箭0–2、弩8.5%（免線遠程來源，期望約12名1把），無盾低血不為掉落打；Java巡邏者不掉綠寶石。巡邏隊也打村民/流浪商人，逃跑不引向村莊農場。
+- **消失/等待**：>128格立即消失、32–128隨機、32格內不消失；被堵門封門等遊蕩或背對出口走遠再回。弩射465次損壞變被動但不切實際；水中仍射弩，跳水不躲弩。
+- **當前順序**：不朝巡邏隊開門→等離開或背對出口→覓食補food18回血→挖煤火把照明周邊→湊鐵做盾後才打巡邏隊；collectFood goto 朝巡邏隊會踩10格挑釁線，排程先查掠奪者距離方位。
+來源：https://minecraft.wiki/w/Patrol 、https://minecraft.fandom.com/wiki/Pillager 、https://minecraft.fandom.com/wiki/Patrol
+
+## 圓石批次精算與苦力怕爆炸掩體（2026-12-15 09:58 攻略搜尋）
+對照現況：白天 tod6948 但地下暗處、hp20 food20、僅木鎬、木板9（橡木4+白樺5）+橡木原木2+木棍7+泥土1、無熟食無火把無床、苦力怕2隻在下方20–23格、附近煤與鐵、佇列 mineStone 目標11→craftChain→collectFood、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 47類450條→48類461條（新增 cobbleBatchCreeperCover 類，importedAt=2026-12-15-guide0958，備份 knowledge.json.bak-guide-20261215-0958；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **先挖3顆升級**：木鎬耐久59速度2倍（石頭1.15秒/圓石1.5秒），石鎬耐久131速度4倍（石頭0.6/圓石0.75/煤鐵1.15秒）；mineStone 目標11 先挖3做石鎬，剩8用石鎬挖。
+- **圓石11精算**：石鎬3+石斧3+石劍2=8，剩3常備；背包附近無熔爐時總目標16（+熔爐8），停挖前先確認熔爐。圓石/鵝卵深板岩/黑石做石工具與熔爐可混用。
+- **木棍7/木板9**：棍子工具5+剩2（火把優先於鐵鎬預留）；木板鎖盾6+床3，橡木原木2保留燒木炭/補棍。
+- **苦力怕20格外未鎖定**：偵測16格需視線，挖掘聲不吸引；不朝其下降，<16格停挖撤退，不等3格1.5秒引信。
+- **爆炸精算/掩體**：威力3、傷害半徑約6格、普通貼身最高約43HP滿血必死；拉開7格或斷視線取消引信，逃跑不往崖邊（擊退墜落）。爆炸抗性圓石6>木板3>泥土0.5，封洞封樓梯用圓石，庇護牆下層圓石、床箱不貼外牆。
+- **雙苦力怕/站位**：無盾無甲不打（石劍4下），第一隻爆炸擊退地形破壞會推向第二隻；崖面挖礦不站薄層懸空、地板礦側挖，先煤火把照明再挖鐵。
+- **斧劍分工/經驗**：石斧9傷狩獵砍樹優先於石劍5傷橫掃；挖煤0–2經驗順路攢，死亡經驗掉落上限100點。
+來源：https://zolth.com/minecraft/creeper/ 、https://www.minecraftmaps.com/tools/explosion-calculator 、https://minecraft.pl/en/wiki/items/pickaxe 、https://minecraft.wiki/w/Cobbled_Deepslate?mobileaction=toggle_view_mobile
+
+## 無床先蓋殼與狼保鑣（2026-12-15 10:58 攻略搜尋）
+對照現況：白天 tod約7238、hp12.3 food11、石工具齊、圓石40/泥土12/白樺木板5/木棍10/火把4、無熟食無床無鐵、剛脫離封閉水坑、starterBase 因無 sheep 卡住、collectFood 0/8、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 48類461條→49類472條（新增 shelterShellWolfGuard 類，importedAt=2026-12-15-guide1058，備份 knowledge.json.bak-guide-20261215-1058；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **殼與床解耦**：床解重生/跳夜、殼解夜晚安全，無羊先蓋殼，找羊不當蓋房前置。
+- **最小殼精算**：5x5外圍/3x3室內/牆高2（30塊）+下半磚屋頂（15圓石=30片）≈45塊等值，取代牆高3的71塊；下半磚頂不刷怪，屋頂封死蜘蛛/終界使者。
+- **材料分配**：下層圓石抗爆、上層泥土、屋頂半磚15圓石留7常備；木板5=柵欄門2+床預留3。
+- **柵欄門入口**：4棍+2同種板，碰撞1.5格，殭屍不能開不能破（勝木門），村民能開；門內錯位擋牆防骷髏射入，壓力板只放內側。
+- **分段施工**：下層牆+門→上層牆→屋頂→火把家具，段落可中斷記錄；未封頂夜晚殼內封洞，無床夜晚殼內冶煉/挖礦，幻翼不進屋頂下。
+- **狼保鑣**：骨頭每根1/3馴服帶6-10根，不打野狼（整群敵對）；馴服40HP咬4傷、追骷髏不打苦力怕；腐肉餵狼回血不中毒，坐下守基地，下礦不帶；骨頭食物未穩先骨粉小麥。
+來源：http://minecraftuz.mezes.uz/guides/mob-proof-base 、https://www.crazyarcade.online/guides/minecraft-first-safe-base 、http://guides.9minecraft.net/basics/how-to-build-gate/ 、https://minecraft.pl/en/guides/how-to-tame-animals 、https://gamertagmythras.com/blog/minecraft/minecraft-taming-breeding-guide

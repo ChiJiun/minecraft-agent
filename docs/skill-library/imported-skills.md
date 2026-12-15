@@ -1,6 +1,6 @@
 # 匯入技能登記
 
-匯入於 2026-12-13，執行期知識庫在 game VM `/srv/minecraft/bot/knowledge.json`，bot 啟動時載入並 log 數量。
+匯入於 2026-12-13，執行期知識庫在 遊戲 VM `<MC_HOME>/bot/knowledge.json`，bot 啟動時載入並 log 數量。
 
 ## 來源與授權
 
@@ -12,7 +12,7 @@
 
 ## 2026-12-13 技能包審查與匯入（第二輪）
 
-已 pin 版安裝到 game VM `/srv/minecraft/bot`（package.json save-exact，--ignore-scripts，備份 package.json.bak-skillpacks-20261213），程式整合進 `<workspace>/minecraft/...` 待批次部署（patch 腳本 `<workspace>/minecraft/...`）：
+已 pin 版安裝到 遊戲 VM `<MC_HOME>/bot`（package.json save-exact，--ignore-scripts，備份 package.json.bak-skillpacks-20261213），程式整合進 `<workspace>/minecraft/next/bot.js` 待批次部署（patch 腳本 `<workspace>/minecraft/skill-packs/apply-patch.py`）：
 
 - mineflayer-armor-manager@2.0.1，MIT。撿到盔甲自動穿戴升級、equipAll。原始碼審查無網路/eval/安裝腳本。
 - mineflayer-tool@1.2.0，MIT。依方塊與附魔選最佳工具，digBlock 優先使用、失敗退回原 equipBest。
@@ -23,7 +23,7 @@
 - CaYa Bot Panel farm_cycle 設計（MIT）與 minecraft-mcp autoFarm/enchantItem/buildNetherPortal 工具設計改寫：farmCycle（小麥/胡蘿蔔/馬鈴薯/甜菜收割重種）、enchantGear（青金石+等級閘門）、buildNetherPortalFrame（只搭門框不自動點火進地獄）。
 - 規劃白名單新增 farmCycle、breedAnimals、tradeVillager、enchantGear，夜晚自動延後。
 
-驗證：五插件 tarball 原始碼 grep 無 child_process/eval/fetch/安裝腳本；game VM 以 mock bot 注入五插件全 OK 且 namespace 齊全；next/bot.js node --check 通過；安裝過程未重啟 mc-bot，直播維持 200。npm audit 12 moderate（多為既有 mineflayer/prismarine-auth 鏈，新增 hawkeye 的 uuid moderate），無 high/critical。
+驗證：五插件 tarball 原始碼 grep 無 child_process/eval/fetch/安裝腳本；遊戲 VM 以 mock bot 注入五插件全 OK 且 namespace 齊全；next/bot.js node --check 通過；安裝過程未重啟 mc-bot，直播維持 200。npm audit 12 moderate（多為既有 mineflayer/prismarine-auth 鏈，新增 hawkeye 的 uuid moderate），無 high/critical。
 部署狀態：冷卻已滿，但審查完成時 bot 夜晚地下 hp9.5，依部署紀律等天亮安全狀態與背包管理同批一次部署，尚未上線驗證實戰效果。
 
 跳過/延後與理由：
@@ -55,7 +55,7 @@
 - knowledge.json JSON 驗證通過，bot.js 語法檢查通過，部署後啟動 log 顯示知識匯入 Voyager技能 55、Mindcraft反射 9、科技樹 7、礦物高度 8、怪物規則 5。
 - 脫困驗證：bot 被庇護所困住探索移動 0 格，修復後移動 37.2 格離開，挖石成功。
 - 合成鏈閘門修復後工作台放置成功，但 stone_pickaxe 合成仍逾時，疑似合成視窗未關閉，已備修復等天亮部署，不在夜晚危險時刻重啟。
-- 直播 $LIVESTREAM_URL 部署後回 200。
+- 直播 https://<viewer-host> 部署後回 200。
 
 ## 背包管理（2026-12-13 補入）
 

@@ -14,11 +14,11 @@
 - 事件驅動觸發：死亡、受傷（hp 大幅下降）、任務鏈完成/全失敗、
   閒置（goal 長時間不變/佇列空）時，規劃輪提前跑，不等定期排程。
   觸發判斷依據 state.json 與 log；cron 定期輪仍保留兜底。
-- 私人筆記：game VM `/srv/minecraft/bot/planner-notes.md`，
+- 私人筆記：遊戲 VM `<MC_HOME>/bot/planner-notes.md`，
   規劃者跨輪保存私人判斷，每輪先讀後更新。
 - 技能參考：`references/skill-reference.md` 積木清單
   （白名單任務 requires/provides + world 觀察函數），規劃前必讀。
-- 近期回合歷史：game VM `/srv/minecraft/bot/turn-history.json`，
+- 近期回合歷史：遊戲 VM `<MC_HOME>/bot/turn-history.json`，
   保留最近 20 輪 observation/decision/prediction/outcome/lesson，
   組規劃 context 時帶入，避免重複已失敗決策。
 - 不套用：模型回任意 JavaScript 沙箱即時執行（安全閘門保留白名單任務）；
@@ -28,7 +28,7 @@
 
 ### WALL-E / WALL-EVE：規則學習 + world model 預測
 - 每輪規劃先寫預測（任務鏈預期結果），執行後比對 plan-result/state 實際結果。
-- 預測與實際衝突時歸納規則，寫入 game VM `/srv/minecraft/bot/rules.json`
+- 預測與實際衝突時歸納規則，寫入 遊戲 VM `<MC_HOME>/bot/rules.json`
   （id/condition/prediction/actualEvidence/rule/action/hits）。
 - 規則精煉與修剪：合併重複、保留 ≤20 條、7 天 0 hits 移除
   （maximum-coverage 精神）。規劃時先查 rules.json，違反規則的任務鏈不排。
@@ -36,7 +36,7 @@
   （DEPS goal selector 的啟發式版本，非訓練模型）。
 
 ### JARVIS-1：成長記憶
-- 情節記憶寫入 `/srv/minecraft/bot/experience.json`：
+- 情節記憶寫入 `<MC_HOME>/bot/experience.json`：
   what/where/when/outcome/lesson/tags。
 - 規劃前依 tags 檢索相似情節，在 plan reason 引用 episode id。
 
@@ -61,7 +61,7 @@
 ## 搬不來的部分與理由
 - KradleBench GPT-6.2 Astra：閉源模型與框架，無公開技能/迴圈可套。
 - JARVIS-1/Optimus-1/Plan4MC 的訓練控制器（Steve-1/VPT/RL policy）：
-  需 GPU 與模型權重，game VM ARM 無 GPU，且與 mineflayer 架構不合；
+  需 GPU 與模型權重，遊戲 VM ARM 無 GPU，且與 mineflayer 架構不合；
   只套記憶與分解方法。
 - WALL-EVE 視覺解析與可執行 Python 規則：bot 已有結構化 state.json，
   不需視覺解析；規則以 JSON 條件保存，由規劃子代理判讀，不做任意程式執行。
@@ -84,4 +84,4 @@
 - DEPS：失敗事件觸發 descriptor→explainer→replan；selector 只在可執行平行子目標中依估計步數/可達性排序。
 - JARVIS-1：執行前 self-check 前置與中間狀態，失敗後 self-explain；記憶以任務+情境檢索成功計畫。
 - Plan4MC：skill dependency graph 線上搜尋，執行第一技能後依新狀態重新搜尋；失敗換目標/路徑重規劃。
-- 統一狀態機與欄位見 planner-loop.md TASK_FLOW_V1 與 <workspace>/minecraft/...
+- 統一狀態機與欄位見 planner-loop.md TASK_FLOW_V1 與 <workspace>/minecraft/task-flow-research/report-2026-12-14.md。

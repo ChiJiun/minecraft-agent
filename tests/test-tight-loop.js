@@ -14,7 +14,7 @@ assert.ok(!/bot\.lookAt\([^)]*,\s*true\)/.test(bot), 'no force lookAt call sites
 
 // 2. sleep() interrupt must not kill digIn/reflex/mainLoop idle
 assert.ok(bot.includes('!globalThis.__digInBusy'), 'digIn interrupt guard');
-assert.ok(bot.includes('currentSkill && globalThis.__combatReflex'), 'combat interrupt only in skill');
+assert.ok(bot.includes("currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex"), 'combat interrupt only in skill, never interrupts water escape (audit0355)');
 assert.ok(bot.includes('await new Promise(r => setTimeout(r, 50))'), 'mainLoop idle raw sleep');
 
 // 3. daytime skeleton = barrierFlee, not digIn (combatDecision unit via extract)
@@ -23,7 +23,7 @@ assert.ok(m, 'combatDecision extract');
 const combatDecision = eval('(' + m[0].replace('function combatDecision', 'function') + ')');
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: false, nightTier: 0, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'digIn');
-assert.ok(bot.includes('nightExposed: nightRisk().mustShelter'), 'snapshot nightExposed = mustShelter only');
+assert.ok(bot.includes('nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })()'), 'snapshot nightExposed = spawn-risk only, not daytime hostileClose (audit0325)');
 
 // 4. every while(true) body yields (await) within first 12 lines
 const lines = bot.split('\n');

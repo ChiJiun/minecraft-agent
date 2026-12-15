@@ -22,8 +22,8 @@ agent 觀察/推理/記憶/行動/寫腳本，靈感來自 Mindcraft；需模型
 
 ## 升級項目（2026-12-13 本輪）
 1. 觀察 v2、事件佇列、觸發檔、metrics 寫入 next/bot.js（待批次部署驗證）。
-2. 核准技能管線：<workspace>/minecraft/... + skills-staging 範本；
-   bot 啟動載入 /srv/minecraft/bot/skills-approved/*.js 並自動加入白名單。
+2. 核准技能管線：<workspace>/minecraft/harness/skill-review.js + skills-staging 範本；
+   bot 啟動載入 <MC_HOME>/bot/skills-approved/*.js 並自動加入白名單。
 3. 規劃排程改 15 分鐘事件檢查：無觸發且距上次規劃 <30 分鐘快速結束（控成本）；
    有觸發或滿 30 分鐘跑完整 Voyager/WALL-E/DEPS 流程並 ack 觸發。
 4. skill-reference.md 補齊 20 任務 + world 欄位 + 介面檔案清單。
@@ -46,4 +46,4 @@ WALL-E/JARVIS-1/GITM/DEPS/Plan4MC（方法已在 agent-methods.md）、KradleBen
 仍差距：規劃分鐘級（子代理非即時）、技能 27 對旗艦 43+27、無視覺觀察。
 
 ## TASK_FLOW_V1（2026-12-14）
-任務承諾採單一 active slot + provisional queue；完成以 baseline/delta predicate 驗證；反射打斷保存 checkpoint 並恢復；失敗分類後有限重試/補前置/分解/延後；重規劃只改未完成 frontier。細節與來源見 planner-loop.md TASK_FLOW_V1、agent-methods.md 任務流程細節補強、<workspace>/minecraft/... unfinishedSwitches=0。
+任務承諾採單一 active slot + provisional queue；完成以 baseline/delta predicate 驗證；反射打斷保存 checkpoint 並恢復；失敗分類後有限重試/補前置/分解/延後；重規劃只改未完成 frontier。細節與來源見 planner-loop.md TASK_FLOW_V1、agent-methods.md 任務流程細節補強、<workspace>/minecraft/task-flow-research/report-2026-12-14.md。驗收指標 unfinishedSwitches=0。

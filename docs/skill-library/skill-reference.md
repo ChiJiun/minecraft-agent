@@ -89,6 +89,6 @@ state.json 每 3 秒含 blocks43 清單與 world 27 查詢結果；核准技能 
 - 任務：goal、queue、recentFailures/Completed、failureBreaker、milestones、advancements、blocks43
 - 事件與評測：recentEvents、metrics、eventBus
 
-## 其他介面檔案（game VM /srv/minecraft/bot/）
+## 其他介面檔案（遊戲 VM <MC_HOME>/bot/）
 - events.json / planner-trigger.json / metrics.json / rules.json / experience.json / planner-notes.md / turn-history.json
 - plan-queue.json / plan-result.json：規劃任務佇列與執行結果

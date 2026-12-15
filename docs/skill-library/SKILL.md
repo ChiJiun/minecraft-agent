@@ -2,22 +2,23 @@
 
 ## 環境與邊界
 
-- 遊戲跑在 game VM VM（Ubuntu 22.04 ARM64，4 核 24 GB），伺服器是 Paper 1.21.4，路徑 `/srv/minecraft/server`，只聽 127.0.0.1:25565，離線模式，版本固定 1.21.4，不要升級。
+- 遊戲跑在 遊戲 VM VM（Ubuntu 22.04 ARM64，4 核 24 GB），伺服器是 Paper 1.21.4，路徑 `<MC_HOME>/server`，只聽 127.0.0.1:25565，離線模式，版本固定 1.21.4，不要升級。
 
-- bot 在 `/srv/minecraft/bot/bot.js`，用 mineflayer 4.39.1、mineflayer-pathfinder、prismarine-viewer 1.33.0，username 是 muse，不要改名，改名會變成新玩家並失去背包與位置。
+- bot 在 `<MC_HOME>/bot/bot.js`，用 mineflayer 4.39.1、mineflayer-pathfinder、prismarine-viewer 1.33.0，username 是 muse，不要改名，改名會變成新玩家並失去背包與位置。
 
-- Node 22 在 `/opt/node/bin`，用這個，不要另外安裝全域 Node。插件只裝在 `/srv/minecraft/bot` 內並固定版本，先確認與 1.21.4 相容。
+- Node 22 在 `/opt/node/bin`，用這個，不要另外安裝全域 Node。插件只裝在 `<MC_HOME>/bot` 內並固定版本，先確認與 1.21.4 相容。
 
-- 直播是 prismarine-viewer，port 固定 3007，公開網址 $LIVESTREAM_URL ，改 port 直播就斷。預設第一人稱，視角可切換，流暢優先於延遲。
+- 直播是 prismarine-viewer，port 固定 3007，公開網址 https://<viewer-host> ，改 port 直播就斷。預設第一人稱，視角可切換，流暢優先於延遲。
 
-- 這台也是家人主機。絕對不要修改、讀取或重啟 `/opt/vpn-panel`、`/opt/selfhosted-vpn`、vpn-panel、xray-gateway、singbox-gateway、`/opt/devspace-fork`、`/etc/devspace`、devspace、`/etc/cloudflared`、cloudflared、Tailscale 設定、iptables、SSH 設定、其他使用者家目錄。
+- 遊戲 VM 若與其他服務共用主機，只操作 Minecraft 目錄與服務，不讀取、不修改、不重啟其他服務、防火牆、SSH 或其他使用者目錄。
 
-- 需要新的對外網址或 port，先問使用者，不要自己改 Cloudflare 或防火牆。只動 `/srv/minecraft` 和 mc-bot、mc-server 兩個服務。
+- 需要新的對外網址或 port，先問使用者，不要自己改 Cloudflare 或防火牆。只動 `<MC_HOME>` 和 mc-bot、mc-server 兩個服務。
 
 ## 連線與部署
 
-- Muse 的 VM 原始 TCP 對外被擋，直接 SSH 到公開 IP 連不上。先確認 Tailscale 已連線，再用 ProxyCommand 經 Tailscale tunnel 連 game VM。
+- Muse 的 VM 原始 TCP 對外被擋，直接 SSH 到公開 IP 連不上。先確認 Tailscale 已連線，再用 ProxyCommand 經 Tailscale tunnel 連 遊戲 VM。
 
+- SSH 連線使用環境變數 placeholder（見 docs/deployment-ssh.md），不要把真實主機、key 路徑或 proxy 內容寫進 repo。
 
 - 改 bot.js 前先備份，原始隨機走動範本備份是 `bot.js.bak-20261213`，保留它。寫入前用 `/opt/node/bin/node --check` 驗證語法。
 
@@ -25,8 +26,8 @@
   - 每次東西有修就部署，不要累積等待冷卻。使用者接受重啟時直播短暫中斷約 30 秒。
   - 靜態檔（viewer 的 index.html/index.js bundle 等）只上傳檔案、**不重啟 mc-bot**，用 cache-bust 驗證即可。
   - bot.js 修改驗證通過（node --check、備份）後立即部署重啟；仍避免多個 agent 同時部署，用 deploy-guard 互斥鎖協調，部署前確認 bot 非戰鬥/非低血危險時刻。
-  - 部署一律走 `<workspace>/minecraft/...`，不要手打 restart。
-  - 真的部署後等 log 出現進入世界與 viewer port 3007，再確認 $LIVESTREAM_URL 回 200，才算完成；並在報告註明本次重啟次數與理由。
+  - 部署一律走 `<workspace>/minecraft/deploy-guard.sh`，不要手打 restart。
+  - 真的部署後等 log 出現進入世界與 viewer port 3007，再確認 https://<viewer-host> 回 200，才算完成；並在報告註明本次重啟次數與理由。
 
 - 看狀態用 `journalctl -u mc-bot -n 50 --no-pager` 與 `systemctl is-active mc-bot mc-server`。bot log 應定期輸出座標、血量、飢餓、遊戲時間、目前目標與背包摘要，判斷進度以 log 證據為準，不要捏造。
 
@@ -42,7 +43,7 @@
 
 - 用 Voyager 的技能庫方法累積能力。把驗證成功的行為整理成可重用函式，記錄前置條件與驗證方式，更新到這個 skill 或 bot 的行為模組，而不是安裝來路不明的第三方 skill 或 MCP。
 
-- 外部 Minecraft MCP 與 skill 幾乎都是 Mineflayer 包裝，核心與現有 stack 相同。若要採用，先審原始碼、固定版本、評估依賴，不要直接執行 npx latest。研究筆記在 `<workspace>/minecraft/...`。
+- 外部 Minecraft MCP 與 skill 幾乎都是 Mineflayer 包裝，核心與現有 stack 相同。若要採用，先審原始碼、固定版本、評估依賴，不要直接執行 npx latest。研究筆記在 `<workspace>/minecraft/research-skill-mcp.md`。
 
 - 可評估的成熟插件有 mineflayer-collectblock、mineflayer-tool、mineflayer-auto-eat、mineflayer-armor-manager、mineflayer-pvp。加插件前先確認版本相容與必要性，一次加一個並驗證。
 
@@ -54,7 +55,7 @@
 
 - 首次載入也要快，靜態資源給長快取，載入中有明確 loading 畫面，不要白屏或半成品地形。
 
-- patch 過的 prismarine-viewer 檔案另外保存在 `/srv/minecraft/bot/viewer-patch/`，附說明記錄改了什麼與 npm 重裝後如何套回。改 node_modules 前先備份原檔。
+- patch 過的 prismarine-viewer 檔案另外保存在 `<MC_HOME>/bot/viewer-patch/`，附說明記錄改了什麼與 npm 重裝後如何套回。改 node_modules 前先備份原檔。
 
 - 流暢優先、延遲可犧牲。轉頭用分段插值與限速，不要瞬間甩頭。移動時視線平順朝向移動方向或目標，挖掘與互動時看著目標，避免長時間盯著地面或天空。
 
@@ -80,12 +81,10 @@
 
 - 長期記憶記錄基地、床、箱子位置、已完成與失敗任務、技能庫函式的前置條件與驗證方式。重啟後先恢復上下文。
 
-## 不用永久 token 守衛（2026-12-14 使用者指示）
+## 成本守衛
 
-- 目標：Minecraft 開發/遊戲只用免費週額度，不動用額外（永久）token。重工作（開發子 agent、主動審計、攻略搜尋、空間刷新、完整規劃輪）開始前先跑 `<workspace>/minecraft/...`（查 subscription-status、快取 10 分鐘、查詢本身不燒 token）。
-- **永久取消省電與 90% 保護（2026-12-14 使用者定案「以後都先不要有省電」「不用啟動保護」「那個省token的agent 請停止任務，直到我下次說需要才開啟」「用完再通知我就好」，不自動恢復）**：永遠 `normal`，不降頻、不暫停審計/攻略/規劃。只在免費額度用完（100% 或額外 token 開始）時一次性通知使用者；90%/95%/96% 等中途百分比一律不通知（guard pending 寫 `.token-notice-state.json`，回報後 `--ack-notice`）。
-- 喚醒層已接線：mc-planner-wake 每5秒分級喚醒（urgent 15s/light 60s/低水位90s/週期180s）。排程提示開頭跑 guard 只為用完通知，不依百分比縮減或結束工作。
-- 誠實限制：守衛只能減少喚醒與工作量，無法在平台層硬性封鎖永久 token；主對話與使用者即時指示不在守衛範圍。額度重置後 guard 自動回 normal。
+- 規劃與審計頻率依任務風險與可用額度調整；額度不足時降低非緊急規劃頻率，不影響反射層保命。
+- 不在 repo 保存額度、帳號或主機狀態。
 
 ## 回報
 
