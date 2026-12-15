@@ -829,43 +829,6 @@ function refreshQueue (reason) {
   }
   return taskQueue
 }
-// STATE_CHANGE_RESET_V1 (2026-12-15 使用者:死亡重生等特殊狀態變化立即改變當下目標)
-// 舊版死亡只清 taskQueue:pending小目標(memory.taskCommitQueue)重生後被mainLoop優先恢復、
-// planner舊計畫照跑、goal顯示停在死前任務。統一入口:清佇列/承諾/技能排隊/反射pending/
-// planner與採納舊計畫,依新狀態(背包/位置/維度/時間)refreshQueue重排,setGoal+快照同步。
-let _lastStateChangeAt = 0
-let _lastStateChangeKind = ''
-function onStateChange (kind, detail = '', opts = {}) {
-  const now = Date.now()
-  if (kind === _lastStateChangeKind && now - _lastStateChangeAt < 3000 && !opts.force) return false
-  _lastStateChangeAt = now; _lastStateChangeKind = kind
-  const oldGoal = currentGoal
-  const oldQueue = taskQueue.map(t => t.id).join('>') || '(空)'
-  const oldPending = pendingCommits().map(x => x.id).join('>') || '(空)'
-  taskGeneration++ // 進行中技能gen失效:結算改判中斷且不推pending(見runSkillInner)
-  globalThis.__policyCancel = true; globalThis.__combatReflex = false; globalThis.__waterReflex = false
-  globalThis.__stateChangeAt = now; globalThis.__stateChangeKind = kind
-  taskQueue = []; queuePreview = ''; taskCommit = null; reflexPending = null; sheltered = false
-  memory.taskCommitQueue = []; memory.taskCommit = null
-  try { while (_skillQueue.length) { const e = _skillQueue.shift(); if (_skillByName.get(e.name) === e) _skillByName.delete(e.name); try { e.resolve(false) } catch {} } } catch {}
-  try { const _plan = JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8')); if (_plan && _plan.id) { lastPlanId = _plan.id; memory.lastCompletedPlanId = _plan.id } } catch {}
-  try { const _ad = JSON.parse(fs.readFileSync(ADOPTED_FILE, 'utf8')); if (_ad && _ad.id) { lastAdoptedDirectId = _ad.id; memory.lastAdoptedDirectId = _ad.id } } catch {}
-  try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {}
-  memory.lastStateChange = { kind, detail, at: new Date().toISOString(), oldGoal, oldQueue, oldPending, pos: bot.entity ? posStr() : null, dimension: bot.game ? bot.game.dimension : null }
-  saveMemory()
-  if (opts.deferQueue) { // 死亡當下背包/位置未定,先切goal顯示,重生事件再依新狀態重排
-    setGoal(opts.goal || '狀態變化,重新規劃中', kind)
-    log('[狀態變化]', kind, detail, '舊目標:', oldGoal, '清除佇列:', oldQueue, '清除待恢復:', oldPending, '→ goal:', currentGoal)
-  } else {
-    refreshQueue('狀態變化:' + kind)
-    const next = taskQueue[0]
-    setGoal(next ? next.label : '依新狀態重新規劃', kind + (detail ? ' ' + detail : ''))
-    log('[狀態變化]', kind, detail, '舊目標:', oldGoal, '清除佇列:', oldQueue, '清除待恢復:', oldPending, '→ 新佇列:', taskQueue.map(t => t.id).join('>') || '(空)', 'goal:', currentGoal, bot.entity ? posStr() : '')
-  }
-  try { writeStateSnapshot() } catch {}
-  recordEvent('state_change', { kind, detail, oldGoal, goal: currentGoal, queue: taskQueue.map(t => t.id) }, true)
-  return true
-}
 function breakerState () {
   memory.failureBreaker = memory.failureBreaker || {}
   return memory.failureBreaker
@@ -979,7 +942,7 @@ setInterval(() => {
         _throttledLog('fsm:stale', '[生存狀態機] sheltered旗標與幾何不符(不封閉),清除旗標', posStr())
       } else if (v.repair === 'clear_vehicle') {
         clearPhantomVehicle('狀態機不變量')
-      } else if (v.repair === 'reseal') {
+      } else if (v.repair === 'reseal') { if (typeof nightEmptyContinue === 'function' && nightEmptyContinue()) continue // NIGHT_EMPTY_CONTINUE_V1:無物資不補封耗夜
         if (globalThis.__resealRequest || _execOwner === 'leaveShelter' || _execOwner === 'sealShelter' || globalThis.__inEscape || globalThis.__inSurfaceEscape || digInBusy || inp.inWater) continue
         if (!_SEAL_MATS().some(n => has(n))) { _throttledLog('fsm:nomat', '[生存狀態機] 庇護缺口', v.gaps, '格但無封牆方塊', posStr()); continue }
         const key = bot.entity.position.floored().toString(); const f = _resealFails.get(key)
@@ -998,6 +961,7 @@ async function sleepUnlessReseal (ms) { const end = Date.now() + ms; while (Date
 async function consumeResealRequest () {
   const req = globalThis.__resealRequest
   if (!req) return false
+  if (nightEmptyContinue()) { globalThis.__resealRequest = null; log('[夜間空背包] 無物資不補封,續採集推進'); return false } // NIGHT_EMPTY_CONTINUE_V1
   globalThis.__resealRequest = null
   if (Date.now() - req.at > 20000 || !bot.entity || bot.entity.position.floored().toString() !== req.key) return false
   const ok = await runSurvival('sealShelter', () => sealShelter())
@@ -1095,8 +1059,8 @@ async function _runSkillUnguarded (name, fn, verify, meta = {}) {
 }
 async function runSkillLegacy (name, fn, verify) {
   const prevSkill = currentSkill; currentSkill = name; currentSkillAt = Date.now()
-  const prevCommit = taskCommit; const prevGen = taskGeneration // STATE_CHANGE_RESET_V1:狀態變化後不復活舊承諾
-  try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
+  const prevCommit = taskCommit
+  try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
 async function runSkillInner (name, fn, verify) {
   if (name === 'escapeWater' && !bot.vehicle && !physicallyInWater() && (bot.oxygenLevel ?? 20) >= 20) { clearPendingCommit('escapeWater'); saveMemory(); log('[水中自救] 已在陸地,殘留待恢復清除不計失敗 audit0625'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次,瞬間true被誤判防護翻失敗+熔斷污染佇列
@@ -1183,8 +1147,7 @@ async function runSkillInner (name, fn, verify) {
   }
   // TASK_COMMIT_V1:完成清承諾;未完成(中斷/政策延後/有部分增量/已達最小執行)保留待恢復,上限3次,達上限明確放棄
   if (taskCommit && taskCommit.id === name) {
-    if (gen !== taskGeneration) { clearPendingCommit(name); saveMemory(); log('[狀態變化] 任務', name, '因狀態變化中斷,不保留待恢復,依新狀態重排') } // STATE_CHANGE_RESET_V1
-    else if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
+    if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
     else if (taskCommit.attempt < COMMIT_MAX_ATTEMPTS || policyCancelled) { // TASK_COMMIT_V11; audit1625夜間+audit1025白天環境缺料政策取消皆不耗attempt(舊版白天無羊/無動物仍推到3/3+快失敗熔斷)
       // audit1925: policy_deferred resumeAfter 30s (1855 fix)
       const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Date.now() /* NO_THRESHOLD 重試冷卻刪除 */, at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
@@ -2178,7 +2141,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, stateChange: memory.lastStateChange || null, // BOLD_PROGRESS_V1 STATE_CHANGE_RESET_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, deathCost: deathCost(), emptyNightContinue: nightEmptyContinue(), boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -2976,10 +2939,30 @@ function digBlock (block, toolNames = [], opts = {}) {
   return p
 }
 
+// WATER_DIG_LOCK_V1 (2026-12-15 使用者:水中浮沉變化同時挖掘方塊要注意是否持續在目標上)
+// 根因:mineflayer bot.dig 只在開始時 lookAt 一次,之後計時等待;浮沉讓眼高上下變化、
+// yaw/pitch 固定,準星漂離目標方塊,伺服器還原/Block not in view,挖掘進度歸零重來。
+// 修復:挖掘全程每100ms鎖定目標(準星raycast驗證+漂移重瞄成功瞄準點),浮沉補償
+// (眼沉水/下沉按跳上浮,快速上升且眼出水放跳減小浮沉幅度),進度追蹤,中斷同目標續挖。
+function waterDigLockDecision (i = {}) { // 純函式供模擬測試
+  const onTarget = !!i.cursorOnTarget
+  const drift = Math.abs(i.angularDrift ?? 0)
+  const reaim = !onTarget || drift > 0.03
+  let jump = null
+  if (i.inWater) {
+    if (i.eyeInWater || (i.vy ?? 0) < -0.02) jump = true // 眼沉水或下沉:上浮
+    else if ((i.vy ?? 0) > 0.12) jump = false // 快速上升且眼出水:放跳減浮沉幅度
+    else jump = true // 浮面維持
+  }
+  const progress = i.digMs > 0 ? Math.min(1, Math.max(0, (i.elapsedMs ?? 0) / i.digMs)) : 0
+  return { reaim, jump, onTarget, progress }
+}
+
 async function digBlockInner (block, toolNames = [], opts = {}) {
   digBlockInner._clears = 0
   let targetPos = block.position.clone()
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  const maxAttempts = opts.keepJump ? 6 : 3 // WATER_DIG_LOCK_V1:水中浮沉中斷同目標續挖次數放寬(氧氣中止仍保命)
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let fresh = bot.blockAt(targetPos)
     if (!fresh || fresh.name === 'air' || fresh.name === 'cave_air') return true
     const eye = bot.entity.position.offset(0, 1.62, 0)
@@ -3019,17 +3002,18 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
       targetPos.offset(0.5 + Math.sign(toBot.x) * 0.5, 0.75, 0.5 + Math.sign(toBot.z) * 0.5),
       targetPos.offset(0.5 + Math.sign(toBot.x) * 0.5, 0.25, 0.5 + Math.sign(toBot.z) * 0.5)] // 審計2155:先瞄上緣避免準星落到樹幹前草方塊(-23,80,907連9次)
     let cursor = null
+    let lockedAim = targetPos.offset(0.5, 0.5, 0.5) // WATER_DIG_LOCK_V1:鎖定成功瞄準點,浮沉時持續重瞄此點
     for (const aim of aimPoints) {
       await lookAtSmooth(aim)
       cursor = cursorBlock()
-      if (cursor && cursor.position.equals(targetPos)) break
+      if (cursor && cursor.position.equals(targetPos)) { lockedAim = aim; break }
       // 平滑轉頭未到位(移動中/量化誤差)時強制精確 lookAt 再驗一次
       busyLooking = true
       try { await bot.lookAt(aim) } catch {}
       busyLooking = false
       await sleep(80)
       cursor = cursorBlock()
-      if (cursor && cursor.position.equals(targetPos)) break
+      if (cursor && cursor.position.equals(targetPos)) { lockedAim = aim; break }
     }
     // 審計2225:擋路樹葉先挖清視線;審計2255:mineStone stone(-2,66,826)被grass_block(-3,67,825)擋準星連3輪x3次未對準21s失敗,craftChain連帶0s失敗熔斷。推廣至軟方塊擋路先清(上限3次,不挖腳下支撐格,不可遞迴digBlock會死鎖)
     const SOFT_OCCLUDERS = ['grass_block', 'dirt', 'coarse_dirt', 'rooted_dirt', 'sand', 'red_sand', 'gravel', 'clay', 'snow_block', 'moss_block', 'mud']
@@ -3050,7 +3034,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     }
     if (!cursor || !cursor.position.equals(targetPos)) {
       log('[挖掘視線未對準]', fresh.name, 'at', targetPos.toString(), '準星=', cursor ? `${cursor.name} ${cursor.position}` : '無', `第${attempt}次`)
-      if (attempt < 3) { await gotoNear(targetPos, 1, 10000, toolNames); continue }
+      if (attempt < maxAttempts) { await gotoNear(targetPos, 1, 10000, toolNames); continue }
       return false
     }
     busyLooking = true
@@ -3062,8 +3046,31 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     let hostileAbort = false // audit1455
     let oxygenAbort = false // audit1525死亡#71:水中挖掘氧氣<=6中止,不續挖到溺死
     if (opts.keepJump && digMs > 6000) { const _h0 = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h0) { log('[挖掘中止] 水中慢挖預估', Math.round(digMs / 1000), 's>6s且敵對', _h0.name, bot.entity.position.distanceTo(_h0.position).toFixed(1), '格<=8,不續挖改游泳/封隔', fresh.name); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } }
+    // WATER_DIG_LOCK_V1:挖掘全程鎖定目標,浮沉不漂移
+    const digStartedAt = Date.now()
+    let digLockCorrections = 0; let digLockDrifts = 0; let digLockLastLog = 0
+    const digLock = (opts.keepJump || physicallyInWater()) ? setInterval(() => {
+      try {
+        if (!bot.entity || bot.health <= 0) return
+        const cur = cursorBlock()
+        const onTarget = !!(cur && cur.position.equals(targetPos))
+        const want = yawPitchTo(lockedAim)
+        const drift = Math.hypot(wrapAngle(want.yaw - bot.entity.yaw), want.pitch - bot.entity.pitch)
+        const dec = waterDigLockDecision({ cursorOnTarget: onTarget, angularDrift: drift, inWater: physicallyInWater(), eyeInWater: eyeInWater(), vy: bot.entity.velocity?.y ?? 0, elapsedMs: Date.now() - digStartedAt, digMs })
+        if (dec.jump !== null) { try { bot.setControlState('jump', dec.jump) } catch {} } // 浮沉補償
+        if (bot.museDigging) bot.museDigging.progress = dec.progress
+        if (dec.reaim) {
+          if (!onTarget) digLockDrifts++
+          digLockCorrections++
+          busyLooking = true
+          Promise.resolve(bot.look(want.yaw, want.pitch, false)).catch(() => {}).finally(() => { busyLooking = false }) // 精確角度重瞄,不用force lookAt(同步卡死守衛)
+          if (Date.now() - digLockLastLog > 2000) { digLockLastLog = Date.now(); log('[水中挖掘鎖定]', fresh.name, '浮沉漂移重瞄 準星=', cur ? `${cur.name} ${cur.position}` : '無', 'drift=', drift.toFixed(3), '進度=', Math.round(dec.progress * 100) + '%', '修正=', digLockCorrections, '漂移=', digLockDrifts) }
+        }
+      } catch {}
+    }, 100) : null
+    const clearDigTimers = () => { clearInterval(digVigilance); if (digLock) clearInterval(digLock) }
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
-      if (opts.keepJump) { try { bot.setControlState('jump', true) } catch {} }
+      if (opts.keepJump && !digLock) { try { bot.setControlState('jump', true) } catch {} } // 有鎖定迴圈時跳躍由浮沉補償控制,不每500ms強制按跳加大浮沉
       if (opts.keepJump && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6) { oxygenAbort = true; log('[挖掘警戒] 水中挖掘氧氣<=6 oxygen=', bot.oxygenLevel, '中止挖掘改上浮/橫游', fresh.name); try { bot.stopDigging() } catch {} }
       try {
         const h = typeof nearestHostile === 'function' ? nearestHostile(8) : null
@@ -3082,7 +3089,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     // 逾時依 bot.digTime(硬度/工具/頭沉水/離地倍率)估算,不封短頂;逾時先不中止進行中的dig,續等同一挖掘完成。
     const digTimeoutMs = Math.min(300000, Math.max(8000, digMs * 1.6 + 4000))
     if (digMs > 8000) log('[挖掘估時]', fresh.name, 'digMs=', Math.round(digMs), 'timeoutMs=', Math.round(digTimeoutMs), 'held=', bot.heldItem?.name || '空手', 'eyeWater=', eyeInWater(), 'onGround=', bot.entity.onGround)
-    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); clearInterval(digVigilance); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // NO_BLOCK_V2: leaked vigilance interval + handUseBusy blocked all later digging/craft/eat // audit1155
+    if (opts.keepJump && digMs > 60000) { log('[挖掘中止] 水中自救挖掘預估', Math.round(digMs / 1000), 's>60s,換策略不卡死', fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // NO_BLOCK_V2: leaked vigilance interval + handUseBusy blocked all later digging/craft/eat // audit1155
     const digPromise = bot.dig(fresh, true, 'raycast')
     try {
       try {
@@ -3093,30 +3100,30 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
         await withTimeout(digPromise, Math.max(30000, digMs), `挖掘續等 ${fresh.name}`)
       }
     } catch (e) {
-      if (hostileAbort || oxygenAbort || bot.health <= 0) { log('[挖掘中止] 敵對/低氧/死亡中止不續挖同一目標', fresh.name, 'hp=', bot.health); clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; return false } // audit1455
-      log('[挖掘中斷]', fresh.name, 'at', targetPos.toString(), e.message, `第${attempt}次，續挖同一目標`)
+      if (hostileAbort || oxygenAbort || bot.health <= 0) { log('[挖掘中止] 敵對/低氧/死亡中止不續挖同一目標', fresh.name, 'hp=', bot.health); clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; return false } // audit1455
+      log('[挖掘中斷]', fresh.name, 'at', targetPos.toString(), e.message, `第${attempt}次進度約${Math.round(Math.min(1,(Date.now()-digStartedAt)/digMs)*100)}%鎖定修正${digLockCorrections}次，續挖同一目標`)
       try { bot.stopDigging() } catch {}
-      clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''
+      clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''
       busyLooking = false; bot.museDigging = bot.duetDigging = null
       // 審計0155:Block not in view 原地 250ms 連重試3次同秒全敗(17:56 oak_log);換站位貼近再續挖
-      if (/not in view/i.test(e.message) && attempt < 3) await gotoNear(targetPos, 1, 8000, toolNames)
+      if (/not in view/i.test(e.message) && attempt < maxAttempts) await gotoNear(targetPos, 1, 8000, toolNames)
       await sleep(400)
       continue
     }
-    clearInterval(digVigilance); if (handUseBusy === 'dig') handUseBusy = ''
+    clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''
     busyLooking = false; bot.museDigging = bot.duetDigging = null
     // 等伺服器同步：方塊真的消失才算挖完；被還原就原地續挖，不回報假成功
     await sleep(400)
     const after = bot.blockAt(targetPos)
     if (!after || after.name === 'air' || after.name === 'cave_air' || after.name === 'water') {
-      log('[挖掘]', fresh.name, 'at', targetPos.toString(), attempt > 1 ? `(續挖第${attempt}次完成)` : '')
+      log('[挖掘]', fresh.name, 'at', targetPos.toString(), attempt > 1 ? `(續挖第${attempt}次完成)` : '', digLockCorrections ? `水中鎖定修正${digLockCorrections}次漂移${digLockDrifts}次` : '')
       return true
     }
     memory.metrics.digRestored = (memory.metrics.digRestored || 0) + 1
     log('[挖掘被還原]', fresh.name, 'at', targetPos.toString(), '伺服器仍為', after.name, `第${attempt}次，續挖同一目標`)
     await sleep(250)
   }
-  log('[挖掘失敗]', block.name, 'at', targetPos.toString(), '續挖3次仍未消失，換目標')
+  log('[挖掘失敗]', block.name, 'at', targetPos.toString(), `續挖${maxAttempts}次仍未消失，換目標`)
   return false
 }
 
@@ -5127,7 +5134,7 @@ function combatSnapshot () {
     weaponName: ['diamond_sword', 'iron_sword', 'stone_sword', 'iron_axe', 'stone_axe', 'wooden_sword', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'].find(n => has(n)) || null,
     weaponDps: has('diamond_sword') ? 7 : has('iron_sword') ? 6 : has('stone_axe') || has('iron_axe') ? 6.5 : has('stone_sword') ? 5 : has('wooden_sword') || has('wooden_axe') ? 4 : has('iron_pickaxe') ? 4 : has('stone_pickaxe') ? 3.5 : has('wooden_pickaxe') ? 2.5 : 1,
     cooked: (() => { try { return foodReserve().carryCooked } catch { return 0 } })(),
-    nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), // audit0325死亡#57:mustShelter含白天hostileClose,白天骷髏/殭屍被判夜間暴露挖洞封閉,封好又天亮脫困,骷髏5.5格射死;白天只掩體/墊高/拉距逃跑
+    nightExposed: (() => { if (nightEmptyContinue()) return false; const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), deathCostLow: nightEmptyContinue(), // NIGHT_EMPTY_CONTINUE_V1 // audit0325死亡#57:mustShelter含白天hostileClose,白天骷髏/殭屍被判夜間暴露挖洞封閉,封好又天亮脫困,骷髏5.5格射死;白天只掩體/墊高/拉距逃跑
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
     hostiles: hostilesWithin(24).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y }))
   }
@@ -5169,12 +5176,12 @@ async function fleeOrFight () {
   const pp = bot.entity.position.floored()
   let solidSides = 0
   for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) { const b = bot.blockAt(pp.offset(dx,0,dz)); const b2 = bot.blockAt(pp.offset(dx,1,dz)); if (b && b.boundingBox === 'block' && b2 && b2.boundingBox === 'block') solidSides++ }
-  if (solidSides >= 3 && !hClose) { // 審計0825:洞內被骷髏3.1格隔開口射擊hp20->2.7,舊版判封閉不逃不封繼續挖礦等死;看得見敵對先立掩體封牆
+  if (solidSides >= 3 && !hClose && !nightEmptyContinue()) { // NIGHT_EMPTY_CONTINUE_V1:空背包不封牆,脫困續採集 // 審計0825:洞內被骷髏3.1格隔開口射擊hp20->2.7,舊版判封閉不逃不封繼續挖礦等死;看得見敵對先立掩體封牆
     const _recentDmg = Date.now() - (globalThis.__lastDamageAt || 0) < 12000 // audit0625死亡#61:封閉3面+1面缺口,骷髏7.7格射入hp16.5->0,canSeeEntity=false使舊版回false原地吃腐肉;剛受傷=射線存在,必封牆
     const hv = nearestHostile(_recentDmg ? 16 : 8); let vis = false; try { vis = hv && bot.canSeeEntity(hv) } catch {}
     if (hv) { const _hd = bot.entity.position.distanceTo(hv.position); if (!vis && _hd > 3 && !_recentDmg) { if (isNight()) sheltered = true; return false } if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000 && (globalThis.__lastDamageAt || 0) <= (globalThis.__shelterBarrierAt || 0)) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[庇護被射擊/貼近]', 'vis=', vis, hv.name, _hd.toFixed(1), '格,立掩體封牆不繼續挖礦 hp=', bot.health.toFixed(1), 'recentDmg=', _recentDmg); await placeBarrierToward(hv); await sealShelter(); await sleep(1000); return true } // audit0525:vis=false creeper7.8格隔牆仍觸發緊迴圈;不可見>3格且未受傷才不觸發,受傷後冷卻不擋重封
     if (isNight()) sheltered = true; return false }
-  if (sheltered && !hClose) { const hv2 = nearestHostile(8); if (hv2) { if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[庇護貼近] 敵對', hv2.name, bot.entity.position.distanceTo(hv2.position).toFixed(1), '格,封牆不空等'); await placeBarrierToward(hv2); await sealShelter(); await sleep(1000); return true } return false } // audit0355死亡#58:封閉內敵2格回false不封牆被殭屍貼身打死
+  if (sheltered && !hClose && !nightEmptyContinue()) { const hv2 = nearestHostile(8); if (hv2) { if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[庇護貼近] 敵對', hv2.name, bot.entity.position.distanceTo(hv2.position).toFixed(1), '格,封牆不空等'); await placeBarrierToward(hv2); await sealShelter(); await sleep(1000); return true } return false } // audit0355死亡#58:封閉內敵2格回false不封牆被殭屍貼身打死
   if (sheltered && hClose) { log('[庇護被突破]', hClose.name, '貼身，轉入戰鬥/逃跑'); sheltered = false }
   // 審計0835:封閉庇護內敵對貼身(00:33 zombie0.4格5怪)之字逃跑移動0格連環重試至死;先往下挖一格脫離同格再封頂,挖不了才走原逃跑
   if (solidSides >= 3 && hClose) {
@@ -5268,6 +5275,41 @@ async function fleeOrFight () {
 // Java 1.21.4 地表敵對首刷:晴 tod13188、雨12969、雷雨12648;末刷晴22812、雨23031、雷雨23352。
 // 地下/陰影:方塊光=0 且內部光<=7 即刷怪風險(白天洞穴照常),火把方塊光>0 使腳下不刷。
 // 黃昏光照安全可續作,只依回床/庇護距離+封洞時間預留 lead;附近敵對/低血提前。
+// NIGHT_EMPTY_CONTINUE_V1 (2026-12-15 使用者:什麼物資都沒有不用特地躲黑夜)
+// 死亡成本判斷:空背包/只有廉價雜物時死亡幾乎不損失、重生還滿血滿飽,
+// 夜晚封洞耗整夜的機會成本遠高於死亡;有工具/食物/礦/裝備才值得保命封洞。
+// 分數是 agent 判斷依據(可解釋),不是技能門檻:低成本=夜間續採集推進。
+function deathCostDecision (items = [], xpLevel = 0) {
+  let score = Math.max(0, xpLevel) * 0.8
+  const valuable = []
+  for (const it of items || []) {
+    const name = String(it.name || it); const count = Math.max(1, it.count || 1)
+    let v = 0.15 // 泥土/沙礫/種子/樹苗等廉價雜物
+    if (/^(diamond|netherite)_/.test(name) || ['diamond','netherite_ingot','netherite_scrap','ancient_debris','elytra','totem_of_undying','enchanted_golden_apple'].includes(name)) v = 30
+    else if (/^(iron|golden|chainmail)_.*(sword|axe|pickaxe|shovel|hoe|helmet|chestplate|leggings|boots)$/.test(name) || ['shield','bucket','water_bucket','lava_bucket','bow','crossbow','fishing_rod','saddle','name_tag'].includes(name)) v = 10
+    else if (['iron_ingot','raw_iron','gold_ingot','raw_gold','copper_ingot','emerald','lapis_lazuli','redstone','blaze_rod','ender_pearl','obsidian'].includes(name)) v = 6
+    else if (name.endsWith('_bed')) v = 8
+    else if (/^stone_.*(sword|axe|pickaxe|shovel|hoe)$/.test(name) || ['crafting_table','furnace','chest','blast_furnace','smoker','anvil','enchanting_table'].includes(name)) v = 4
+    else if (/^(cooked_|baked_)/.test(name) || ['bread','apple','golden_carrot','pumpkin_pie','mushroom_stew'].includes(name)) v = 3
+    else if (/^wooden_.*(sword|axe|pickaxe|shovel|hoe)$/.test(name) || /^leather_/.test(name)) v = 1.5
+    else if (['beef','porkchop','mutton','chicken','rabbit','cod','salmon','carrot','potato','beetroot','sweet_berries','melon_slice','cookie'].includes(name)) v = 1.2
+    else if (name.endsWith('_log') || name.endsWith('_stem')) v = 0.8
+    else if (['coal','charcoal','flint','string','bone','gunpowder','wheat','sugar_cane','leather','wool'].includes(name) || name.endsWith('_wool')) v = 0.6
+    else if (name.endsWith('_planks') || ['cobblestone','cobbled_deepslate','stone','torch','stick','glass','brick'].includes(name)) v = 0.25
+    score += v * count
+    if (v >= 3) valuable.push(name + 'x' + count)
+  }
+  score = +score.toFixed(2)
+  return { score, low: score < 4, valuable, reason: score < 4 ? '空背包/無貴重物資,死亡成本低,夜間續採集不封洞耗夜' : '身上有物資(' + (valuable.join(',') || '累積材料') + '),夜間保命/封洞值得' }
+}
+function deathCost () {
+  try {
+    const items = [...inv()]
+    for (const slot of [5, 6, 7, 8, 45]) { const it = bot.inventory.slots[slot]; if (it && !items.includes(it)) items.push(it) }
+    return deathCostDecision(items, bot.experience?.level || 0)
+  } catch { return { score: 99, low: false, valuable: [], reason: '背包讀取失敗,保守保命' } }
+}
+function nightEmptyContinue () { return deathCost().low } // NIGHT_EMPTY_CONTINUE_V1
 function nightRiskCalc (input = {}) {
   const tod = input.tod ?? 6000
   const weather = input.weather || 'clear'
@@ -5315,7 +5357,7 @@ function nightRiskCalc (input = {}) {
     surfaceShelterDue, shelterDue, enclosed, mustShelter, canWork: !mustShelter && !hostileClose, level }
 }
 function duskShelterHold () { // audit1625死亡#44:封洞成功後距刷怪33s(lead30s)被escapeIfEnclosed挖出地表,9s脫困+重封失敗落水溺屍死;黃昏距刷怪<lead+120s封閉=庇護不挖出
-  try { const r = nightRisk(); return r.surfaceSpawn || r.leadWindow || (r.tod > 9000 && r.tod < r.spawnStart && r.secondsToSpawn < r.leadSeconds + 120) } catch { return false } // NATIVE_SOAK:白天hostileClose不hold庇護
+  try { if (nightEmptyContinue()) return false; const r = nightRisk(); return r.surfaceSpawn || r.leadWindow || (r.tod > 9000 && r.tod < r.spawnStart && r.secondsToSpawn < r.leadSeconds + 120) } catch { return false } // NATIVE_SOAK:白天hostileClose不hold庇護
 }
 function nightRisk () {
   const tod = bot.time ? bot.time.timeOfDay : 6000
@@ -5336,7 +5378,10 @@ function nightRisk () {
   try { const h = nearestHostile(32); if (h) hostileDist = +bot.entity.position.distanceTo(h.position).toFixed(1) } catch {}
   let enclosed = false; try { enclosed = isEnclosedNow() } catch {}
   const hasBlocks = countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0
-  return { ...nightRiskCalc({ tod, weather, skyLight, blockLight, enclosed, hostileDist, shelterDist, hp: bot.health, hasBlocks, y: bot.entity.position.y }), hostileDist }
+  const _r = nightRiskCalc({ tod, weather, skyLight, blockLight, enclosed, hostileDist, shelterDist, hp: bot.health, hasBlocks, y: bot.entity.position.y })
+  const _dc = deathCost() // NIGHT_EMPTY_CONTINUE_V1:無物資不mustShelter,夜間續採集
+  if (_dc.low) { _r.mustShelter = false; _r.canWork = true }
+  return { ..._r, hostileDist, deathCost: _dc, emptyNightContinue: _dc.low }
 }
 function logNightRisk (r = nightRisk()) { // audit-1755: NO_THRESHOLD部署誤刪定義,呼叫端(snapshot/shelterForNight/mainLoop)仍在,恢復
   if (globalThis.__nightRiskLevel === r.level) return r
@@ -5404,7 +5449,7 @@ async function nightRoutine () {
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if (needsStorage()) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
     if (!ironGearDone() && ['stone_pickaxe','iron_pickaxe','diamond_pickaxe'].some(n => has(n))) return await runSkill('mineIron', () => mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', count('raw_iron') + 6), () => count('raw_iron') + count('iron_ingot') > 0) // audit1855d:舊呼叫未定義mineIron()夜間連續熔斷18次;無鎬不排挖鐵
-    if (isEnclosedNow()) { await shelterForNight(); return true } // audit1855d:封閉庇護內不夜行collectFood對牆goto
+    if (isEnclosedNow() && !nightEmptyContinue()) { await shelterForNight(); return true } // audit1855d NIGHT_EMPTY_CONTINUE_V1:空背包脫困續採集:封閉庇護內不夜行collectFood對牆goto
     return await runSkill('collectFood', () => collectFood(), () => countAny(COOKED_FOODS) > 0) // BOLD
   }
   if (nc.tier === 2) {
@@ -5420,6 +5465,7 @@ async function nightRoutine () {
 }
 
 async function nightWork () {
+  if (nightEmptyContinue()) { sheltered = false; setGoal('夜間空背包續採集推進'); if (isEnclosedNow()) await escapeIfEnclosed(); return } // NIGHT_EMPTY_CONTINUE_V1:無鎬無物資不封洞等天亮
   // 審計0825 P0:sheltered旗標過期未複檢,(17,71,859)僅2面牆未封閉仍進nightWork乾等9s/輪,骷髏射擊+蜘蛛闖入夜間逃跑連死#23-27;未封閉先封洞不乾等
   if (isNight() && !isEnclosedNow()) { log('[夜間工作] 未封閉(sheltered旗標=', sheltered, ')先挖洞封閉不乾等', posStr()); sheltered = false; await digInNow('nightWork未封閉'); return }
   // 高手夜間行動：不靜止等待。庇護所內合成/冶煉/整理/往下挖礦，HUD 顯示距天亮
@@ -5746,6 +5792,13 @@ async function emergencyHole () {
   return sheltered
 }
 async function shelterForNight () {
+  if (nightEmptyContinue()) { // NIGHT_EMPTY_CONTINUE_V1
+    sheltered = false; bot.museSheltered = false
+    if (Date.now() - (globalThis.__emptyNightLogAt || 0) > 60000) { globalThis.__emptyNightLogAt = Date.now(); log('[夜間空背包]', deathCost().reason, '不封洞,脫困續採集', posStr()) }
+    setGoal('夜間空背包續採集推進')
+    if (isEnclosedNow()) await escapeIfEnclosed()
+    return
+  }
   { const _r = logNightRisk()
     if (!_r.shelterDue) log('[庇護判斷] NO_THRESHOLD agent 決定封洞,距刷怪秒=', _r.secondsToSpawn)
     if (_r.level === 'return') log('[回庇護預留] tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn, '預留秒=', _r.leadSeconds, '庇護距=', _r.shelterDist, '開始封洞/回庇護')
@@ -6676,7 +6729,7 @@ async function mainLoop () {
       { const _now = Date.now(); const _gap = _now - (globalThis.__mainIterAt || 0); if (_gap < 120) await sleep(120 - _gap); globalThis.__mainIterAt = Date.now() } // audit0725 P0:任何瞬間continue路徑不得緊迴圈餓死event loop(digInBusy死鎖)
       if (bot.health <= 0) { await sleep(3000); continue }
       if (globalThis.__externalTaskPending || (EMBEDDED && globalThis.__museActionDepth > 0 && !currentSkill)) { await sleep(400); continue } // NO_BLOCK_V1: 外部ActionManager action執行中,autopilot直呼digIn/escapeWater也不得平行
-      if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && !globalThis.__digInBusy && !globalThis.__reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[啟動危險] 重啟後敵對/低血/夜間暴露先封洞,不跑規劃任務 hp=', bot.health, '敵對=', _h ? _h.name : '無') } await runSurvival('digIn', () => digInNow('啟動危險先封洞')); await sleep(300); continue } }
+      if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && !nightEmptyContinue() && !globalThis.__digInBusy && !globalThis.__reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[啟動危險] 重啟後敵對/低血/夜間暴露先封洞,不跑規劃任務 hp=', bot.health, '敵對=', _h ? _h.name : '無') } await runSurvival('digIn', () => digInNow('啟動危險先封洞')); await sleep(300); continue } }
       if (waterReflexBusy || reflexBusy) { await sleep(500); continue } // 自救/戰鬥反射進行中,主迴圈不搶控制(審計0225死亡#15:避開溺屍後mineCoal立刻覆蓋逃跑)
       if (reflexPending) { const _rp = reflexPending; reflexPending = null; if (nearestHostile(16)) { log('[事件匯流排] 任務邊界重觸發pending反射', _rp); requestReflex(_rp); await sleep(300); continue } } // ARBITER_V1: pending was cleared without acting
       if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) { await runSurvival('escapeWater', () => escapeWater()); continue } // 溺斃修復:主迴圈亦先自救
@@ -6701,7 +6754,7 @@ async function mainLoop () {
       if (!EMBEDDED && await runPlannerQueue()) continue // NATIVE: plan queue via ActionManager
       // 戰鬥v3:低血無食物時只找食物,不砍樹挖石耗血(hp4.7探索/採集持續掉血缺口)
       if (outdoorWorkOk() && bot.health <= 8 && bot.food < 18 && countAny(FOODS) === 0 && !nearestHostile(16)) { // BOLD 低血只找食物10->8
-        if (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180)) { if (isEnclosedNow()) { setGoal('夜晚低血庇護等待天亮') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleepUnlessReseal(10000); continue } log('[戰鬥v3] 低血無食物且黃昏,封洞過夜不空轉 hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[戰鬥v3] sealShelter連續失敗', globalThis.__duskSealFails, '次(屋頂無參考面),升級shelterForNight挖洞/建庇護不原地暴露'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
+        if (!nightEmptyContinue() && (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180))) { if (isEnclosedNow()) { setGoal('夜晚低血庇護等待天亮') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleepUnlessReseal(10000); continue } log('[戰鬥v3] 低血無食物且黃昏,封洞過夜不空轉 hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[戰鬥v3] sealShelter連續失敗', globalThis.__duskSealFails, '次(屋頂無參考面),升級shelterForNight挖洞/建庇護不原地暴露'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
         log('[戰鬥v3] 低血無食物,專找食物 hp=', bot.health.toFixed(1), 'food=', bot.food)
         const bf = countAny(FOODS)
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)
@@ -6727,7 +6780,7 @@ async function mainLoop () {
         saveMemory()
       }
       // 夜晚政策：有床先睡;無床黃昏光照安全續作,刷怪/預留後依tier基地工作/有限夜行/封洞
-      if (isNight() && (nightCapability().bedReachable || nightRisk().shelterDue)) {
+      if (isNight() && (nightCapability().bedReachable || nightRisk().shelterDue) && !nightEmptyContinue()) { // NIGHT_EMPTY_CONTINUE_V1:空背包跳過夜間庇護,落入採集/合成主線
         if (!bot.isSleeping && !sleepTriedTonight && (inv().some(i => i.name.endsWith('_bed')) || memory.bed)) {
           sleepTriedTonight = true
           if (await runSurvival('sleep', () => placeBedAndSleep())) { // INTENT_V1/B2
@@ -6746,9 +6799,9 @@ async function mainLoop () {
         await runSkill('organizeInventory', () => organizeInventory(), () => hotbarOk())
       }
       // 審計0555:黃昏 tod>9500 已封洞,escapeIfEnclosed/坑底脫困不得拆庇護(unstuckMove 內亦有守衛)
-      if (!(nightRisk().surfaceSpawn || nightRisk().leadWindow)) await runSurvival('escapeEnclosed', () => escapeIfEnclosed()) // NATIVE_SOAK天亮脫困
+      if (nightEmptyContinue() || !(nightRisk().surfaceSpawn || nightRisk().leadWindow)) await runSurvival('escapeEnclosed', () => escapeIfEnclosed()) // NATIVE_SOAK天亮脫困 NIGHT_EMPTY_CONTINUE_V1:空背包夜間也脫困
       // 坑底/豎井脫困：白天四周封閉（不限高度）就挖路回地表
-      if (!(nightRisk().surfaceSpawn || nightRisk().leadWindow)) {
+      if (nightEmptyContinue() || !(nightRisk().surfaceSpawn || nightRisk().leadWindow)) {
         const pp = bot.entity.position.floored()
         let solid = 0
         for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) { const b = bot.blockAt(pp.offset(dx,0,dz)); const b2 = bot.blockAt(pp.offset(dx,1,dz)); if (b && b.boundingBox === 'block' && b2 && b2.boundingBox === 'block') solid++ }
@@ -6994,8 +7047,9 @@ if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn',
 bot.on('death', () => {
   const _isStrategy = !!(memory.strategyDeath && memory.strategyDeath.pending && Date.now() - (memory.strategyDeath.lastAtMs || 0) < 5 * 60 * 1000)
   memory.metrics.deaths++; if (_isStrategy) { memory.metrics.strategyDeaths = (memory.metrics.strategyDeaths || 0) + 1; memory.strategyDeath.pending = false; memory.strategyDeath.retrievePending = !!memory.strategyDeath.deposited; recordEvent('strategy_death', { goal: '策略死亡重置(存箱完成換滿血)', pos: posStr() }, true); log('[strategy_death] 策略死亡完成,與意外死亡分開統計 strategyDeaths=', memory.metrics.strategyDeaths, '總死亡=', memory.metrics.deaths) } writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
-  globalThis.__deathAt = Date.now(); _skillBreaker.reset()
-  onStateChange('death', _isStrategy ? '策略死亡' : '意外死亡', { deferQueue: true, goal: '死亡重生中,依新狀態重新規劃', force: true }) // STATE_CHANGE_RESET_V1:清佇列/承諾/planner,goal立即切換
+  taskGeneration++; globalThis.__deathAt = Date.now(); _skillBreaker.reset()
+  try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {} // 審計0225:死亡立即停舊任務移動/挖掘
+  taskQueue = []; queuePreview = ''
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
   try { if (bot.entity) aw().recordDeath(_awPos(), String(currentGoal || '')) } catch {} // AWARENESS_V1: death spot becomes a 24h hazard for direction choice
   memory.lessons = memory.lessons || []
@@ -7008,7 +7062,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[死亡重置] 任務失敗計數與熔斷已清,重生後可立即 recovery')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } stateLog('respawn') }) // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return
@@ -7051,23 +7105,6 @@ setInterval(() => {
     process.exit(1)
   }
 }, 5000)
-// STATE_CHANGE_RESET_V1 watcher:傳送(座標跳變)/維度漂移/裝備全失(活著背包被清空)立即重排
-{ let _scPos = null; let _scGear = 0; let _scItems = 0
-  setInterval(() => {
-    try {
-      if (!started || !bot.entity || bot.health <= 0) { _scPos = null; return }
-      const p = bot.entity.position
-      const dim = bot.game ? bot.game.dimension : null
-      if (globalThis.__lastDimension && dim && dim !== globalThis.__lastDimension) { globalThis.__lastDimension = dim; onStateChange('dimension', '維度變化→' + dim); _scPos = p.clone(); return }
-      globalThis.__lastDimension = dim
-      if (_scPos && !bot.vehicle && p.distanceTo(_scPos) > 64) { log('[狀態變化] 座標跳變', Math.round(p.distanceTo(_scPos)), '格,判定傳送'); onStateChange('teleport', '座標跳變' + Math.round(p.distanceTo(_scPos)) + '格'); _scPos = p.clone(); return }
-      _scPos = p.clone()
-      const gear = inv().filter(i => /_(pickaxe|sword|axe)$/.test(i.name) || i.name === 'shield').length
-      const items = inv().reduce((a, i) => a + i.count, 0)
-      if (_scGear >= 2 && gear === 0 && _scItems >= 10 && items <= 2 && Date.now() - (globalThis.__deathAt || 0) > 10000) { onStateChange('gear_lost', '裝備全失 gear ' + _scGear + '→0 items ' + _scItems + '→' + items) }
-      _scGear = gear; _scItems = items
-    } catch {}
-  }, 1000) }
 bot.on('kicked', r => { recordEvent('kicked', { reason: String(r).slice(0, 120) }, true); log('被踢出：', r) })
 bot.on('error', e => log('錯誤：', e.message))
 bot.on('end', () => { log('連線結束，交給 systemd 重啟'); process.exit(1) })
