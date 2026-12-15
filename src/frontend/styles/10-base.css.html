@@ -98,7 +98,7 @@
       #inv-arrow { font-size: 26px; color: #8b8b8b; }
       .inv-grid { display: grid; grid-template-columns: repeat(9, var(--inv-slot)); gap: 2px; }
       #inv-main { margin-bottom: 8px; }
-      .inv-slot { width: var(--inv-slot); height: var(--inv-slot); touch-action: manipulation; background: #8b8b8b; border: 2px solid; border-color: #373737 #fff #fff #373737; box-sizing: border-box; position: relative; }
+      .inv-slot { width: var(--inv-slot); height: var(--inv-slot); touch-action: manipulation; background: #8b8b8b; border: 2px solid; border-color: #373737 #fff #fff #373737; box-sizing: border-box; position: relative; overflow: hidden; }
       .inv-slot:hover { background: #a8a8a8; }
       .inv-slot img { width: calc(var(--inv-slot) - 8px); height: calc(var(--inv-slot) - 8px); margin: 2px; image-rendering: pixelated; pointer-events: none; }
       .inv-slot img.shield-icon { width: auto; height: calc(var(--inv-slot) - 4px); margin: 0 auto; }

@@ -1,9 +1,30 @@
       // 背包介面：按 E 開關，每位觀眾本機狀態，不影響 bot 與他人
+      // INV_SLOTS_FALLBACK_V1: status 無 slots[46] 時（viewer 舊版只送 hotbar+inventory 彙總）
+      // 由 hotbar/offhand/inventory 合成顯示用 slots，E 背包不再全空；有真 slots 時優先用真值
       let invOpen = false; let lastSlots = null; let lastInvKey = ''
+      function synthSlots (s) {
+        if (Array.isArray(s.slots) && s.slots.length >= 46) return s.slots
+        const slots = Array(46).fill(null)
+        const hot = s.hotbar || []
+        hot.forEach((it, i) => { if (it) slots[36 + i] = it })
+        if (s.offhand && s.offhand.item) slots[45] = { name: s.offhand.item, count: s.offhand.count || 1 }
+        const used = {}
+        slots.forEach(it => { if (it) used[it.name] = (used[it.name] || 0) + (it.count || 1) })
+        let next = 9
+        for (const [name, total] of Object.entries(s.inventory || {})) {
+          let remain = total - (used[name] || 0)
+          while (remain > 0 && next < 36) {
+            const n = Math.min(64, remain)
+            slots[next++] = { name, count: n }
+            remain -= n
+          }
+        }
+        return slots
+      }
       function invSlotEl (it) {
         const d = document.createElement('div'); d.className = 'inv-slot'
         if (it) {
-          const img = document.createElement('img'); img.alt = it.name; attachIcon(img, it.name)
+          const img = document.createElement('img'); img.alt = ''; attachIcon(img, it.name)
           d.appendChild(img)
           if (it.count > 1) { const c = document.createElement('span'); c.className = 'count'; c.textContent = it.count; d.appendChild(c) }
           if (it.maxDurability && it.durabilityUsed > 0) {
@@ -64,5 +85,5 @@
       document.getElementById('inv-close').addEventListener('click', () => setInvOpen(false))
       document.getElementById('inv-overlay').addEventListener('click', e => { if (e.target.id === 'inv-overlay') setInvOpen(false) })
       const _renderStatus2 = renderStatus
-      renderStatus = function (s) { _renderStatus2(s); if (s.slots) renderInventory(s.slots) }
+      renderStatus = function (s) { _renderStatus2(s); renderInventory(synthSlots(s)) }
 
