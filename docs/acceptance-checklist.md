@@ -20,6 +20,9 @@
 
 - [ ] viewer 第一／第三人稱、HUD、快捷欄、副手格、背包、手機版面截圖正常。
 - [ ] 載入、重連、觀眾上限與流量保護驗證完成。
+- [ ] 冷/暖快取 loading 量測 terrain-ready 秒數（目標暖快取 <5 秒）；未達要給實測數字與卡點（如 CDN Cache Rule 未設）。
+- [ ] `blocksStates/<版本>.json` 回 immutable 長快取、`sw.js`/`index.html` 回 no-cache；背包圖示全載入或顯示名稱 fallback，無破圖。
+- [ ] socket.io client 載入失敗時頁面不黑屏（io 防護），console 無 `io is not defined`。
 - [ ] 彈幕留言只進建議佇列；官方回覆 FIFO、去重、白名單採納與安全閘驗證完成。
 - [ ] 回放錄製與離線重渲染至少驗證一段；長期保存與磁碟上限已說明。
 

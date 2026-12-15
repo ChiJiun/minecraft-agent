@@ -8,21 +8,61 @@ const net = require('net')
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
+const zlib = require('zlib')
 
 const PORT = Number(process.env.VIEWER_FRONT_PORT || 3007)
 const BOT_HOST = '127.0.0.1'
 const BOT_PORT = Number(process.env.BOT_VIEWER_PORT || 3008)
-const PUBLIC_DIR = '/srv/minecraft/bot/node_modules/prismarine-viewer/public'
+const PUBLIC_DIR = process.env.VIEWER_PUBLIC_DIR || '/srv/minecraft/bot/node_modules/prismarine-viewer/public'
 const STREAM_DIR = '/srv/minecraft/bot/stream'
 const DM_FILE = '/srv/minecraft/bot/danmaku.jsonl'
 const DM_REPLY_TOKEN_FILE = '/srv/minecraft/viewer/reply-token' // 官方回覆授權 token（600），審查 worker 經 reply.sh 帶 header 呼叫
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.txt': 'text/plain', '.wasm': 'application/wasm' }
 
-function sendFile (res, file, cache) {
+// LOADING_CACHE_V1 (2026-12-15): blocksStates 12MB 原本 no-cache,每位觀眾每次全量重下+解析,
+// 是暖快取 loading 27s 主因。路徑含遊戲版本 (blocksStates/1.21.4.json) 可安全 immutable 長快取,
+// 版本升級路徑自然改變。worker.js 無版本號: 1 天 max-age + SWR 背景更新,不卡 loading 也不鎖死舊版。
+// sw.js/index.html 必須 no-cache,否則 service worker/頁面更新被 immutable 鎖住 (舊版 sw.js 曾被當 .js immutable)。
+function staticCacheControl (rel) {
+  if (rel === '/sw.js' || rel === '/index.html' || rel === '/') return 'no-cache'
+  if (/^\/blocksStates\/[\w.]+\.json$/.test(rel)) return 'public, max-age=31536000, immutable'
+  if (rel === '/worker.js') return 'public, max-age=86400, stale-while-revalidate=604800'
+  if (/\.(png|js)$/.test(rel)) return 'public, max-age=604800, immutable'
+  if (/\.json$/.test(rel)) return 'public, max-age=86400, stale-while-revalidate=604800'
+  return 'no-cache'
+}
+// 大檔 gzip 預壓 (非同步,啟動後背景做,不阻塞): origin 直連/tunnel 無 Cloudflare brotli 時
+// blocksStates 12MB->約0.5MB、worker.js 63MB->約2MB。Cloudflare 路徑則靠上面的長快取變 HIT。
+const gzCache = new Map()
+function precompress (file) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return
+    const hit = gzCache.get(file)
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return
+    fs.readFile(file, (e2, buf) => {
+      if (e2) return
+      zlib.gzip(buf, { level: 6 }, (e3, gz) => {
+        if (!e3) gzCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, gz })
+      })
+    })
+  })
+}
+for (const f of ['worker.js', 'index.js', 'blocksStates/1.21.4.json']) precompress(path.join(PUBLIC_DIR, f))
+function sendFile (res, file, cache, req) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found') }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache })
+    const etag = '"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"'
+    const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache, ETag: etag, Vary: 'Accept-Encoding' }
+    if (req && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end() }
+    const gz = gzCache.get(file)
+    const acceptsGzip = req && /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+    if (gz && gz.mtimeMs === st.mtimeMs && gz.size === st.size && acceptsGzip && st.size > 65536) {
+      res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': gz.gz.length })
+      return res.end(gz.gz)
+    }
+    if (st.size > 65536 && /\.(js|json|html)$/.test(file)) precompress(file)
+    res.writeHead(200, { ...headers, 'Content-Length': st.size })
     fs.createReadStream(file).pipe(res)
   })
 }
@@ -114,7 +154,7 @@ function handleDanmakuPost (req, res) {
     if (hits.length >= 10) return json(429, { ok: false, error: '一分鐘最多 10 則' })
     const text = dmClean(data.text, 60)
     const name = dmClean(data.name, 16) || '觀眾'
-    if (/^(muse|官方|muse官方|官方回覆)$/i.test(name.replace(/\s/g, ''))) return json(400, { ok: false, error: '此暱稱為官方保留' })
+    if (/^(muse|duet|官方|muse官方|官方回覆)$/i.test(name.replace(/\s/g, ''))) return json(400, { ok: false, error: '此暱稱為官方保留' })
     if (!text) return json(400, { ok: false, error: '留言不能空白' })
     if (DM_BANNED.some(w => text.toLowerCase().includes(w))) return json(400, { ok: false, error: '留言含不允許內容' })
     hits.push(now); dmRate.set(dmId, hits); ipHits.push(now); dmRate.set('ip:' + ip, ipHits); dmGlobal.push(now)
@@ -297,9 +337,9 @@ const server = http.createServer((req, res) => {
   const rel = urlPath === '/' ? '/index.html' : urlPath
   const file = safeJoin(PUBLIC_DIR, rel)
   if (!file) { res.writeHead(403); return res.end() }
-  const cache = /\.(png|js)$/.test(rel) ? 'public, max-age=604800, immutable' : 'no-cache'
+  const cache = staticCacheControl(rel)
   fs.stat(file, (err, st) => {
-    if (!err && st.isFile()) return sendFile(res, file, cache)
+    if (!err && st.isFile()) return sendFile(res, file, cache, req)
     proxyHttp(req, res) // 非靜態檔交給 bot（相容未知路徑）
   })
 })

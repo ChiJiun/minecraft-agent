@@ -16,7 +16,7 @@ for path in manifest:
 html = out.decode("utf-8", "replace")
 
 # 關鍵功能標記：被覆蓋/刪掉就擋 build
-for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "muse-buttons-unified", "gamma-btn"]:
+for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-buttons-unified", "terrain-ready", "loading-skip", "updateViaCache", "gamma-btn"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
 

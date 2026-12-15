@@ -2,14 +2,14 @@
 (function(){
   const btn=document.createElement('button');btn.id='ui-toggle-btn';btn.textContent='👁';btn.title='顯示/隱藏按鈕 (H)';
   document.body.appendChild(btn);
-  function set(hidden){document.body.classList.toggle('ui-hidden',hidden);btn.textContent=hidden?'🙈':'👁';try{localStorage.setItem('muse_ui_hidden',hidden?'1':'0')}catch(e){}}
+  function set(hidden){document.body.classList.toggle('ui-hidden',hidden);btn.textContent=hidden?'🙈':'👁';try{localStorage.setItem('duet_ui_hidden',hidden?'1':'0')}catch(e){}}
   btn.addEventListener('click',()=>set(!document.body.classList.contains('ui-hidden')));
   document.addEventListener('keydown',e=>{
     if(e.code!=='KeyH'||e.repeat)return;
     const t=document.activeElement;if(t&&/INPUT|TEXTAREA/.test(t.tagName))return;
     set(!document.body.classList.contains('ui-hidden'));
   });
-  try{if(localStorage.getItem('muse_ui_hidden')==='1')set(true)}catch(e){}
-  window.__museUiToggle=set;
+  try{if(localStorage.getItem('duet_ui_hidden')==='1')set(true)}catch(e){}
+  window.__duetUiToggle=set;
 })();
 </script>

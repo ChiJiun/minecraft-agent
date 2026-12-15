@@ -117,3 +117,18 @@ snapshot 非同步原子寫、scan/look 節流讓步。外部 watchdog
 先 SIGUSR2 診斷報告再重啟，30 分鐘內第二次卡死回滾 mc-bot；
 mc-mindcraft CPUQuota 150%、MemoryMax 1G。壓力測試
 tests/test-exec-single.mjs 驗證 maxConcurrent=1 與 event-loop lag。
+
+## 現況（2026-12-15）
+
+- **線上 executor 是自建版**（`src/bot/`），不是 Mindcraft。Mindcraft 整合版在 repo `main`
+  已含 **ARBITER_V1**（單一執行仲裁）與 ActionManager `resumeAction` 的
+  **apply-null** 自激 idle loop 修復及回歸測試，但多次線上切換曾凍結
+  （heartbeat stale、watchdog 回滾），**尚未通過跨夜 soak，未切換上線**；
+  切換前必須先過壓測 + 連續 3 夜 soak 並保留一鍵回滾，不要未驗證就切。
+- **食物危機未解**：熟食儲備曾長期 0（隨身目標 8 + 箱子 16），collectFood 成功率低；
+  這是主線推進的瓶頸，修復方向是就近獵食/釣魚/烹煮閉環 + 增量驗證，不要長距離遠征找食物。
+- **直播 loading**：誠實 loading（地形 mesh 真就緒才消失、平行 preload、背包圖示名稱 fallback）
+  加上 LOADING_CACHE_V1（`blocksStates/<版本>.json` immutable 長快取、worker.js SWR、
+  sw.js v2 cache-first 重資產、front.js gzip 預壓 + ETag）。冷載入仍受 worker.js
+  （約 63MB、含多版本資料，壓縮後約 1.8MB）與 blocksStates（12MB JSON）解析成本限制；
+  若經 Cloudflare，`.json` 預設不進 CDN 快取，需另設 Cache Rule 才會 HIT（需站長授權）。

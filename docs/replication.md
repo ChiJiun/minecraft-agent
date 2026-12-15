@@ -151,3 +151,23 @@ scripts/deploy-guard.sh check
 - 新公開網址/port、防火牆、隧道變更先經擁有者確認。
 - 直播流量保護：viewer 內建觀眾上限與 per-IP 限制，公開前先確認上限設定。
 - 世界存檔、記憶、經驗、留言原文等 runtime 資料不進公開 repo。
+
+## 6. 直播 loading 快取（LOADING_CACHE_V1）
+
+- `src/viewer/front.js` 對 `blocksStates/<版本>.json` 給
+  `public, max-age=31536000, immutable`（路徑含版本，升級自然換路徑）；
+  `worker.js` 給 `max-age=86400, stale-while-revalidate=604800`；
+  `sw.js` 與 `index.html` 必須 `no-cache`，否則更新被鎖住。
+  大檔（worker/index/blocksStates）啟動後背景 gzip 預壓並支援 ETag/304。
+- `src/viewer/viewer-patch/sw.js` v2 對 worker/blocksStates/textures/png 做
+  cache-first + 背景 revalidate；前端註冊帶版本 query
+  （`register('/sw.js?v=...', { updateViaCache: 'none' })`），改 sw.js 時 bump 版本，
+  繞過 CDN 對舊 sw.js 的 immutable 快取。
+- 經 Cloudflare 時 `.json` 預設不快取（DYNAMIC）：要 CDN HIT 需站長加
+  Cache Rule（例如 `*/blocksStates/*` Eligible for cache + Edge TTL 1 month），
+  這需要站長授權，不要自行改 Cloudflare/防火牆。瀏覽器與 service worker 快取不受此限。
+- 驗收要量冷/暖快取 terrain-ready 秒數並截圖第一/三人稱、E 背包、手機，
+  不能只看 HTTP 200。loading 遮罩只在地形 mesh 真就緒（或觀眾按「先看畫面」）時消失。
+- 現況提醒（2026-12-15）：線上 executor 為自建版，Mindcraft（含 ARBITER_V1、
+  apply-null 修復）未切換上線；食物儲備是已知瓶頸。複製時不要把「repo 有」
+  誤報成「線上已切換」。

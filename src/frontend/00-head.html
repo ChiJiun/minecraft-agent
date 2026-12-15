@@ -1,7 +1,13 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
-<!-- 前端模組化: 改版走 src/frontend 模組 + build.py + deploy.sh, 勿直接改此檔 -->
+<!-- 前端模組化: 改版走 src/frontend 模組+build.py+deploy.sh, 勿直接改此檔 -->
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Muse Minecraft 直播</title>
+    <!-- 關鍵資源平行預載：原本 index.js 在 body 尾、worker.js/blocksStates 等 socket version 事件後才開始下載，
+         串行等待是 loading 久的主因之一。blocksStates 必須 crossorigin=anonymous 才會與 viewer 的 XHR 共用同一份下載（實測）。 -->
+    <link rel="preload" as="script" href="/socket.io/socket.io.js">
+    <link rel="preload" as="script" href="index.js?v=20261213k">
+    <link rel="preload" as="script" href="worker.js">
+    <link rel="preload" as="fetch" crossorigin="anonymous" href="blocksStates/1.21.4.json">

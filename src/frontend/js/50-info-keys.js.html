@@ -41,4 +41,4 @@
         if (viewingSlot != null) document.querySelectorAll('#hotbar .slot').forEach((el, i) => el.classList.toggle('viewing', i === viewingSlot))
       }
       fetch('/status.json').then(r => r.json()).then(renderStatus).catch(() => {})
-      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=20261215c', { updateViaCache: 'none' }) // 版本 query 繞過 CDN 對舊 sw.js 的 immutable 快取;改 sw.js 時 bump.catch(() => {})

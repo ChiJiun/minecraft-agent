@@ -1,6 +1,11 @@
-// Muse Minecraft 直播 service worker：快取外殼，重新部署 502 時顯示「更新中」自動重試
-const CACHE = 'muse-mc-shell-v1'
+// Muse Minecraft 直播 service worker v2 (LOADING_CACHE_V1, 2026-12-15)
+// v1 只快取 shell 且 network-first，worker.js(63MB)/blocksStates(12MB) 每次重下，
+// 是暖快取 loading 仍約 27 秒的主因。v2：重資產 cache-first（版本路徑/長快取保護更新），
+// shell 與 socket.io.js stale-while-revalidate，導航 network-first 保留「更新中」頁。
+const CACHE = 'muse-mc-shell-v2'
 const SHELL = ['/', '/index.js?v=20261213k', '/socket.io/socket.io.js']
+// 路徑含版本或由 front.js 給長快取的重資產：cache-first，背景 revalidate 更新
+const HEAVY = [/^\/worker\.js$/, /^\/blocksStates\/[\w.]+\.json$/, /^\/textures\//, /\.png$/]
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()))
 })
@@ -15,8 +20,20 @@ const UPDATING_HTML = '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="
   '<body><div class="spin">🔄</div><div style="font-size:22px">更新中，自動重連…</div>' +
   '<div style="opacity:.75;font-size:15px">直播正在重新部署，好了會自動回來，不需手動刷新</div>' +
   '<script>setInterval(function(){fetch("/",{cache:"no-store"}).then(function(r){if(r.ok)location.reload()}).catch(function(){})},4000)</' + 'script></body></html>'
+function cacheFirst (e, refreshInBackground) {
+  return caches.open(CACHE).then(cache => cache.match(e.request).then(hit => {
+    if (hit && !refreshInBackground) return hit // 重資產不背景重抓:4 個 worker 同時 revalidate 63MB 會塞爆載入
+    const refresh = fetch(e.request).then(r => {
+      if (r.ok) cache.put(e.request, r.clone()).catch(() => {})
+      return r
+    }).catch(() => hit)
+    return hit || refresh
+  }))
+}
 self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return
   const url = new URL(e.request.url)
+  if (url.origin !== self.location.origin) return
   if (e.request.mode === 'navigate') {
     e.respondWith(
       fetch(e.request).then(r => {
@@ -25,7 +42,6 @@ self.addEventListener('fetch', e => {
           caches.open(CACHE).then(c => c.put('/', copy)).catch(() => {})
           return r
         }
-        // 502/503 部署中：優先回快取外殼（頁內橫幅顯示更新中），無快取回更新中頁
         return caches.match('/').then(cached => cached ||
           new Response(UPDATING_HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))
       }).catch(() => caches.match('/').then(cached => cached ||
@@ -33,11 +49,11 @@ self.addEventListener('fetch', e => {
     )
     return
   }
-  // 靜態外殼資源：網路優先，失敗回快取
+  // 即時資料不快取
+  if (/^\/(status\.json|danmaku|socket\.io\/|stream\/|view-mode)/.test(url.pathname) &&
+      url.pathname !== '/socket.io/socket.io.js') return
+  if (HEAVY.some(re => re.test(url.pathname))) { e.respondWith(cacheFirst(e, false)); return }
   if (SHELL.some(p => url.pathname + url.search === p || url.pathname === p)) {
-    e.respondWith(fetch(e.request).then(r => {
-      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {}) }
-      return r
-    }).catch(() => caches.match(e.request)))
+    e.respondWith(cacheFirst(e, true))
   }
 })

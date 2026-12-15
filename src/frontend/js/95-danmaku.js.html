@@ -41,9 +41,11 @@
     el.addEventListener('animationend',()=>el.remove());
     setTimeout(()=>el.remove(),16000);
   }
+  let pollBusy=false;
   async function poll(){
+    if(pollBusy)return;pollBusy=true; // 防慢網路下 5 秒輪詢堆積佔連線，堵住地形/圖示下載
     try{const d=await(await fetch('/danmaku.json?since='+lastTs,{cache:'no-store'})).json();
-      for(const m of d.messages||[]){lastTs=Math.max(lastTs,m.ts);fly(m)}}catch(e){}
+      for(const m of d.messages||[]){lastTs=Math.max(lastTs,m.ts);fly(m)}}catch(e){}finally{pollBusy=false}
   }
   poll();
   // SSE 即時推送官方回覆/留言（寫入即顯示）；斷線自動重連，5 秒輪詢備援去重兜底

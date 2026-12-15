@@ -25,7 +25,15 @@
     return c
   }
 
+  let pollInFlight = false; let lastPollAt = 0
   function pollStatus () {
+    // 防連線飢餓：250ms 輪詢無 in-flight 保護時，慢網路下請求堆積佔滿瀏覽器 6 條連線，
+    // 把 index.js/worker.js/blocksStates/圖示全堵住（2026-12-15 實測 status 單次 15-22 秒）。
+    // 地形就緒前降到 1.5 秒一次，就緒後維持 250ms 裂紋精度；永遠不重疊。
+    const nowMs = performance.now()
+    if (pollInFlight) return
+    if (!window.__duetTerrainReady && nowMs - lastPollAt < 1500) return
+    pollInFlight = true; lastPollAt = nowMs
     fetch('/status.json', { cache: 'no-store' }).then(r => r.json()).then(s => {
       const now = performance.now()
       if (status && s.pos && prevPos && now > prevPosAt) {
@@ -37,26 +45,26 @@
       if (lastHealth != null && s.health < lastHealth - 0.01) hurtUntil = now + 500 // 原版 hurtTime 10 ticks
       lastHealth = s.health
       status = s; statusAt = now
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => { pollInFlight = false })
   }
   pollStatus(); setInterval(pollStatus, 250) // 挖掘進度短(土<1s),700ms會漏掉整段裂紋
   function installGeoGuard () {
     const THREE = window.THREE
     if (!THREE) return false
-    window.__museGeoGuard = { empty: 0, nan: 0, scans: 0 }
-    if (!THREE.BufferGeometry.prototype.__museNanGuard) {
+    window.__duetGeoGuard = { empty: 0, nan: 0, scans: 0 }
+    if (!THREE.BufferGeometry.prototype.__duetNanGuard) {
       const _cbs = THREE.BufferGeometry.prototype.computeBoundingSphere
       THREE.BufferGeometry.prototype.computeBoundingSphere = function () {
         const pos = this.attributes && this.attributes.position
-        if (!pos || pos.count === 0) { this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 0); window.__museGeoGuard.empty++; return }
+        if (!pos || pos.count === 0) { this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 0); window.__duetGeoGuard.empty++; return }
         const a = pos.array
-        for (let i = 0; i < a.length; i++) { if (!Number.isFinite(a[i])) { this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32); window.__museGeoGuard.nan++; return } }
+        for (let i = 0; i < a.length; i++) { if (!Number.isFinite(a[i])) { this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32); window.__duetGeoGuard.nan++; return } }
         _cbs.call(this)
         if (this.boundingSphere && !Number.isFinite(this.boundingSphere.radius)) {
-          this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32); window.__museGeoGuard.nan++
+          this.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32); window.__duetGeoGuard.nan++
         }
       }
-      THREE.BufferGeometry.prototype.__museNanGuard = true
+      THREE.BufferGeometry.prototype.__duetNanGuard = true
     }
     return true
   }
@@ -183,7 +191,7 @@
 
     if (renderer.outputColorSpace !== undefined && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace
     inited = true
-    window.__museFidelity = () => ({
+    window.__duetFidelity = () => ({
       inited, timeOfDay: Math.round(timeOfDay()),
       sky: skyDome ? '#' + skyDome.material.uniforms.zenith.value.getHexString() : null,
       fogFar: fog ? fog.far : null, botSpeed: +botSpeed.toFixed(2), walkAmp: +walkAmp.toFixed(2)
@@ -191,23 +199,23 @@
     // RENDER_FIX_V1:空/全遮蔽 section geometry positions 長度0,three computeBoundingSphere
     // 半徑 NaN 噴 console 且 frustum culling 失效。定期巡 scene:空 geometry 隱藏 mesh,
     // 含 NaN 的給有限 boundingSphere 並關 culling,不讓單一壞 section 污染渲染。
-    window.__museGeoGuard = window.__museGeoGuard || { empty: 0, nan: 0, scans: 0 }
+    window.__duetGeoGuard = window.__duetGeoGuard || { empty: 0, nan: 0, scans: 0 }
     setInterval(() => {
       if (!scene) return
-      window.__museGeoGuard.scans++
+      window.__duetGeoGuard.scans++
       scene.traverse(o => {
-        if (!o.isMesh || !o.geometry || o.userData.museGeoChecked) return
+        if (!o.isMesh || !o.geometry || o.userData.duetGeoChecked) return
         const pos = o.geometry.attributes && o.geometry.attributes.position
         if (!pos) return
-        if (pos.count === 0) { o.visible = false; o.frustumCulled = false; o.userData.museGeoChecked = true; window.__museGeoGuard.empty++; return }
+        if (pos.count === 0) { o.visible = false; o.frustumCulled = false; o.userData.duetGeoChecked = true; window.__duetGeoGuard.empty++; return }
         const a = pos.array
         let bad = false
         for (let i = 0; i < a.length; i += 997) { if (!Number.isFinite(a[i])) { bad = true; break } }
         if (bad) {
           o.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32)
-          o.frustumCulled = false; window.__museGeoGuard.nan++
+          o.frustumCulled = false; window.__duetGeoGuard.nan++
         }
-        o.userData.museGeoChecked = true
+        o.userData.duetGeoChecked = true
       })
     }, 2000)
     requestAnimationFrame(frame)
@@ -219,12 +227,12 @@
       if (o.isSkinnedMesh && o.skeleton) {
         const bones = {}
         for (const b of o.skeleton.bones) if (b.name) bones[b.name] = b
-        if (o.userData.museHumanoid || (!bones.leftArm && o.skeleton.bones.length >= 17)) {
+        if (o.userData.duetHumanoid || (!bones.leftArm && o.skeleton.bones.length >= 17)) {
           // prismarine-viewer Entity 未給 Bone 命名（name 全空），player 骨骼順序固定，依 index 對應
           const B = o.skeleton.bones
-          if (o.userData.museHumanoid || (Math.abs(B[6].position.x - 5) < 0.01 && Math.abs(B[9].position.x + 5) < 0.01 &&
+          if (o.userData.duetHumanoid || (Math.abs(B[6].position.x - 5) < 0.01 && Math.abs(B[9].position.x + 5) < 0.01 &&
             (Math.abs(B[3].position.y - 24) < 0.01 || Math.abs(B[3].position.y) < 0.01))) {
-            o.userData.museHumanoid = true
+            o.userData.duetHumanoid = true
             Object.assign(bones, { root: B[0], body: B[1], waist: B[2], head: B[3], hat: B[5],
               leftArm: B[6], rightArm: B[9], leftLeg: B[12], rightLeg: B[14] })
           }
@@ -232,7 +240,7 @@
         // 只修人形骨骼（要做動畫的）；其他生物保持原版 bind，亂修會變巨型生物：
         // 舊版對所有 skinned mesh 做 calculateInverses，inverse 把 mesh 的 1/16 scale 也算進去，
         // 幾何像素座標未縮放，苦力怕等生物變 16 倍大（2026-12-13 使用者回報遠方巨型生物）。
-        if (bones.leftArm && !o.userData.museBoneFixed) {
+        if (bones.leftArm && !o.userData.duetBoneFixed) {
           // prismarine-viewer 的 bone.position 是絕對 pivot，但 THREE 階層是相對座標：
           // 不修正時旋轉父骨骼會用絕對座標當力臂，頭/四肢脫節飛走。改相對座標並重算 bind inverse。
           // inverses 必須在像素空間計算：先 detach 並還原 scale/position，否則 inverse 含 1/16 scale 會放大 16 倍。
@@ -250,7 +258,7 @@
           o.scale.copy(savedScale); o.position.copy(savedPos); o.rotation.copy(savedRot)
           if (parent) parent.add(o)
           o.updateMatrixWorld(true)
-          o.userData.museBoneFixed = true
+          o.userData.duetBoneFixed = true
         }
         if (bones.leftArm && bones.rightArm && bones.leftLeg && bones.rightLeg) out.push({ mesh: o, bones })
       }
@@ -327,17 +335,17 @@
     fog.near = 30 + daylight * 16; fog.far = 68 + daylight * 30
 
     // 增亮模式（預設）：只提升觀眾端渲染最低亮度，不改遊戲光照；地下/夜晚拉高 gamma
-    const gammaBright = window.__museGamma !== 'vanilla'
+    const gammaBright = window.__duetGamma !== 'vanilla'
     const underground = !!(status && status.pos && status.pos.y < 62)
     // 只有過暗環境增亮：白天地表 factor=1 原樣；夜晚/地下平滑升到 1.8，避免忽明忽暗
     const darkness = underground ? 1 : clamp01((0.35 - daylight) / 0.35)
     const targetFactor = gammaBright ? 1 + darkness * 0.8 : 1
-    const curFactor = window.__museBrightFactor == null ? targetFactor : window.__museBrightFactor
+    const curFactor = window.__duetBrightFactor == null ? targetFactor : window.__duetBrightFactor
     const brightFactor = curFactor + (targetFactor - curFactor) * Math.min(1, dt * 1.5)
-    if (Math.abs(curFactor - brightFactor) > 0.005 || window.__museBrightFactor == null) {
-      window.__museBrightFactor = brightFactor
-      document.documentElement.style.setProperty('--muse-bright', brightFactor.toFixed(3))
-      document.documentElement.style.setProperty('--muse-contrast', (1 - (brightFactor - 1) * 0.35).toFixed(3))
+    if (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null) {
+      window.__duetBrightFactor = brightFactor
+      document.documentElement.style.setProperty('--duet-bright', brightFactor.toFixed(3))
+      document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.35).toFixed(3))
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
     // 光照隨日夜
@@ -371,7 +379,7 @@
     if (status && status.pos) {
       blobShadow.position.set(status.pos.x, status.pos.y + 0.03, status.pos.z)
       blobShadow.material.opacity = 0.1 + daylight * 0.24
-      blobShadow.visible = window.__museViewMode && window.__museViewMode() === 'third'
+      blobShadow.visible = window.__duetViewMode && window.__duetViewMode() === 'third'
     }
     const hurt = now < hurtUntil
     document.getElementById('hurt-flash').style.opacity = hurt ? String(0.38 * (hurtUntil - now) / 500) : '0'
@@ -415,7 +423,7 @@
     // 第三人稱副手：左手側盾面朝前；第一人稱由 DOM 左下副手顯示，這裡隱藏避免擋鏡頭
     if (offhandWorldMesh) {
       const off = status && status.slots ? status.slots[45] : null
-      const third = window.__museViewMode && window.__museViewMode() === 'third'
+      const third = window.__duetViewMode && window.__duetViewMode() === 'third'
       const basePos = botExact || (status && status.pos ? { x: status.pos.x, y: status.pos.y, z: status.pos.z } : null)
       if (off && third && basePos) {
         if (off.name !== offhandWorldName) {
@@ -425,7 +433,7 @@
             offhandWorldMesh.material.map = t; offhandWorldMesh.material.needsUpdate = true
             offhandWorldMesh.scale.set(1, 1, 1)
           } else {
-            new THREE.TextureLoader().load(window.__museIconUrl ? window.__museIconUrl(off.name) : TEX + 'items/' + off.name + '.png', t => {
+            new THREE.TextureLoader().load(window.__duetIconUrl ? window.__duetIconUrl(off.name) : TEX + 'items/' + off.name + '.png', t => {
               t.magFilter = THREE.NearestFilter; offhandWorldMesh.material.map = t; offhandWorldMesh.material.needsUpdate = true
             })
             offhandWorldMesh.scale.set(0.75, 0.6, 1)
@@ -441,7 +449,7 @@
         offhandWorldMesh.rotation.set(-0.06, yaw, 0.05)
         offhandWorldMesh.visible = !!offhandWorldMesh.material.map
       } else { offhandWorldMesh.visible = false; if (!off) offhandWorldName = null }
-      window.__museOffhandWorld = () => ({ name: offhandWorldName, visible: offhandWorldMesh.visible,
+      window.__duetOffhandWorld = () => ({ name: offhandWorldName, visible: offhandWorldMesh.visible,
         pos: offhandWorldMesh.position.toArray().map(v => +v.toFixed(2)) })
     }
 
@@ -498,7 +506,7 @@
     if (prevVy < -4.5 && botVel.y > -1) landDipAt = now
     prevVy = botVel.y
     steveDebug = { humanoids: findHumanoids().length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0 }, digging }
-    window.__museSteve = () => steveDebug
+    window.__duetSteve = () => steveDebug
     const posAttr = particles.geometry.getAttribute('position')
     for (let i = 0; i < particleData.length; i++) {
       const pd = particleData[i]
@@ -513,9 +521,9 @@
 
   // 掛 renderer.render 取得 scene/camera（不改 bundle、不碰 socket）
   const hookTimer = setInterval(() => {
-    if (!window.__museRenderer || !window.THREE) return
+    if (!window.__duetRenderer || !window.THREE) return
     clearInterval(hookTimer)
-    renderer = window.__museRenderer
+    renderer = window.__duetRenderer
     const origRender = renderer.render.bind(renderer)
     const raycaster = new window.THREE.Raycaster()
     let lastRayAt = 0; let worldMeshes = []
@@ -523,7 +531,7 @@
       if (!inited) { scene = s; camera = c; try { init() } catch (e) { console.warn('fidelity init', e) } }
       else { scene = s; camera = c }
       // 第三人稱相機：Steve 完整入鏡（戶外約 4.2 格），狹小空間自動找角度不裁切頭腳、不透視
-      if (inited && window.__museViewMode && window.__museViewMode() === 'third' && botExact) {
+      if (inited && window.__duetViewMode && window.__duetViewMode() === 'third' && botExact) {
         const THREE = window.THREE
         const now = performance.now()
         if (now - lastRayAt > 60) {
@@ -575,7 +583,7 @@
         c.lookAt(center.x, center.y, center.z)
         if (c.near !== 0.05) { c.near = 0.05; c.updateProjectionMatrix() }
       }
-      if (inited && (!window.__museViewMode || window.__museViewMode() === 'first') && landDipAt) {
+      if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && landDipAt) {
         const age = performance.now() - landDipAt
         if (age < 220) {
           const dip = Math.sin(age / 220 * Math.PI) * 0.11
@@ -635,12 +643,12 @@
     invCam.position.set(0, 1.0, 4.05); invCam.lookAt(0, 0.99, 0)
     invScene.add(new THREE.AmbientLight(0xffffff, 0.78))
     const dl = new THREE.DirectionalLight(0xffffff, 0.55); dl.position.set(-2.5, 3.5, 4); invScene.add(dl)
-    window.__museInvStage = 'loading'
+    window.__duetInvStage = 'loading'
     // TextureLoader 在 viewer 的 THREE build 會卡住不發請求（2026-12-14 實測），改 Image 手動載入
     const steveImg = new Image()
     steveImg.onload = () => {
     const tex = new THREE.Texture(steveImg); tex.needsUpdate = true
-    window.__museInvStage = 'loaded'
+    window.__duetInvStage = 'loaded'
     tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter
     const S = 1 / 16
     const root = new THREE.Group(); invScene.add(root)
@@ -735,14 +743,14 @@
       }
       setItem(heldMesh, held)
       setItem(offMesh, status.slots[45])
-      window.__museInvEquip = () => ({ key: lastEquipKey, heldVisible: heldMesh.visible,
+      window.__duetInvEquip = () => ({ key: lastEquipKey, heldVisible: heldMesh.visible,
         armorVisible: Object.fromEntries(Object.entries(armorParts).map(([k, v]) => [k, v[0].visible])) })
     }
-    invBones = { root, headPivot, armR, armL, legR, legL }; window.__museInvDebug = () => ({ children: invScene.children.length, rootChildren: root.children.length, cam: invCam.position.toArray() }); window.__museInv = { scene: invScene, cam: invCam, renderer: invRenderer, root }
-    try { setInterval(updateEquipment, 800); updateEquipment() } catch (e) { window.__museInvError = String(e) }
-    window.__museInvStage = 'built'
+    invBones = { root, headPivot, armR, armL, legR, legL }; window.__duetInvDebug = () => ({ children: invScene.children.length, rootChildren: root.children.length, cam: invCam.position.toArray() }); window.__duetInv = { scene: invScene, cam: invCam, renderer: invRenderer, root }
+    try { setInterval(updateEquipment, 800); updateEquipment() } catch (e) { window.__duetInvError = String(e) }
+    window.__duetInvStage = 'built'
     }
-    steveImg.onerror = () => { window.__museInvError = 'steve texture load failed' }
+    steveImg.onerror = () => { window.__duetInvError = 'steve texture load failed' }
     steveImg.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAdVBMVEUAAAD///+3g2sAzMyzeV4KvLyqclkAr68ApKSbY0mUYD4ElZWPXj6QWT8FiIiBUzkAf38Denp2SzNVVVV3QjVSPYlqQDBKSkpGOqUAaGhBNZs/Pz86MYk3Nzc/KhVJJRAoKCg0JRIzJBFCHQorHg0mGgokGAjoejraAAAAAXRSTlMAQObYZgAAAtFJREFUeNrtlm132jAMhelKFWuOHdr1hYYkZcbz//+Ju5LjsXRwEujHcSNsOefc50gmEK+KYgyIEJtRq0sVw4AQwBN0DQBmudyTyl0OgDvgcz0g5iZcbuFyQAggxGFoXAO5+nKA7AFUN/m6GAB3BCM29QfU1MuN4kwyDhAIWASZgmZxye7HlEJAwC9XEhxikPvDot6jDLz+tib+qeshBC0D1FmAVpxiZFqviYjVldvQRuYB+vhxorsX4pc7Suz0VkgKCku+/5AYInp9JWIoaf0pCSTOAlJMjuvmu6s/np8PSJqaHW4KIC4BNA5+FuPh44Dv32HBTh7HX9DCX2UH9f1+X9b3xMDSfTeq3K+qyjARnQTs933/B8AO4pMAAvxsBbOABwDmKzjfgpEWPlfQtl273W47TG2L2UKVIWYyVc4NRlgrZJg2kCyOgO4I2ELWe1tVlgij5pDa1Q/A+/sG6REwGtsC8I+P3sAiA3IlWAm1G6sALE4DEI9QMUluxIXPZtQ7JPMEIG0IoYPE5I0C/AiwAmFmJ5cKi2kFCLgVJGV7YxQwtqAFERETY4CboCkAKrOHrJSNbSi5LJkyQgGII6CdAiw8Xso2xkquACMAlTYyqaBTo2CQQdZbhNEiNEMCv2diBUBTwNtbN+pNBZcyYLQiccPvCYBCmAD6HVw/xLqTdJe/DNTjYZMEHSHZZgBnAP8N6PudGHc9hBEA7Wnbep/3BSyMTPDmLVDE6qb/Ug9ZlYEqJKubbvqk2ZetvJOIiCW/5sChAMdEX6jgoSLoKxUYx4taKOeFti0v3Q1UXu2ieUBxdgBB+jpXgo7LAJ0A2iPAZjNiaQUFgKycB4rG/4OiI/DcecGJWC6Vm68AZkgrkJxhzUeDrMtagASgdqUwLd9ESABOASqdFjxE5UlABmnvap8BnDsvFL/YZwCnzwsK4ALgGcCJ8wLnTUCQTP/8Hn4DsAh5tPm8HxQAAAAASUVORK5CYII=' // 內嵌 steve.png(920B):避免被 viewer 大量材質請求塞住連線排不到
     ;(function invLoop () {
       requestAnimationFrame(invLoop)
