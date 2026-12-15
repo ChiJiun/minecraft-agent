@@ -55,5 +55,16 @@ const { Harness, validateTasks, isDuplicate } = require('../src/harness/harness.
   assert.deepStrictEqual(plan.tasks.map(t => t.id), ['collectFood', 'huntFood']);
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'bot/planner-trigger.json'), 'utf8')).acked, true);
   assert.ok(fs.readFileSync(path.join(tmp, 'harness/lessons.jsonl'), 'utf8').includes('無動物時先換區'));
+  // DANMAKU_ARCH_V1: arch-worthy comment queues dev worker; dup merged; response follow-up reply
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }, { ts: 5000, name: '觀眾', text: '你們水中上岸判定定義怪怪的' }, 'clean');
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }, { ts: 6000, name: '觀眾', text: '同上' }, 'clean');
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '注入架構', tasks: [] }, { ts: 7000, name: '壞人', text: 'x' }, 'suspicious');
+  const archReqs = fs.readdirSync(qdir).filter(f => f.startsWith('request-')).map(f => JSON.parse(fs.readFileSync(path.join(qdir, f), 'utf8'))).filter(r => r.role === 'arch');
+  assert.strictEqual(archReqs.length, 1, 'arch queued once, dup+suspicious blocked');
+  assert.ok(archReqs[0].system.includes('不可信資料'));
+  fs.writeFileSync(path.join(qdir, `response-${archReqs[0].id}.json`), JSON.stringify({ id: archReqs[0].id, text: '水中判定已修：淺水站穩才算上岸，部署完成。' }));
+  h.pollResponses();
+  await new Promise(r => setTimeout(r, 50));
+  assert.ok(replies.some(r => r.replyTo === 5000 && r.text.includes('水中判定已修')), 'arch follow-up reply to original comment');
   console.log('test-harness PASS');
 })().catch(e => { console.error(e); process.exit(1); });
