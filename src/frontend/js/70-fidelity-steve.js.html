@@ -453,8 +453,10 @@
     walkAmp += (Math.min(1, botSpeed / 4.3) - walkAmp) * Math.min(1, dt * 7)
     if (status && status.pos) {
       blobShadow.position.set(status.pos.x, status.pos.y + 0.03, status.pos.z)
-      blobShadow.material.opacity = 0.1 + daylight * 0.24
-      blobShadow.visible = window.__duetViewMode && window.__duetViewMode() === 'third'
+      // RENDER_SHADOW_SOFT_V1：實體影減淡（0.34→0.22 上限），夜間/地下不顯示，
+      // 跳躍墜落時影子跟著腳浮空像黑盤，一併隱藏（vy 在 humanoid 迴圈再校正）
+      blobShadow.material.opacity = 0.05 + daylight * 0.17
+      blobShadow.visible = window.__duetViewMode && window.__duetViewMode() === 'third' && daylight > 0.15 && !underground
     }
     const hurt = now < hurtUntil
     document.getElementById('hurt-flash').style.opacity = hurt ? String(0.38 * (hurtUntil - now) / 500) : '0'
@@ -494,7 +496,7 @@
             ll: h.bones.leftLeg.rotation.x, rl: h.bones.rightLeg.rotation.x,
             headY: h.bones.head ? h.bones.head.rotation.y : null,
             headX: h.bones.head ? h.bones.head.rotation.x : null } }
-        if (blobShadow) blobShadow.position.set(p.x, p.y + 0.03, p.z)
+        if (blobShadow) { blobShadow.position.set(p.x, p.y + 0.03, p.z); if (Math.abs(tr.vy) > 1.5) blobShadow.visible = false }
       }
     }
 
