@@ -170,7 +170,10 @@
         // RENDER_SHADOW_SOFT_V1：AO×面向明暗×lightmap 三重壓暗，白天樹下/坡面出現不該有的黑陰影斑
         // （實測白天中央中位亮度 31-48/255）。頂點色下限白天 0.476→0.60、黑暗 0.58→0.68，
         // lightmap 暗部曲線壓縮（見 fragment），亮部不變不洗色。
-        .replace('#include <color_vertex>', '#if defined( USE_COLOR_ALPHA )\n vColor = vec4( 1.0 );\n#elif defined( USE_COLOR )\n vColor = vec3( 1.0 );\n#endif\n#ifdef USE_COLOR\n float duetFloor = mix(0.42, 0.68, smoothstep(0.5, 1.0, duetGamma) * (0.70 + 0.30 * duetDark));\n float duetMax = max(max(color.r, color.g), color.b);\n vColor *= color * max(1.0, duetFloor / max(duetMax, 0.001));\n#endif')
+        // RENDER_SHADOW_SOFT_V2：依舊有非必要陰影（土牆 AO 的 V 形漸層、樹下黑斑）。增亮模式
+        // 頂點色下限白天→0.79、黑暗→0.85；灰階明暗（AO/面向，飽和度低）亮度往 1 壓平 80%，
+        // 染色方塊（樹葉/草）只抬下限不壓平避免螢光；lightmap pow 0.55→0.35。原版模式不變。
+        .replace('#include <color_vertex>', '#if defined( USE_COLOR_ALPHA )\n vColor = vec4( 1.0 );\n#elif defined( USE_COLOR )\n vColor = vec3( 1.0 );\n#endif\n#ifdef USE_COLOR\n float duetBright = smoothstep(0.5, 1.0, duetGamma);\n float duetFloor = mix(0.42, 0.85, duetBright * (0.85 + 0.15 * duetDark));\n float duetMax = max(max(color.r, color.g), color.b);\n float duetMin = min(min(color.r, color.g), color.b);\n float duetSat = duetMax > 0.001 ? (duetMax - duetMin) / duetMax : 0.0;\n float duetFlat = duetBright * 0.80 * (1.0 - smoothstep(0.05, 0.35, duetSat));\n float duetB = mix(max(duetMax, duetFloor), 1.0, duetFlat);\n vColor *= color / max(duetMax, 0.001) * duetB;\n#endif')
         .replace('#include <fog_vertex>', [
           'vDuetLight = duetLight;',
           '#ifdef USE_FOG',
@@ -186,9 +189,9 @@
           'vec2 duetL = vDuetLight.z > 0.5 ? vDuetLight.xy : vec2(1.0, 0.0);\n' +
           // lightmap 下限：原版/白天 0.20；增亮+黑暗拉到 0.48（0.65 過曝洗色，RENDER_BRIGHT_TUNE_V1 調降；舊 0.30 太暗）
           'vec3 duetLm = max(duetLightmap(duetL), vec3(mix(0.20, 0.48, smoothstep(0.5, 1.0, duetGamma) * duetDark)));\n' +
-          // RENDER_SHADOW_SOFT_V1 陰影曲線壓縮：增亮模式 pow 0.55 抬暗部（0.2→0.41、0.4→0.60、1→1），
+          // RENDER_SHADOW_SOFT_V1 陰影曲線壓縮：增亮模式 pow 0.35 抬暗部（V2：0.1→0.45、0.2→0.57、0.4→0.73、1→1），
           // 原版模式 gamma=0.5 指數 1 不變。只柔化陰影，不提亮部、不洗色。
-          'duetLm = pow(duetLm, vec3(mix(1.0, 0.55, smoothstep(0.5, 1.0, duetGamma))));\n' +
+          'duetLm = pow(duetLm, vec3(mix(1.0, 0.35, smoothstep(0.5, 1.0, duetGamma))));\n' +
           'vec3 outgoingLight = diffuseColor.rgb * duetLm;')
     }
     mat.needsUpdate = true
