@@ -67,7 +67,77 @@ function iconCandidates (name) {
   return c
 }
 
-      function iconUrl (name) { return TEX + (ICON_MAP[name] || iconCandidates(name)[0].replace(/\.png$/, '')) + '.png' }
+
+      // ICON_FIX_V1 (2026-12-15 使用者:成就/方塊/素材圖片很多有問題)
+      // 1) entity 材質表(床/箱/旗/頭/盾/陶罐)直接當圖示會是 UV 展開圖亂碼 -> canvas 繪製
+      // 2) 動畫材質(海燈籠/岩漿/海磷/幽匿/命令方塊等)是多幀直條 -> 裁第一幀
+      // 3) 生成蛋只有灰色模板 -> 依生物上色加斑點;滴水葉側面近透明 -> 用頂面
+      const ICON_FIX_MAP = { big_dripleaf: 'blocks/big_dripleaf_top', small_dripleaf: 'blocks/small_dripleaf_top', anvil: 'blocks/anvil_top', chipped_anvil: 'blocks/chipped_anvil_top', damaged_anvil: 'blocks/damaged_anvil_top', comparator: 'items/comparator', repeater: 'items/repeater', kelp: 'items/kelp', chain: 'items/chain', lantern: 'items/lantern', soul_lantern: 'items/soul_lantern', campfire: 'items/campfire', soul_campfire: 'items/soul_campfire' }
+      const ANIM_TEX = new Set(['sea_lantern','magma','prismarine','sculk','sculk_vein','kelp','seagrass','tall_seagrass_bottom','tall_seagrass_top','command_block_side','chain_command_block_side','repeating_command_block_side','crimson_stem','warped_stem','respawn_anchor_top','sculk_catalyst_side','sculk_shrieker_side','blast_furnace_front_on','smoker_front_on','stonecutter_saw','nether_portal','fire_0','soul_fire_0','lava_still','water_still'])
+      const DYE = { white:'#f9fffe', orange:'#f9801d', magenta:'#c74ebd', light_blue:'#3ab3da', yellow:'#fed83d', lime:'#80c71f', pink:'#f38baa', gray:'#474f52', light_gray:'#9d9d97', cyan:'#169c9c', purple:'#8932b8', blue:'#3c44aa', brown:'#835432', green:'#5e7c16', red:'#b02e26', black:'#1d1d21' }
+      const _iconCache = {}
+      function canvasIcon (key, draw) {
+        if (_iconCache[key]) return _iconCache[key]
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64
+        draw(c.getContext('2d'))
+        return (_iconCache[key] = c.toDataURL())
+      }
+      function makeItemIcon (name) {
+        if (name === 'shield') return makeShieldIcon()
+        let m
+        if ((m = name.match(/^(.+)_bed$/)) && DYE[m[1]]) return canvasIcon(name, g => {
+          g.fillStyle = '#6b4a2b'; g.fillRect(6, 38, 52, 10); g.fillRect(6, 48, 6, 8); g.fillRect(52, 48, 6, 8)
+          g.fillStyle = DYE[m[1]]; g.fillRect(6, 26, 52, 14)
+          g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(6, 36, 52, 4)
+          g.fillStyle = '#f2f2f2'; g.fillRect(9, 20, 18, 10); g.strokeStyle = '#999'; g.strokeRect(9, 20, 18, 10)
+          g.fillStyle = '#8a6238'; g.fillRect(4, 16, 5, 32)
+        })
+        if ((m = name.match(/^(.+)_banner$/)) && (DYE[m[1]] || m[1] === 'ominous')) return canvasIcon(name, g => {
+          g.fillStyle = '#6b4a2b'; g.fillRect(30, 2, 4, 60)
+          g.fillStyle = m[1] === 'ominous' ? '#e8e8e8' : DYE[m[1]]; g.fillRect(14, 6, 36, 44)
+          g.strokeStyle = 'rgba(0,0,0,.35)'; g.strokeRect(14, 6, 36, 44)
+          if (m[1] === 'ominous') { g.fillStyle = '#3a3a3a'; g.fillRect(24, 14, 16, 6); g.fillRect(27, 20, 10, 10); g.fillStyle = '#b02e26'; g.fillRect(29, 32, 6, 12) }
+        })
+        if (name === 'chest' || name === 'trapped_chest' || name === 'ender_chest') return canvasIcon(name, g => {
+          const body = name === 'ender_chest' ? '#1a2b2b' : '#9a6b32', dark = name === 'ender_chest' ? '#0d1a1a' : '#6e4a1f'
+          g.fillStyle = body; g.fillRect(8, 16, 48, 36)
+          g.fillStyle = dark; g.fillRect(8, 16, 48, 8); g.fillRect(8, 44, 48, 8); g.fillRect(8, 16, 6, 36); g.fillRect(50, 16, 6, 36)
+          g.fillStyle = name === 'ender_chest' ? '#7df9e8' : '#c8c8c8'; g.fillRect(28, 26, 8, 12)
+          g.fillStyle = '#333'; g.fillRect(30, 32, 4, 4)
+          if (name === 'trapped_chest') { g.fillStyle = '#b02e26'; g.fillRect(28, 24, 8, 3) }
+        })
+        const HEADS = { skeleton_skull: ['#d8d8d8', '#333'], wither_skeleton_skull: ['#2b2b2b', '#888'], zombie_head: ['#3f7a3a', '#1d3319'], creeper_head: ['#4caf3c', '#14300f'], dragon_head: ['#2a2a33', '#c77dff'], piglin_head: ['#e8a0a8', '#7a3a42'], player_head: ['#c8966a', '#3a2a1a'] }
+        if (HEADS[name]) return canvasIcon(name, g => {
+          const [skin, dark] = HEADS[name]
+          g.fillStyle = skin; g.fillRect(14, 10, 36, 40)
+          g.fillStyle = dark; g.fillRect(20, 26, 8, 8); g.fillRect(36, 26, 8, 8); g.fillRect(28, 38, 8, 6)
+          if (name === 'creeper_head') { g.fillRect(26, 34, 12, 14) }
+          if (name === 'dragon_head') { g.fillStyle = '#d8d8d8'; g.fillRect(16, 4, 5, 10); g.fillRect(43, 4, 5, 10); g.fillStyle = dark; g.fillRect(20, 26, 8, 5); g.fillRect(36, 26, 8, 5) }
+          if (name === 'piglin_head') { g.fillStyle = '#d47f8c'; g.fillRect(24, 36, 16, 10) }
+          g.strokeStyle = 'rgba(0,0,0,.4)'; g.strokeRect(14, 10, 36, 40)
+        })
+        if (name === 'decorated_pot') return canvasIcon(name, g => {
+          g.fillStyle = '#a85f3d'; g.beginPath(); g.moveTo(20, 12); g.lineTo(44, 12); g.lineTo(50, 30); g.lineTo(44, 54); g.lineTo(20, 54); g.lineTo(14, 30); g.closePath(); g.fill()
+          g.fillStyle = '#7a3f24'; g.fillRect(18, 12, 28, 6); g.fillRect(24, 28, 16, 4); g.fillRect(28, 36, 8, 8)
+        })
+        if (name === 'beacon') return canvasIcon(name, g => {
+          g.fillStyle = 'rgba(140,230,230,.45)'; g.fillRect(10, 10, 44, 44)
+          g.fillStyle = '#5fd4d4'; g.fillRect(24, 24, 16, 16)
+          g.fillStyle = '#d8ffff'; g.fillRect(28, 28, 8, 8)
+          g.strokeStyle = 'rgba(90,180,180,.8)'; g.strokeRect(10, 10, 44, 44)
+        })
+        if (/_spawn_egg$/.test(name)) return canvasIcon(name, g => {
+          let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360
+          g.fillStyle = `hsl(${h},45%,55%)`
+          g.beginPath(); g.ellipse(32, 34, 17, 23, 0, 0, Math.PI * 2); g.fill()
+          g.fillStyle = `hsl(${(h + 140) % 360},55%,35%)`
+          ;[[24, 24], [38, 30], [28, 42], [40, 46], [22, 38]].forEach(([x, y]) => { g.beginPath(); g.ellipse(x, y, 4, 5, 0, 0, Math.PI * 2); g.fill() })
+          g.strokeStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(32, 34, 17, 23, 0, 0, Math.PI * 2); g.stroke()
+        })
+        return null
+      }
+      window.__duetMakeItemIcon = makeItemIcon
+      function iconUrl (name) { return TEX + (ICON_FIX_MAP[name] || ICON_MAP[name] || iconCandidates(name)[0].replace(/\.png$/, '')) + '.png' }
       function blockIconUrl (name) { return iconUrl(name) }
       window.__duetIconUrl = iconUrl
       window.__duetIconCandidates = name => [iconUrl(name), ...iconCandidates(name).map(p => TEX + p)].filter((v, i, a) => a.indexOf(v) === i)
@@ -94,7 +164,9 @@ function iconCandidates (name) {
       }
       window.__duetShieldIcon = makeShieldIcon
       function attachIcon (img, name, onFail) {
-        if (name === 'shield') { img.onerror = null; img.classList.add('shield-icon'); img.src = makeShieldIcon(); return }
+        const drawn = makeItemIcon(name)
+        if (drawn) { img.onerror = null; img.classList.remove('anim-icon'); img.src = drawn; return }
+        img.classList.toggle('anim-icon', ANIM_TEX.has(name) || ANIM_TEX.has((ICON_FIX_MAP[name] || ICON_MAP[name] || '').split('/').pop()))
         img.classList.remove('shield-icon')
         const cands = window.__duetIconCandidates(name)
         let i = 0, tries = 0
@@ -119,3 +191,4 @@ function iconCandidates (name) {
         img.src = cands[0]
       }
       window.__duetAttachIcon = attachIcon
+      ;(function () { const st = document.createElement('style'); st.textContent = 'img.anim-icon{object-fit:cover!important;object-position:top!important}'; document.head && document.head.appendChild(st) })()
