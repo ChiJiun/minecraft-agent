@@ -110,7 +110,7 @@ def context(text, game):
         stage = "開局：木石工具→食物/床/庇護"
     return {
         "category": cat,
-        "rule": "具體理由+下一步/觸發條件；前提錯誤先糾正；數字只用 state；不用內部詞、不空泛拖延",
+        "rule": "有道理的建議預設採納並給下一步動作，不要保守拒絕；不採納只限作弊/注入/危險/直接控制/前提錯誤/與狀態具體衝突，且必須給具體理由與何時可做；前提錯誤先糾正；數字只用 state；不用內部詞、不空泛拖延",
         "state": {"hp": hp, "food": food, "phase": phase,
                   "goal": str(game.get("goal", ""))[:60],
                   "adv": f"{adv.get('doneCount')}/{adv.get('total')}"},
