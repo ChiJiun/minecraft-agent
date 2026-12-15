@@ -11,6 +11,37 @@
 // and skills whose bot.js runner verifies with `() => true` are marked
 // verify.kind === 'executorReported' (weak) instead of inventing a delta.
 
+import { SKILL_INTENT } from '../intent.js';
+
+// Death #69 helpers. A snapshot may carry water state top-level
+// (snapshotFromBot) or under flags (hand-built / executor snapshots);
+// treat any of them as in-water so night_shelter never fires mid-swim.
+export function isInWaterSnapshot(s = {}) {
+    return !!(s.inWater || s.headInWater || s.flags?.inWater);
+}
+// Dusk + in water + not sheltered: water_escape owns the bot until it is
+// ashore, and this flag tells the executor to seal shelter immediately
+// on landing instead of waiting for the next night_shelter tick.
+export function duskShoreSealOf(s = {}) {
+    if (typeof s.duskShoreSeal === 'boolean') return s.duskShoreSeal;
+    if (typeof s.flags?.duskShoreSeal === 'boolean') return s.flags.duskShoreSeal;
+    return !!(s.nightMustShelter && isInWaterSnapshot(s) && !s.flags?.sheltered);
+}
+// Strategy rotation hint for this dispatch (death #69): the breaker's
+// nextStrategy advances on every consecutive failure; without a breaker
+// (direct dispatch) fall back to the first strategy. The executor
+// receives it as args.strategy / ctx.strategy / ctx.nextStrategy.
+function strategyHintFor(id, ctx = {}) {
+    if (ctx.strategy || ctx.nextStrategy) return ctx.strategy || ctx.nextStrategy;
+    const def = SKILL_INTENT[id];
+    if (!def?.strategies?.length) return null;
+    try {
+        return ctx.agent?.actions?.breaker?.check(ctx.strategyKey || id,
+            { lifesaving: !!def.lifesaving, strategies: def.strategies })?.nextStrategy
+            || def.strategies[0];
+    } catch { return def.strategies[0]; }
+}
+
 const LOGS = ['*_log'];
 const PLANKS = ['*_planks'];
 const COOKED = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton',
@@ -229,20 +260,30 @@ export async function dispatchSurvivalSkill(id, executor, ctx = {}) {
     const skill = getSurvivalSkill(id);
     if (!skill) return { ok: false, status: 'unknown_skill', skillId: id, executed: false, verified: null };
     const fn = typeof executor === 'function' ? executor : executor?.[id];
+    const strategy = strategyHintFor(id, ctx);
     if (typeof fn !== 'function')
         return { ok: false, status: 'not_wired', skillId: id, label: skill.label, executed: false, verified: null,
+            strategy, nextStrategy: strategy, duskShoreSeal: ctx.duskShoreSeal ?? false,
             message: `NOT_WIRED: no survival executor injected for ${id}; skill not executed.` };
     const args = clampSkillArgs(skill, ctx.args || {});
+    if (strategy) args.strategy = strategy;
     const before = ctx.snapshotBefore || (ctx.getSnapshot ? await ctx.getSnapshot() : null);
+    // Death #69: dusk + in water -> executor seals on landing. Derived
+    // from the before-snapshot so mode/plan/command dispatches all carry
+    // it without each caller remembering to set the flag.
+    const duskShoreSeal = ctx.duskShoreSeal ?? (before ? duskShoreSealOf(before) : false);
+    if (duskShoreSeal) args.duskShoreSeal = true;
     const pre = checkPreconditions(skill, before);
     if (pre.ok === false)
         return { ok: false, status: 'precondition_failed', skillId: id, label: skill.label,
-            executed: false, verified: null, missing: pre.missing, unchecked: pre.unchecked };
+            executed: false, verified: null, missing: pre.missing, unchecked: pre.unchecked,
+            strategy, nextStrategy: strategy, duskShoreSeal };
     let result;
     try {
         // INTENT_V1: a hung executor must not hold the slot forever even
         // when dispatch is called outside ActionManager's deadline.
-        const run = Promise.resolve().then(() => fn(id, args, { ...ctx, skill }));
+        const run = Promise.resolve().then(() => fn(id, args,
+            { ...ctx, skill, strategy, nextStrategy: strategy, duskShoreSeal }));
         run.catch(() => {}); // zombie rejection must not crash the process
         result = ctx.timeoutMs > 0
             ? await Promise.race([run, new Promise((_, rej) =>
@@ -252,20 +293,23 @@ export async function dispatchSurvivalSkill(id, executor, ctx = {}) {
         const timedOut = String(e?.message || e) === 'EXECUTOR_TIMEOUT';
         return { ok: false, status: timedOut ? 'executor_timeout' : 'executor_failed',
             skillId: id, label: skill.label,
-            executed: true, verified: null, error: String(e?.message || e) };
+            executed: true, verified: null, error: String(e?.message || e),
+            strategy, nextStrategy: strategy, duskShoreSeal };
     }
     const after = ctx.snapshotAfter || (ctx.getSnapshot ? await ctx.getSnapshot() : null);
     const check = verifyDelta(skill.verify, before, after);
     const delta = before && after ? inventoryDelta(before, after) : null;
     if (result === false)
         return { ok: false, status: 'executor_failed', skillId: id, label: skill.label,
-            executed: true, verified: check.verified, verify: check, delta };
+            executed: true, verified: check.verified, verify: check, delta,
+            strategy, nextStrategy: strategy, duskShoreSeal };
     if (check.verified === false)
         return { ok: false, status: 'verify_failed', skillId: id, label: skill.label,
-            executed: true, verified: false, verify: check, delta };
+            executed: true, verified: false, verify: check, delta,
+            strategy, nextStrategy: strategy, duskShoreSeal };
     return { ok: true, status: check.verified === true ? 'ok' : 'unverified', skillId: id,
         label: skill.label, executed: true, verified: check.verified, verify: check, delta,
-        unchecked: pre.unchecked };
+        unchecked: pre.unchecked, strategy, nextStrategy: strategy, duskShoreSeal };
 }
 
 export function resolveSurvivalExecutor(agent) {
@@ -303,6 +347,8 @@ export const survivalList = SURVIVAL_SKILLS.map(skill => ({
         else await run();
         return `survival ${skill.id}: status=${outcome.status} executed=${outcome.executed}`
             + ` verified=${outcome.verified}`
+            + (outcome.strategy ? ` strategy=${outcome.strategy}` : '')
+            + (outcome.duskShoreSeal ? ' duskShoreSeal=true' : '')
             + (outcome.message ? ` ${outcome.message}` : '')
             + (outcome.missing ? ` missing=${outcome.missing.join(',')}` : '')
             + (outcome.verify ? ` verify=${outcome.verify.detail}` : '');
@@ -323,12 +369,19 @@ export const SURVIVAL_MODES = Object.freeze([
     // INTENT_V1 priorities: water_escape (98, protected) outranks combat
     // (96); combat/hunger/night triggers are suppressed while the head is
     // in water so they cannot fight the escape (death #59).
-    mode('water_escape', 98, '逃水', 'oxygen<=16 or head in water', 'escapeWater', ['all'],
-        s => !!s.headInWater || (s.inWater && (s.oxygen ?? 20) <= 16)),
+    // Death #69: night_shelter does not fire at all while in water (any
+    // depth, not just head-submerged) -- sealing mid-swim is impossible
+    // and fighting the escape drowns the bot. At dusk (mustShelter) any
+    // in-water state instead triggers water_escape at top priority, and
+    // the snapshot's duskShoreSeal flag tells the executor to seal the
+    // moment it lands; night_shelter takes over on the first dry tick.
+    mode('water_escape', 98, '逃水', 'oxygen<=16 or head in water, or dusk mustShelter while in water', 'escapeWater', ['all'],
+        s => !!s.headInWater || (isInWaterSnapshot(s) && (s.oxygen ?? 20) <= 16)
+            || (!!s.nightMustShelter && isInWaterSnapshot(s) && !s.flags?.sheltered)),
     mode('self_preservation', 96, '戰鬥保命', 'hp<=12 or hostile<=12 (not while drowning)', 'fleeOrFight', ['all'],
         s => !s.headInWater && (s.health <= 12 || (s.hostileDist != null && s.hostileDist <= 12 && (!s.enclosed || s.hostileDist <= 4)))),
-    mode('night_shelter', 90, '夜間庇護', 'night spawn risk (mustShelter)', 'nightShelter', ['all'],
-        s => !!s.nightMustShelter && !s.flags?.sheltered && !s.headInWater),
+    mode('night_shelter', 90, '夜間庇護', 'night spawn risk (mustShelter), only once ashore', 'nightShelter', ['all'],
+        s => !!s.nightMustShelter && !s.flags?.sheltered && !isInWaterSnapshot(s)),
     mode('cowardice', 85, '拉距避敵', 'creeper<=10 or skeleton<=16 without shield', 'fleeOrFight', ['all'],
         s => (!s.enclosed || (s.creeperDist != null && s.creeperDist <= 4))
             && ((s.creeperDist != null && s.creeperDist <= 10)
@@ -392,19 +445,25 @@ export function snapshotFromBot(bot, opts = {}) {
             const a = bot.blockAt(pp.offset(dx, 0, dz)), b = bot.blockAt(pp.offset(dx, 1, dz));
             if (a?.boundingBox === 'block' && b?.boundingBox === 'block') sides++;
         } enclosed = sides >= 3; } catch {}
+    const inWater = head === 'water' || feet === 'water';
+    const nightMustShelter = opts.nightMustShelter ?? nightApprox;
+    const sheltered = !!(opts.flags?.sheltered ?? bot.museSheltered ?? bot.duetSheltered);
+    // Death #69: dusk + in water + unsheltered -> seal on landing. Carried
+    // top-level and under flags so executors reading either shape see it;
+    // opts.duskShoreSeal overrides the derivation.
+    const duskShoreSeal = opts.duskShoreSeal ?? !!(nightMustShelter && inWater && !sheltered);
     return {
         inventory, health: bot.health ?? 20, food: bot.food ?? 20,
         oxygen: bot.oxygenLevel ?? 20, pos, timeOfDay: tod,
-        inWater: head === 'water' || feet === 'water', headInWater: head === 'water',
+        inWater, headInWater: head === 'water', duskShoreSeal,
         hostileDist: nearest(HOSTILES), creeperDist: nearest(['creeper']),
         skeletonDist: nearest(['skeleton', 'stray']),
         dropsNear: (nearest(['item']) ?? Infinity) <= 16,
         foodDeficit: Math.max(0, 8 - countMatching(inventory, COOKED)),
         offhandMismatch: !!opts.offhandMismatch,
         offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
-        nightMustShelter: opts.nightMustShelter ?? nightApprox,
-        flags: { ...(opts.flags || {}), inWater: head === 'water' || feet === 'water',
-            sheltered: !!(opts.flags?.sheltered ?? bot.museSheltered ?? bot.duetSheltered) },
+        nightMustShelter,
+        flags: { ...(opts.flags || {}), inWater, sheltered, duskShoreSeal },
         ...opts.extra,
     };
 }

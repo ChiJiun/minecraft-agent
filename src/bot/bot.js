@@ -1385,6 +1385,17 @@ async function swimToward (target, ms = 4500) {
   log('[水中自救] 游泳段 progress=', progress.toFixed(1), 'oxygen=', bot.oxygenLevel, posStr())
   return progress
 }
+// WATER_COLUMN_V1死亡#69:同一水柱浮沉整夜——浮面瞬間離水被當上岸break、落回原柱,
+// 反射重跑同一策略82次熔斷仍續跑。跨呼叫記憶同區連敗與已試岸點/水柱,強制輪替策略。
+const _waterMem = { x: null, z: null, fails: 0, triedLands: new Set(), triedCols: new Set(), lastAt: 0 }
+function waterMemSync () {
+  const p = bot.entity.position
+  if (_waterMem.x == null || Math.hypot(p.x - _waterMem.x, p.z - _waterMem.z) > 16 || Date.now() - _waterMem.lastAt > 600000) {
+    _waterMem.x = p.x; _waterMem.z = p.z; _waterMem.fails = 0; _waterMem.triedLands.clear(); _waterMem.triedCols.clear()
+  }
+  _waterMem.lastAt = Date.now()
+  return _waterMem
+}
 async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋朝岸游moved~0,先找上方淨空水柱橫游換氣,不等氧氣耗盡才挖/墊
   const base = bot.entity.position.floored(); const cols = []
   const cells = []
@@ -1394,7 +1405,11 @@ async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋
     if (top?.name === 'air' && (mid?.name === 'air' || WATER_BLOCKS.includes(mid?.name))) cols.push(base.offset(dx, 0, dz))
   })
   cols.sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))
-  for (const c of cols.slice(0, 3)) {
+  const mem = waterMemSync()
+  let fresh = cols.filter(c => !mem.triedCols.has(`${c.x},${c.z}`))
+  if (!fresh.length && cols.length) { log('[水中自救] 淨空水柱全試過,清記憶換一批方向輪替'); mem.triedCols.clear(); fresh = cols }
+  for (const c of fresh.slice(0, 3)) {
+    mem.triedCols.add(`${c.x},${c.z}`)
     log('[水中自救] 橫游向淨空水柱', c.toString(), '距', c.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
     await swimToward(new Vec3(c.x, bot.entity.position.y, c.z), 3000)
     await swimSurface(2000)
@@ -1618,16 +1633,30 @@ async function escapeWater () {
       { const _h = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h) { if (await waterHostileEscape(_h)) break; continue } } // audit1455:敵對<=8不進慢挖輪替
       if (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16) { await digAboveIfBlocked(); await swimSurface(3000)
         if (eyeInWater() && (bot.oxygenLevel ?? 20) <= 16) { log('[水中自救] 浮不出水面氧氣=', bot.oxygenLevel, '先橫游淨空水柱換氣', posStr()); await openWaterEscape() } } // SURVIVAL_B_V3
-      if (!physicallyInWater()) break // audit0825:陸地不因殘留vehicle續跑游泳輪次
+      // WATER_COLUMN_V1死亡#69:浮面y63.6腳瞬間離水舊版break結束自救,無地面落回y59同柱整夜浮沉。
+      // 只有持續離水+落地(sustainedDry)才算上岸;浮面必須接著橫游到岸/墊高/挖階梯。
+      if (await sustainedDry(800, 1200)) break
+      const mem = waterMemSync()
+      if (mem.fails >= 2 && round === 0) { // 連敗輪替:先橫游淨空+旁柱+挖階梯,不再先朝同一岸游
+        log('[水中自救] 同區連敗', mem.fails, '次,策略輪替:橫游淨空→旁柱→挖階梯→船→換岸點')
+        await openWaterEscape()
+        if (await sustainedDry(800, 1200)) break
+        if ((bot.oxygenLevel ?? 20) > 8 && await tryPillarEscape()) break
+        if ((bot.oxygenLevel ?? 20) > 10 && await digStairUpEscape()) break
+        if (await sustainedDry(800, 1200)) break
+      }
       if (await tryBoatEscape()) break
-      if (!physicallyInWater()) break
-      const lands = await findLandCandidates(32)
+      if (await sustainedDry(800, 1200)) break
+      const allLands = await findLandCandidates(32)
+      let lands = allLands.filter(l => !mem.triedLands.has(`${l.x},${l.y},${l.z}`))
+      if (!lands.length && allLands.length) { log('[水中自救] 岸點全試過無進展,清記憶改錨點/八方向輪替'); mem.triedLands.clear(); lands = [] }
       let progressed = false
       for (const land of lands.slice(0, 3)) {
         log('[水中自救] 朝岸游泳 round=', round, '目標', land.toString(), '距', land.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
         const prog = await swimToward(land, (bot.oxygenLevel ?? 20) <= 8 ? 3000 : 5000)
-        if (waterSafe()) break
+        if (await sustainedDry(600, 1000)) { progressed = true; break }
         if (prog > 1.2) { progressed = true; break }
+        mem.triedLands.add(`${land.x},${land.y},${land.z}`) // 無進展岸點不再重試
         if (eyeInWater()) { await openWaterEscape(); if (!eyeInWater()) { progressed = true; break } } // SURVIVAL_B_V3朝岸無進展先換氣不連試三岸耗氧
         await swimSurface(2000) // 換岸點前先換氣
       }
@@ -1644,14 +1673,26 @@ async function escapeWater () {
           await swimToward(new Vec3(a.x, 62, a.z), 6000)
         } else {
           const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]
-          const [dx, dz] = dirs[round % dirs.length]
+          const [dx, dz] = dirs[(round + waterMemSync().fails) % dirs.length] // WATER_COLUMN_V1連敗換方向不重游同向
           await swimToward(bot.entity.position.offset(dx * 12, 0, dz * 12), 4000)
         }
       }
     }
     const ok = bot.health > 0 && await sustainedDry() // 審計0255死亡#16+0355:浮面/浮沉短暫出水都不算成功,持續離水落地/上船才算
-    if (!ok && bot.health > 0) waterReflexCooldownUntil = Date.now() + 20000
+    const memEnd = waterMemSync()
+    if (ok) { memEnd.fails = 0; memEnd.triedLands.clear(); memEnd.triedCols.clear() }
+    else if (bot.health > 0) {
+      memEnd.fails++
+      // WATER_COLUMN_V1:連敗不設長冷卻擋保命(死亡#69熔斷擋反射沉底),短退避後以輪替策略重跑
+      waterReflexCooldownUntil = Date.now() + ((bot.oxygenLevel ?? 20) <= 12 ? 0 : 5000)
+      log('[水中自救] 同區連敗累計', memEnd.fails, '下次強制換策略(已試岸點', memEnd.triedLands.size, '水柱', memEnd.triedCols.size, ')')
+    }
     log('[水中自救] 結束 ok=', ok, '耗時s=', Math.round((Date.now() - t0) / 1000), 'oxygen=', bot.oxygenLevel, 'hp=', bot.health, posStr())
+    // WATER_COLUMN_V1黃昏上岸即封洞:刷怪風險已到不回地表任務,先挖洞封閉
+    if (ok && !physicallyInWater() && typeof nightRisk === 'function' && nightRisk().mustShelter && typeof digInNow === 'function') {
+      log('[水中自救] 上岸且刷怪風險已到,立即封洞不回地表任務', posStr())
+      try { await digInNow('水中自救上岸黃昏封洞') } catch (e) { log('[水中自救] 上岸封洞失敗', e.message) }
+    }
     return ok
   } finally {
     clearSwimControls(); if (!physicallyInWater()) try { bot.setControlState('jump', false) } catch {}
@@ -2142,7 +2183,7 @@ setInterval(() => {
 setInterval(() => {
   if (!started || !bot.entity || bot.health <= 0 || bot.vehicle) return
   const oxygen = bot.oxygenLevel ?? 20
-  if (physicallyInWater() && (oxygen <= 16 || eyeInWater()) && (oxygen <= 8 || Date.now() >= waterReflexCooldownUntil) && !(oxygen > 12 && typeof isEnclosedNow === 'function' && isEnclosedNow())) { // 審計0355冷卻;審計0425:封閉庇護內水流漫入頭部oxygen=20誤觸反射,挖穿封頂游出暴露+苦力怕;封閉且氧氣>12先留在庇護,氧氣降至12以下才自救脫出
+  if (physicallyInWater() && (oxygen <= 16 || eyeInWater()) && (oxygen <= 12 || Date.now() >= waterReflexCooldownUntil) && !(oxygen > 12 && typeof isEnclosedNow === 'function' && isEnclosedNow())) { // 審計0355冷卻;審計0425:封閉庇護內水流漫入頭部oxygen=20誤觸反射,挖穿封頂游出暴露+苦力怕;封閉且氧氣>12先留在庇護,氧氣降至12以下才自救脫出
     if (inSingleSlot()) bot.setControlState('jump', true) // INTENT_V1槽外只送意圖不直控
     if (!waterReflexBusy && currentSkill !== 'escapeWater') {
       globalThis.__waterReflex = true
@@ -2682,7 +2723,8 @@ async function placeTorchIfDark (force = false) {
     const dark = force || sheltered || isNight() || p.y < 62
     if (!dark) return false
     if (count('torch') < 4 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) {
-      if (await craft('torch', 1)) log('[火把照明] 合成火把，現有', count('torch'))
+      // audit1325:craft finally的ensureOffhand把火把移往副手途中count瞬間=0,原版立刻判無火把不插;等移動落定再計
+      if (await craft('torch', 1)) { await sleep(500); log('[火把照明] 合成火把，現有', count('torch')) }
     }
     if (!has('torch')) { if (Date.now() - lastTorchLogAt > 60000) { log('[火把照明] 無火把且缺煤/木棍 coal=', count('coal') + count('charcoal'), 'stick=', count('stick')); lastTorchLogAt = Date.now() } lastTorchAt = Date.now(); return false } // 審計2058:原每9秒刷一行
     const nearTorch = findBlocks(['torch', 'wall_torch'], 7, 4)
@@ -2695,6 +2737,7 @@ async function placeTorchIfDark (force = false) {
       candidates.push(feet.offset(dx, 1, dz))
       candidates.push(feet.offset(dx, 0, dz))
     }
+    candidates.push(feet) // audit1325:1x1封閉洞鄰格全實心時腳下地板火把是唯一可插位置,原版整夜光照0
     for (const target of candidates) {
       const at = bot.blockAt(target)
       if (!isReplaceable(at)) continue
@@ -4517,7 +4560,8 @@ async function nightWork () {
     busyLooking = true; try { await bot.look(bot.entity.yaw + 0.9, -0.05, false) } catch {}; busyLooking = false
     await sleep(15000); stateLog('夜間工作'); return
   }
-  setGoal(inv().some(i => i.name.endsWith('_pickaxe')) ? `夜晚地下工作/探礦｜距天亮約${minsToDawn}分鐘` : `夜晚庇護等待天亮(無鎬)｜距天亮約${minsToDawn}分鐘`) // 審計1225:無鎬時入口先切地下工作、結尾切回等待,每9s閃爍;入口直接顯示等待
+  const nightFoodOk = foodExpeditionOk('mine') || (bot.food >= 16 && foodReserve().carryCooked >= 1) // audit1325:入口先判定,乾等不標探礦
+  setGoal(!inv().some(i => i.name.endsWith('_pickaxe')) ? `夜晚庇護等待天亮(無鎬)｜距天亮約${minsToDawn}分鐘` : !nightFoodOk ? `夜晚封閉等待天亮(熟食不足不擴隧)｜距天亮約${minsToDawn}分鐘` : `夜晚地下工作/探礦｜距天亮約${minsToDawn}分鐘`) // 審計1225+1325:標籤與實際一致
   await placeTorchIfDark(true)
   await eatIfNeeded()
   await organizeHotbar()
@@ -4525,7 +4569,9 @@ async function nightWork () {
   // 審計2058 P1:無鎬+材料齊全時夜間閒置整夜(工作台在背包未放置);庇護所內 ensureTable 挖壁龕合成木鎬,不離開庇護所
   // 21:10待部署補回:ensureBasics 節流60s(無鎬合成除外),避免每輪 goal 閃爍整理背包
   const noPickCraft = !inv().some(i => i.name.endsWith('_pickaxe')) && countAny(PLANKS) >= 3 && count('stick') >= 2
-  if (noPickCraft || (nearTable.length && Date.now() - (globalThis.__lastNightEnsureAt || 0) > 60000)) { globalThis.__lastNightEnsureAt = Date.now(); await ensureBasics() }
+  // audit1325:背包未變時每65s ensureBasics->整理背包無變更空轉整夜;同簽名跳過,材料變化才重跑
+  const _nightInvSig = invStr()
+  if (noPickCraft || (nearTable.length && Date.now() - (globalThis.__lastNightEnsureAt || 0) > 60000 && globalThis.__lastNightEnsureInv !== _nightInvSig)) { globalThis.__lastNightEnsureAt = Date.now(); globalThis.__lastNightEnsureInv = _nightInvSig; await ensureBasics(); globalThis.__lastNightEnsureInv = invStr() }
   if (countAny(RAW_FOOD_ITEMS) && has('furnace')) await cookFood()
   { const r = foodReserve(); if ((r.carryCooked > FOOD_TARGET.carry || (r.deficitCarry > 0 && r.chestCooked > 0)) && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24) await chestDepositWithdraw() }
   if (has('raw_iron') && has('furnace')) await smeltGeneric('raw_iron', 'iron_ingot', 8)
@@ -4541,7 +4587,6 @@ async function nightWork () {
   const nightFloorY = Math.max(40, memory.nightAnchor.y - 8) // 審計2125+0355:夜間下降上限錨點下8格
   const underBlock = bot.blockAt(p.offset(0, -2, 0)) // 審計0125:nightWork直下挖未查下方,挖穿腳下若是洞穴/熔岩直接墜落(emergencyHole有查、此處漏)
   let dugNight = false
-  const nightFoodOk = foodExpeditionOk('mine') || (bot.food >= 16 && foodReserve().carryCooked >= 1)
   if (!nightFoodOk && Date.now() - (globalThis.__nightFoodLogAt || 0) > 60000) { globalThis.__nightFoodLogAt = Date.now(); log('[夜間食物檢查] 熟食', foodReserve().carryCooked, '飽食', bot.food, '不擴隧挖礦,封閉等待天亮collectFood') } // 審計1555:原每9秒洗版33次/8分,節流60s
   const shaftSides = [[1,0],[-1,0],[0,1],[0,-1]].filter(([dx,dz]) => { const a = bot.blockAt(p.offset(dx,-1,dz)); const b = bot.blockAt(p.offset(dx,0,dz)); return a && a.boundingBox === 'block' && b && b.boundingBox === 'block' }).length
   if (shaftSides < 3) log('[夜間挖礦] 腳下豎井側壁僅', shaftSides, '面,直下挖會破壞庇護圍封,改水平探礦/等待', posStr()) // 審計0425:地表庇護往下挖一格落到側壁開放層,主迴圈判夜間暴露->緊急洞連環下挖進水

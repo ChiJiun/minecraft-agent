@@ -14,6 +14,17 @@
 // cancel (!stop, death) interrupts it. Lower-priority reflexes queue
 // behind it instead of killing the rescue in progress (death #59: a
 // low-hp combat reflex interrupted escapeWater and the bot drowned).
+//
+// Death #69 (stuck in one water column all night): escapeWater failed 82
+// times in a row. The circuit opened, but the lifesaving throttle was
+// measured from attempt *start* and every attempt ran ~6s > the 2s
+// throttle, so the same strategy retried forever with no rotation; then,
+// during a cooldown window, the reflex was blocked outright and the bot
+// sank and drowned. Fixes below: escapeWater carries a rotating
+// `strategies` list and a timeout aligned with the executor's own budget
+// (bot.js escapeWater budgetMs is 360s at night / near hostiles, so the
+// intent deadline must not abandon it at 120s), and the breaker NEVER
+// blocks a lifesaving intent -- it only returns a rotation hint.
 
 export const PRIORITY = Object.freeze({
     water_escape: 98,   // drowning beats everything except explicit cancel
@@ -38,12 +49,25 @@ export const PRIORITY = Object.freeze({
 });
 
 // Per-skill intent defaults. `protected` = once running, no intent may
-// preempt it. `lifesaving` = bypasses queue bound + circuit breaker
-// (throttled instead of blocked). `strategies` = rotation hints surfaced
-// when the circuit breaker opens, so a failing approach changes instead
-// of retrying identically.
+// preempt it. `lifesaving` = bypasses queue bound and is never blocked
+// by the circuit breaker. `strategies` = rotation hints advanced on
+// every consecutive failure, so a failing approach changes instead of
+// retrying identically.
+// escapeWater strategy rotation (death #69): each consecutive failure
+// advances to the next approach instead of re-swimming the same column.
+// shore = swim to nearest land candidate; openWater = horizontal swim to
+// a clear column / surface air; pillar = pillar up from the water;
+// digStair = dig a staircase out of an enclosed pit; boat = place/board a
+// boat; anchor = directed swim toward a known land anchor (base/bed).
+export const ESCAPE_WATER_STRATEGIES = Object.freeze(
+    ['shore', 'openWater', 'pillar', 'digStair', 'boat', 'anchor']);
+
 export const SKILL_INTENT = Object.freeze({
-    escapeWater:  { priority: PRIORITY.water_escape, protected: true,  lifesaving: true,  onPreempt: 'drop',    timeoutMs: 120000 },
+    // timeoutMs: executor budget is 360s (night/hostile) + final
+    // sustained-dry check; 390s aligns with it instead of abandoning a
+    // rescue still inside its own budget (was 120s).
+    escapeWater:  { priority: PRIORITY.water_escape, protected: true,  lifesaving: true,  onPreempt: 'drop',    timeoutMs: 390000,
+                    strategies: ESCAPE_WATER_STRATEGIES },
     fleeOrFight:  { priority: PRIORITY.combat,       protected: false, lifesaving: true,  onPreempt: 'drop',    timeoutMs: 180000 },
     sealShelter:  { priority: PRIORITY.seal,         protected: true,  lifesaving: true,  onPreempt: 'drop',    timeoutMs: 180000 },
     nightShelter: { priority: PRIORITY.night_shelter,protected: true,  lifesaving: true,  onPreempt: 'drop',    timeoutMs: 600000 },
@@ -120,41 +144,60 @@ export function backoffMs(consecutiveFailures, { baseMs = 5000, capMs = 120000 }
 
 // Per-strategy circuit breaker: after `threshold` consecutive failures the
 // strategy cools down with exponential backoff instead of tight-looping
-// (night seal-wall 349 failures/2min pattern). Lifesaving intents are
-// never fully blocked -- they are throttled to one attempt per
-// `lifesavingThrottleMs` so a rescue can still be tried, and the caller
-// gets a `nextStrategy` hint to rotate approach.
+// (night seal-wall 349 failures/2min pattern).
+//
+// Lifesaving intents are NEVER blocked by the breaker (death #69: during
+// a cooldown window the water reflex was refused and the bot drowned).
+// check() always returns allowed:true for them, plus a `nextStrategy`
+// rotation hint that advances on every consecutive failure, so a failing
+// rescue changes approach instead of retrying identically. The old
+// throttle measured from attempt *start* (a ~6s attempt always outran
+// the 2s throttle, so it never throttled anything); the advisory
+// `advisoryRetryAfterMs` is now measured from the failure *end*
+// (`lastFailureAt`, stamped when the attempt settles) and is a hint for
+// callers that want spacing -- it never gates dispatch. Tight-loop
+// protection for lifesaving work comes from intent dedupe (one running
+// copy) and the modes' dispatch throttle, not from refusing a rescue.
 export class CircuitBreaker {
     constructor({ threshold = 3, baseMs = 5000, capMs = 120000, lifesavingThrottleMs = 2000 } = {}) {
         this.threshold = threshold; this.baseMs = baseMs; this.capMs = capMs;
         this.lifesavingThrottleMs = lifesavingThrottleMs;
-        this.state = new Map(); // key -> {fails, openUntil, lastAttemptAt, totalFails, totalOk}
+        this.state = new Map(); // key -> {fails, openUntil, lastAttemptAt, lastFailureAt, totalFails, totalOk}
     }
     _s(key) {
-        if (!this.state.has(key)) this.state.set(key, { fails: 0, openUntil: 0, lastAttemptAt: 0, totalFails: 0, totalOk: 0 });
+        if (!this.state.has(key)) this.state.set(key, { fails: 0, openUntil: 0, lastAttemptAt: 0, lastFailureAt: 0, totalFails: 0, totalOk: 0 });
         return this.state.get(key);
     }
-    // -> {allowed, retryAfterMs, fails, nextStrategy}
+    // -> {allowed, retryAfterMs, fails, nextStrategy, circuitOpen,
+    //     throttled?, advisoryRetryAfterMs?}
     check(key, { lifesaving = false, strategies = null, now = Date.now() } = {}) {
         const s = this._s(key);
+        // Rotation: fails=0 -> strategies[0] (first approach); every
+        // consecutive failure advances one step, cycling the full list.
         const nextStrategy = strategies?.length ? strategies[s.fails % strategies.length] : null;
-        if (now < s.openUntil) {
-            if (lifesaving && now - s.lastAttemptAt >= this.lifesavingThrottleMs) {
-                return { allowed: true, throttled: true, retryAfterMs: 0, fails: s.fails, nextStrategy };
-            }
-            return { allowed: false, retryAfterMs: s.openUntil - now, fails: s.fails, nextStrategy };
+        const circuitOpen = now < s.openUntil;
+        if (lifesaving) {
+            const sinceFailureEnd = s.lastFailureAt ? now - s.lastFailureAt : Infinity;
+            return { allowed: true, retryAfterMs: 0, fails: s.fails, nextStrategy,
+                circuitOpen, throttled: circuitOpen,
+                advisoryRetryAfterMs: Math.max(0, this.lifesavingThrottleMs - sinceFailureEnd) };
         }
-        return { allowed: true, retryAfterMs: 0, fails: s.fails, nextStrategy };
+        if (circuitOpen) {
+            return { allowed: false, retryAfterMs: s.openUntil - now, fails: s.fails, nextStrategy, circuitOpen };
+        }
+        return { allowed: true, retryAfterMs: 0, fails: s.fails, nextStrategy, circuitOpen };
     }
     recordAttempt(key, now = Date.now()) { this._s(key).lastAttemptAt = now; }
-    recordSuccess(key) { const s = this._s(key); s.fails = 0; s.openUntil = 0; s.totalOk++; }
+    recordSuccess(key) { const s = this._s(key); s.fails = 0; s.openUntil = 0; s.lastFailureAt = 0; s.totalOk++; }
+    // `now` is the failure END time (ActionManager records after the
+    // attempt settles); the advisory lifesaving spacing counts from here.
     recordFailure(key, now = Date.now()) {
         const s = this._s(key);
-        s.fails++; s.totalFails++;
+        s.fails++; s.totalFails++; s.lastFailureAt = now;
         if (s.fails >= this.threshold) {
             s.openUntil = now + backoffMs(s.fails - this.threshold + 1, { baseMs: this.baseMs, capMs: this.capMs });
         }
-        return { fails: s.fails, openUntil: s.openUntil };
+        return { fails: s.fails, openUntil: s.openUntil, lastFailureAt: s.lastFailureAt };
     }
     snapshot() {
         return Object.fromEntries([...this.state.entries()].map(([k, v]) => [k, { ...v }]));
