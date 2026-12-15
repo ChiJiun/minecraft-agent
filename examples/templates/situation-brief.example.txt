@@ -1,0 +1,7 @@
+Situation brief (fictional example — the real brief is generated on the game VM and never committed)
+Day 1, daytime, clear. Health 20, food 20, position (0,64,0).
+Goal: example. Queue: gatherWood -> craftChain -> collectFood.
+Inventory: oak_log x4. Cooked food carried 0, chest 2. Shortfalls: coal, iron, torches.
+Known places: home (0,64,0), chest (1,64,0). Bed: none.
+Night tradeoff: continue 0.60 vs shelter 0.40 (agent may override by mainline/opportunity).
+Related techniques: [exampleCategory] One executable technique per string.
