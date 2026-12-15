@@ -193,3 +193,8 @@ state.humanOpening 每輪給 phase/near(羊牛豬雞村民距離)/bed/food/start
 ## NIGHT_MINE_V1 環境判斷夜挖（2026-12-15）
 - 夜間不乾等：已封閉地下/安全庇護、有鎬、無近敵時階梯/水平挖石煤鐵。full=hp>=8且food>=4/熟食>=1；cautious=低血無食（如hp6.7/food0）庇護內階梯/水平隧推進，限深錨點下8、限距14、8分鐘、hp明顯下降即停。推進優先，不保守乾等。
 - 不挖：hp<=2、無鎬/鎬耐久<=2、未封閉地表、敵對<=6、水中低氧、距天亮<1分鐘。挖穿水/熔岩相鄰、洞穴敵對由既有miningGuard/fluidAdjacent擋。
+
+## BOLD_PROGRESS_V1 planner 大膽排程（2026-12-15）
+- 排程偏向主線進度而非安全填充：熟食>=4並行 mineIron、夜間 tier2/3 排 staircaseMine/mineIron/collectFood，不排 organize 乾等。
+- 門檻以 boldProgress state 為準（stage/nextTask/gates）；只有 boldProgress.blockers 非空（hp<=8/低氧/creeper<10）才保守保命。
+- 探索/狩獵/床門檻已放寬（見 strategy-guide BOLD_PROGRESS_V1），planner 不要用舊保守門檻自我設限。
