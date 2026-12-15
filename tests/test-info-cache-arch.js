@@ -1,0 +1,7 @@
+const fs=require('fs'),path=require('path'),assert=require('assert')
+const bot=fs.readFileSync(path.join(__dirname,'..','src','bot','bot.js'),'utf8')
+for(const s of ['INFO_CACHE_ARCH_V1','INFO_CACHE_POLICY','_infoFreshness','tombstones','confidence','freshness','expiresAt','dimension','verify on arrival']) assert(bot.includes(s),'missing '+s)
+assert(bot.includes('version: 5'),'info-memory version 5')
+const doc=fs.readFileSync(path.join(__dirname,'..','docs','info-memory-cache.md'),'utf8')
+for(const s of ['What is cached','How it updates','Invalidation and consistency','tombstone']) assert(doc.includes(s),'doc missing '+s)
+console.log('test-info-cache-arch PASS')
