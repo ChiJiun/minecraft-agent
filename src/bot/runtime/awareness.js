@@ -28,7 +28,7 @@ const FOOD_ANIMALS = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom', '
 function createAwareness ({ file = null, writeAtomic = null, log = () => {}, env = process.env, now = () => Date.now() } = {}) {
   const enabled = env.MUSE_AWARENESS !== '0'
   const blockMode = env.MUSE_AWARENESS_BLOCK === '0' ? 'warn' : 'block'
-  const goalMode = ['on', 'off', 'shadow'].includes(env.MUSE_GOAL_SCORER) ? env.MUSE_GOAL_SCORER : 'shadow'
+  const goalMode = ['on', 'off', 'shadow'].includes(env.MUSE_GOAL_SCORER) ? env.MUSE_GOAL_SCORER : 'on' // SITUATION_V1 目標評分shadow轉正式
   let saved = {}
   if (file) { try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { saved = {} } }
   const world = createWorldModel(saved.world)

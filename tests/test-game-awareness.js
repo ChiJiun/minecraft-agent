@@ -249,7 +249,7 @@ t('facade: tick, remembered food, rule block, experience, persistence, kill swit
   const writes = []
   const writeAtomic = (f, fn) => { writes.push(f); fs.writeFileSync(f, fn()) }
   const a = createAwareness({ file, writeAtomic, env: {}, now: () => now })
-  assert.strictEqual(a.goalMode, 'shadow')
+  assert.strictEqual(a.goalMode, 'on') // SITUATION_V1 正式
   a.tick({ pos: [0, 64, 0], entities: [{ name: 'cow', pos: [50, 64, 0] }, { name: 'cow', pos: [52, 64, 1] }], self: { hp: 20 } })
   now += 60_000
   a.tick({ pos: [0, 64, 0], entities: [{ name: 'skeleton', pos: [10, 64, 0], hostile: true, los: true }], self: { hp: 9 } })

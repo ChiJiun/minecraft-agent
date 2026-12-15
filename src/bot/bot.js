@@ -87,11 +87,11 @@ globalThis.__loopLagMs = 0
 const LOGS = ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log', 'mangrove_log', 'cherry_log', 'pale_oak_log']
 const PLANKS = LOGS.map(l => l.replace('_log', '_planks'))
 const FOODS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton', 'cooked_rabbit', 'cooked_cod', 'cooked_salmon', 'bread', 'baked_potato', 'carrot', 'apple', 'sweet_berries', 'melon_slice', 'dried_kelp', 'beef', 'porkchop', 'mutton', 'rabbit', 'chicken', 'cod', 'salmon', 'rotten_flesh']
-// FOOD_CORE_V1:收集食物是核心常駐任務。熟食目標身上8+箱子16;生肉/種子不冒充熟食庫存。
+// FOOD_CORE_V1:收集食物是核心常駐任務。熟食目標身上4+箱子8;生肉/種子不冒充熟食庫存。
 const COOKED_FOODS = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato']
 const RAW_FOOD_ITEMS = ['beef','porkchop','chicken','mutton','rabbit','cod','salmon','potato']
 const SEED_RESERVE = { wheat_seeds: 4, carrot: 2, potato: 2, beetroot_seeds: 2 }
-const FOOD_TARGET = { carry: 8, chest: 16 }
+const FOOD_TARGET = { carry: 4, chest: 8 } // SIMPLIFY_V1 熟食目標8+16->4+8,夠推進即可
 const ANIMALS = ['pig', 'cow', 'sheep', 'chicken', 'rabbit']
 const HOSTILES = ['zombie', 'skeleton', 'spider', 'creeper', 'enderman', 'witch', 'drowned', 'husk', 'stray', 'pillager']
 let currentGoal = '啟動中'
@@ -350,7 +350,7 @@ function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; 
 // AWARENESS_V1 (2026-12-15): spatial memory, whole-scene threat + time budget, task feasibility,
 // executable rules (rules.json/knowledge.json), situation-keyed experience, goal scoring, planner brief.
 // Pure modules in runtime/; awareness.json is runtime-only (git-ignored). Kill switch MUSE_AWARENESS=0,
-// rule blocks -> warnings with MUSE_AWARENESS_BLOCK=0, goal scorer MUSE_GOAL_SCORER=off|shadow(default)|on.
+// rule blocks -> warnings with MUSE_AWARENESS_BLOCK=0, goal scorer MUSE_GOAL_SCORER=off|shadow|on(default正式).
 let _awInst = null
 function aw () { if (!_awInst) _awInst = require('./runtime/awareness').createAwareness({ file: path.join(__dirname, 'awareness.json'), writeAtomic, log: (...a) => log(...a) }); return _awInst }
 function _awPos () { const p = bot.entity.position; return [p.x, p.y, p.z] }
@@ -388,7 +388,7 @@ function goalScorerTop () {
     const gate = beginnerOpeningGate(r, hasBed, has('chest') || !!memory.chest, baseDone)
     const run = {
       food: (!gate.openingComplete ? r.carryCooked < 4 : !r.secure) && outdoorWorkOk() && now > (globalThis.__foodCoreCooldownUntil || 0),
-      storage: needsStorage() && chestFeasible() && bot.health >= 12 && now - (globalThis.__lastChestStoreAt || 0) > 120000,
+      storage: needsStorage() && chestFeasible() && bot.health >= 6 && now - (globalThis.__lastChestStoreAt || 0) > 120000,
       iron: !ironGearDone() && ironReady() && foodExpeditionOk('mine') && now - (globalThis.__lastIronAt || 0) > 180000,
       coal: !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && now - (globalThis.__lastCoalAt || 0) > 180000,
       base: !baseDone && bot.health >= 12 && humanOpeningDecision().buildOk
@@ -400,6 +400,8 @@ function goalScorerTop () {
       secondsToSpawn: nightRisk().secondsToSpawn, knownFoodDist: known.length ? known[0].dist : null, knownSheepDist: (known.find(k => k.what === 'sheep') || {}).dist ?? null,
       feasible: Object.fromEntries(Object.entries(run).map(([g, ok]) => [g, { ok }])) }
     const pick = a.pickGoal(ctx)
+    globalThis.__situationDecision = { goal: pick && pick.goal, scores: pick && pick.scores, reason: pick && pick.reason, env: (typeof envTaskScores === 'function' ? envTaskScores().slice(0, 3) : []), at: new Date().toISOString() } // SITUATION_V1 局勢判斷記錄理由
+    if (globalThis.__lastSituationGoal !== globalThis.__situationDecision.goal) { globalThis.__lastSituationGoal = globalThis.__situationDecision.goal; log('[局勢判斷]', JSON.stringify(globalThis.__situationDecision)) }
     if (a.goalMode !== 'on' || !pick || !pick.goal || !run[pick.goal]) return null
     return pick.goal
   } catch (e) { return null }
@@ -450,7 +452,7 @@ const SKILLS = {
   craftChain: { requires: '原木/木板/鵝卵石', provides: '工具與工作台' },
   mineStone: { requires: '木鎬以上', provides: '鵝卵石' },
   huntFood: { requires: '附近有成年動物且留種畜', provides: '生肉/食物進帳' },
-  collectFood: { requires: '白天安全或庇護內烹飪存箱', provides: '熟食身上8+箱子16(狩獵/釣魚/採集/農耕/畜牧/烹飪/存箱)' },
+  collectFood: { requires: '白天安全或庇護內烹飪存箱', provides: '熟食身上4+箱子8(狩獵/釣魚/採集/農耕/畜牧/烹飪/存箱)' },
   getWoolBed: { requires: '羊或羊毛3+木板3', provides: '床與重生點' },
   cookFood: { requires: '熔爐+生肉+燃料', provides: '熟食' },
   // 導入自 Voyager 公開技能庫 trial3（MIT，commit 55e45a8）改寫：mineThreeIronOre/smeltRawIron/craftShield/craftIronPickaxe
@@ -463,8 +465,8 @@ const SKILLS = {
   explore: { requires: '白天', provides: '新地形資訊' },
   staircaseMine: { requires: '石鎬+食物+火把', provides: '地下鐵礦/煤炭' },
   farmStart: { requires: '種子+鋤+水邊泥土', provides: '小麥農場' },
-  animalPen: { requires: '柵欄12+', provides: '動物圈' },
-  treehouse: { requires: '木板40+', provides: '樹屋平台主結構' },
+  animalPen: { requires: '柵欄8+', provides: '動物圈' },
+  treehouse: { requires: '木板16+', provides: '樹屋平台主結構' },
   // Mindcraft skills.equip/discard/putInChest/takeFromChest + Voyager equipIron*/equipShield/openChest 改寫
   organizeInventory: { requires: '背包有物品', provides: '盔甲穿戴+快捷欄配置+堆疊整理+箱子存取' },
   // 技能包/Mindcraft 未匯入部分改寫（2026-12-13）
@@ -581,7 +583,7 @@ function foodReserve () {
   const deficitChest = Math.max(0, FOOD_TARGET.chest - chestCooked)
   const hunger = typeof bot.food === 'number' ? bot.food : 20
   const localMineOk = carryCooked >= 2 || (hunger >= 12 && carryCooked >= 1) || hunger >= 16 // BOLD_PROGRESS_V1:熟食4->2,不湊滿8+16才挖礦
-  const deepMineOk = carryCooked >= 6 && chestCooked >= 8 // BOLD_PROGRESS_V1:深礦8+16->6+8,存箱備份底線保留
+  const deepMineOk = carryCooked >= 4 && chestCooked >= 8 // BOLD_PROGRESS_V1:深礦8+16->6+8,存箱備份底線保留
   let nextAction = '食物達標,主線推進'
   if (carryRaw > 0) nextAction = '先烹飪全部生食,再存箱調節'
   else if (deficitCarry > 0 && chestCooked > 0) nextAction = '先開箱補身上熟食到8'
@@ -687,7 +689,7 @@ function beginnerOpeningGate (reserve, bed, chest, starterDone) {
     next: phase === 'first_food_4' ? '先湊身上熟食4,不為箱子16拖延床與庇護'
       : phase === 'storage' ? '床旁做箱子存多餘物資與備份'
       : phase === 'starter_base' ? '完成小而安全基地:牆門照明箱子熔爐工作台(床順手才加)'
-      : '生活圈成立,維持熟食身上8+箱子16' }
+      : '生活圈成立,維持熟食身上4+箱子8' }
 }
 function beginnerAnchor () {
   const candidates = [
@@ -760,8 +762,8 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else if (nc.tier >= 2) { if (memory.farm) push('farmCycle', '照明基地夜間農耕', ['stone_hoe']); push('smeltIron', '基地夜間冶煉', []); push('organizeInventory', '基地夜間整理', []); push('staircaseMine', '基地地下挖礦', ['stone_pickaxe']) }
       push('nightShelter', nc.tier >= 2 ? '能力下降/敵對增多即封洞' : '能力不足封洞過夜', ['stone_sword'])
       if (reserve.carryRaw > 0) push('cookFood', '夜間庇護內烹飪全部生食', [])
-      if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', '庇護所箱子調節熟食8/16與多餘物資', [])
-      if (!reserve.secure) push('collectFood', '天亮核心常駐收集食物(身上8+箱子16)', ['stone_sword'])
+      if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', '庇護所箱子調節熟食4/8與多餘物資', [])
+      if (!reserve.secure) push('collectFood', '天亮核心常駐收集食物(身上4+箱子8)', ['stone_sword'])
       { const nmQ = nightMine(); if (nmQ.ok) push('staircaseMine', 'NIGHT_MINE_V1 ' + nmQ.mode + '夜挖:' + nmQ.reason, ['stone_pickaxe','wooden_pickaxe']); else if (has('stone_pickaxe') && foodExpeditionOk('mine')) push('staircaseMine', '食物檢查通過,庇護所階梯挖鐵', ['stone_pickaxe']) }
       if (!has('stone_pickaxe') && !inv().some(i => i.name.endsWith('_pickaxe'))) { push('gatherWood', '天亮砍樹重建', ['stone_axe']); push('craftChain', '合成木鎬石鎬', []); push('mineStone', '挖3圓石升級石鎬', ['wooden_pickaxe']) }
       return q.slice(0, 4)
@@ -772,8 +774,8 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     if (typeof freeSlots === 'function' && freeSlots() <= 6) push(needsStorage() ? 'chestStore' : 'organizeInventory', needsStorage() ? '存箱保留背包空位' : '整理背包保留6空位', [])
     const hasPick = has('wooden_pickaxe') || has('stone_pickaxe') || has('iron_pickaxe')
     if (!hasPick) { push('gatherWood', '砍樹', ['stone_axe']); push('craftChain', '合成木鎬', []); push('mineStone', '挖石', ['wooden_pickaxe']); push('collectFood', '順路收集食物', ['stone_sword']) }
-    else if (!has('stone_pickaxe')) { push('mineStone', '挖石', ['wooden_pickaxe']); push('craftChain', '合成石工具/熔爐', []); push('collectFood', '收集食物(身上8+箱子16)', ['stone_sword']) }
-    else if (!has('stone_sword')) { push('craftChain', '合成石劍/熔爐', []); push('collectFood', '收集食物(身上8+箱子16)', ['stone_sword']) }
+    else if (!has('stone_pickaxe')) { push('mineStone', '挖石', ['wooden_pickaxe']); push('craftChain', '合成石工具/熔爐', []); push('collectFood', '收集食物(身上4+箱子8)', ['stone_sword']) }
+    else if (!has('stone_sword')) { push('craftChain', '合成石劍/熔爐', []); push('collectFood', '收集食物(身上4+箱子8)', ['stone_sword']) }
     else if (!gate0.openingComplete && reserve.carryCooked >= gate0.foodTargetCarry) {
       // 初學者節奏:身上4熟食後先床/小庇護/箱子/基地,不被8+16庫存拖住
       const wool0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
@@ -793,9 +795,9 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('farmStart', '逐步建立農場留種子', ['stone_hoe'])
       if (!memory.animalPen) push('animalPen', '逐步建立動物圈留種畜', PLANKS.map(n => n.replace('_planks', '_fence')))
       else push('breedAnimals', '繁殖種畜(留飼料)', [])
-      if (reserve.carryCooked > 8 || storageExcess() > 0) push('chestStore', '超額熟食存箱到16', []) // audit-0225: no surplus -> no-op commit blocked planner plans
+      if (reserve.carryCooked > 4 || storageExcess() > 0) push('chestStore', '超額熟食存箱到8', []) // audit-0225: no surplus -> no-op commit blocked planner plans
     }
-    else if (needsStorage() && bot.health >= 12) { push('chestStore', '箱子存多餘圓石木材食物工具', []); if (foodExpeditionOk('mine')) push('mineIron', '食物檢查通過,露天/階梯挖鐵', ['stone_pickaxe']); push('smeltIron', '冶煉生鐵做盾', []) }
+    else if (needsStorage() && bot.health >= 6) { push('chestStore', '箱子存多餘圓石木材食物工具', []); if (foodExpeditionOk('mine')) push('mineIron', '食物檢查通過,露天/階梯挖鐵', ['stone_pickaxe']); push('smeltIron', '冶煉生鐵做盾', []) }
     else if (!ironGearDone() && ironReady()) { // BOLD 挖鐵不再被食物庫存門擋
       if (count('iron_ingot') >= 1) push('craftIronGear', '鐵錠先做盾/鐵器', [])
       else if (count('raw_iron') >= 1) push('smeltIron', '冶煉生鐵', [])
@@ -2058,7 +2060,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, // BOLD_PROGRESS_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -3540,7 +3542,7 @@ async function ensureBasics () {
   const needTable = needPick || !has('stone_pickaxe') || !has('stone_axe') || !has('stone_sword') || !has('furnace') ||
     (woolCount >= 3 && !inv().some(i => i.name.endsWith('_bed'))) ||
     (count('iron_ingot') >= 1 && (!has('shield') || !has('iron_pickaxe') || !has('iron_chestplate') || !has('iron_leggings') || !has('iron_boots') || !has('iron_helmet') || !has('iron_sword'))) ||
-    (has('stone_pickaxe') && has('stone_sword') && !inv().some(i => i.name.endsWith('_boat')) && countAny(PLANKS) >= 16) || (count('leather') >= 5 && !has('iron_chestplate')) || (!inv().some(i => i.name.endsWith('_door')) && !(memory.starterBase && memory.starterBase.checklist && memory.starterBase.checklist.door) && countAny(PLANKS) >= 6) || (!has('stone_hoe') && has('wheat_seeds')) || countAny(PLANKS.map(n=>n.replace('_planks','_fence'))) < 12 // audit-1425:無種子不為石鋤跑工作台
+    (has('stone_pickaxe') && has('stone_sword') && !inv().some(i => i.name.endsWith('_boat')) && countAny(PLANKS) >= 16) || (count('leather') >= 5 && !has('iron_chestplate')) || (!inv().some(i => i.name.endsWith('_door')) && !(memory.starterBase && memory.starterBase.checklist && memory.starterBase.checklist.door) && countAny(PLANKS) >= 6) || (!has('stone_hoe') && has('wheat_seeds')) || countAny(PLANKS.map(n=>n.replace('_planks','_fence'))) < 8 // audit-1425:無種子不為石鋤跑工作台
   // audit-1025:混種木板(oak2+birch3)合不出工作台(配方依木板種類),白天先砍原木補同種木板
   if (needTable && !has('crafting_table') && Math.max(...PLANKS.map(n => count(n))) < 4 && countAny(LOGS) === 0 && outdoorWorkOk() && !sheltered && bot.entity.position.y >= 58) {
     log('[工作台] 混種木板不足4同種,先砍樹補原木', PLANKS.filter(n => count(n)).map(n => n + 'x' + count(n)).join(' '))
@@ -4253,7 +4255,7 @@ function boldDecision (s) {
   const stage = !s.hasStonePick ? 'stone_tools' : s.cooked < 2 ? 'food' : !s.ironDone ? 'iron' : !s.diamondPick ? 'diamond_enchant' : 'nether'
   const nextTask = blockers.length ? 'survive' : stage === 'stone_tools' ? 'craftChain' : stage === 'food' ? 'collectFood' : stage === 'iron' ? 'mineIron' : stage === 'diamond_enchant' ? 'staircaseMine' : 'netherPrep'
   return { mode: 'bold', stage, nextTask, blockers, nightField: s.nightTier >= 3, nightMine: !!s.nightMineOk,
-    gates: { exploreCooked: 2, exploreHp: 12, huntRadius: 48, bedSheepDist: 48, combatHp: 12, retreatHp: 8, ironHp: 8, localMineCooked: 2, deepMine: '6+8', tier2: 'hp12/food12/cooked1/torch4', tier3: 'shield+armor2/hp14/food14/cooked2/torch8/blocks16' } }
+    gates: { exploreCooked: 2, exploreHp: 12, huntRadius: 48, bedSheepDist: 48, combatHp: 10, retreatHp: 6, ironHp: 8, localMineCooked: 2, deepMine: '4+8', tier2: 'hp12/food12/cooked1/torch4', tier3: 'shield+armor2/hp14/food14/cooked2/torch8/blocks16' } }
 }
 function boldSnapshot () { const r = foodReserve(); let creeperDist = 999; try { for (const e of Object.values(bot.entities || {})) if (e && e.name === 'creeper' && e.position) creeperDist = Math.min(creeperDist, e.position.distanceTo(bot.entity.position)) } catch {}
   return { hp: bot.health, food: bot.food, cooked: r.carryCooked, hasStonePick: has('stone_pickaxe'), ironDone: ironGearDone(), diamondPick: has('diamond_pickaxe'),
@@ -4719,8 +4721,8 @@ async function combatLoop (h) {
   await equipBest(['iron_sword','stone_sword','stone_axe','iron_axe']); if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
   const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0
   log('[技巧-戰鬥] 走位冷卻迎戰', h.name, 'hp=', bot.health.toFixed(1))
-  while (Date.now() - start < 9000 && h.isValid && bot.health >= 14) {
-    if (hostilesWithin(16).length >= 2) { log('[戰鬥保命] 第二隻敵對接近,立即撤退'); break }
+  while (Date.now() - start < 20000 && h.isValid && bot.health > 4) { // COMBAT_WINCHANCE:判定勝算已決定迎戰,迴圈只守hp<=4底線(舊版hp>=14與判定hp>=10不一致,10-13血揮0下)
+    if (hostilesWithin(16).length >= 3) { log('[戰鬥勝算] 第三隻敵對接近,勝算重估撤退'); break } // 勝算模型已含怪數,2隻不自動放棄
     const d = bot.entity.position.distanceTo(h.position)
     await lookAtSmooth(h.position.offset(0, (h.height || 1.8) * 0.75, 0))
     // 距離控制:>3.2 前進,<2.2 後退,維持約3格攻擊距離
@@ -4814,24 +4816,39 @@ async function farmAutomationCheck () {
   return await farmCycle()
 }
 
-// ===== COMBAT_SURVIVAL_V4 戰鬥保命決策(純函式可單測) =====
-// 規則:無盾或甲<2件或無石/鐵武器或hp<16或多怪>=2,一律不主動打怪;
-// 苦力怕/骷髏/末影人/女巫永不近戰;夜間暴露優先封洞;白天拉距/墊高/掩體。
+// ===== COMBAT_WINCHANCE_V1 勝算判斷取代硬門檻(2026-12-15使用者:不要技能門檻,agent自行判斷) =====
+// 以擊殺時間 vs 被擊殺時間估勝算:武器DPS/命中率、怪血量/傷害/攻擊間隔、甲盾減傷、食物回血、怪數。
+// 數值採 Normal 保守估計(Easy 實際更有利);苦力怕爆炸/終界使者傳送屬機制風險,不以DPS硬打。
+const MOB_STATS = { zombie:{hp:20,dmg:3,interval:1.0}, husk:{hp:20,dmg:3,interval:1.0}, drowned:{hp:20,dmg:3,interval:1.0}, zombie_villager:{hp:20,dmg:3,interval:1.0}, spider:{hp:16,dmg:2,interval:0.8}, cave_spider:{hp:12,dmg:2,interval:0.8}, skeleton:{hp:20,dmg:3,interval:1.6}, stray:{hp:20,dmg:3,interval:1.6}, creeper:{hp:20,dmg:20,interval:1.5}, enderman:{hp:40,dmg:7,interval:1.0}, witch:{hp:26,dmg:4,interval:1.5}, pillager:{hp:24,dmg:4,interval:1.6} }
+function combatWinChance (s, h) {
+  const mob = MOB_STATS[h.name] || { hp: 20, dmg: 3, interval: 1 }
+  const dps = s.weaponDps || (s.weapon ? 5 : 1) // 石劍5傷/0.65s≈7.7,命中率與走位折算後約5;空手1
+  const ttk = mob.hp / Math.max(0.5, dps)
+  const armorCut = Math.min(0.6, (s.armor || 0) * 0.12)
+  const shieldCut = s.shield ? 0.45 : 0 // 冷卻期間舉盾擋下約半數近戰/箭
+  const incoming = (mob.dmg / mob.interval) * 0.75 * (1 - armorCut) * (1 - shieldCut) * Math.max(1, (s.hostiles || []).length)
+  const effectiveHp = s.hp + Math.min(8, (s.cooked || 0) * 2) // 有熟食可戰後/間隙回血
+  const ttd = effectiveHp / Math.max(0.1, incoming)
+  const ratio = ttd / Math.max(0.1, ttk)
+  const chance = 1 / (1 + Math.exp(-2.2 * Math.log(ratio)))
+  return { chance: +chance.toFixed(2), ttk: +ttk.toFixed(1), ttd: +ttd.toFixed(1), ratio: +ratio.toFixed(2) }
+}
 function combatDecision (s) {
   const hs = (s.hostiles || []).filter(h => h.d < 16).sort((a, b) => a.d - b.d)
   if (!hs.length) return { action: 'none', reason: '無敵對' }
   const h = hs[0]
-  const ready = s.weapon && s.hp >= 12 && ((s.shield && s.armor >= 1) || s.armor >= 3) // BOLD_PROGRESS_V1 迎戰門檻放寬
-  if (s.hp <= 10 && !s.nightExposed && ['skeleton', 'stray', 'pillager'].includes(h.name)) return { action: 'barrierFlee', target: h.name, reason: '低血遇遠程先立掩體再拉距進食' } // audit0925:hp11.7骷髏6格,fleeEat不立掩體直接之字逃只移0.8-2格被射hp9.2且無食物可吃;遠程怪低血更需掩體擋箭
-  if (s.hp <= 8) return { action: s.nightExposed ? 'digIn' : 'fleeEat', target: h.name, reason: 'hp<=8保命撤退進食' } // BOLD 低血撤退12->8底線
-  if (hs.length >= 3 || (hs.length >= 2 && !ready)) return { action: s.nightExposed && !(s.nightTier >= 2) ? 'digIn' : 'flee', target: h.name, reason: '多怪撤退回基地/封洞' } // BOLD 裝備到位可打2隻,3隻底線撤退
-  if (h.name === 'creeper') return { action: h.d < 8 ? 'flee' : 'barrierFlee', target: h.name, reason: '苦力怕保持距離' }
-  if (h.name === 'skeleton' || h.name === 'stray') return { action: ready && h.d < 5 ? 'fight' : s.nightExposed && !(ready && s.nightTier >= 2) ? 'digIn' : 'barrierFlee', target: h.name, reason: ready && h.d < 5 ? 'BOLD盾甲到位骷髏貼身近戰解決' : '骷髏之字+掩體不近戰' }
-  if (['enderman', 'witch', 'pillager'].includes(h.name)) return { action: 'flee', target: h.name, reason: '高危不近戰' }
-  if (['zombie', 'husk', 'drowned', 'spider', 'cave_spider', 'zombie_villager'].includes(h.name) && (h.d >= 10 || (Math.abs(h.dy || 0) >= 4 && h.d >= 6))) return { action: 'watch', target: h.name, reason: '近戰怪遠距或高低差隔離不墊柱' } // audit0755:白天單殭屍13-14格且在下方洞穴(dy11-18)仍pillarOrFlee,墊柱->脫困下降->同怪重觸發15秒一循環無進展;近身<10且同高才墊柱
-  if (!ready) return { action: s.nightExposed ? 'digIn' : (h.name === 'zombie' || h.name === 'husk' ? 'pillarOrFlee' : 'barrierFlee'), target: h.name, reason: '無盾甲不主動打怪' }
-  if (h.d >= 6) return { action: 'watch', target: h.name, reason: '單怪遠距不追' }
-  return { action: 'fight', target: h.name, reason: '盾甲齊全單怪近身' }
+  const wc = combatWinChance(s, h)
+  const geared = s.weapon && ((s.shield && s.armor >= 1) || s.armor >= 3)
+  if (s.hp <= 4) return { action: s.nightExposed ? 'digIn' : 'fleeEat', target: h.name, winChance: wc.chance, reason: 'hp<=4保命底線撤退進食,勝算' + wc.chance }
+  if (h.name === 'creeper') return { action: h.d < 8 ? 'flee' : 'barrierFlee', target: h.name, winChance: wc.chance, reason: '苦力怕爆炸機制風險,拉距不近戰' }
+  if (['enderman', 'witch'].includes(h.name)) return { action: 'flee', target: h.name, winChance: wc.chance, reason: h.name + '機制高危(傳送/藥水)勝算模型不適用,撤退' }
+  if (['zombie', 'husk', 'drowned', 'spider', 'cave_spider', 'zombie_villager'].includes(h.name) && (h.d >= 10 || (Math.abs(h.dy || 0) >= 4 && h.d >= 6))) return { action: 'watch', target: h.name, winChance: wc.chance, reason: '近戰怪遠距或高低差隔離' }
+  // 勝算判斷:>=0.55 試打;0.4-0.55 有掩體/墊高優勢才打;其餘拉距/封洞。遠程怪需貼近才打。
+  const ranged = ['skeleton', 'stray', 'pillager'].includes(h.name)
+  if (wc.chance >= 0.55 && (!ranged || h.d < 8)) return { action: 'fight', target: h.name, winChance: wc.chance, reason: '勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)試打', record: true }
+  if (ranged) return { action: s.nightExposed && !(geared && s.nightTier >= 2) ? 'digIn' : 'barrierFlee', target: h.name, winChance: wc.chance, reason: '遠程怪勝算' + wc.chance + '不足或太遠,掩體拉距' }
+  if (hs.length >= 3) return { action: s.nightExposed && !(s.nightTier >= 2) ? 'digIn' : 'flee', target: h.name, winChance: wc.chance, reason: '多怪勝算' + wc.chance + '撤退' }
+  return { action: s.nightExposed ? 'digIn' : (h.name === 'zombie' || h.name === 'husk' ? 'pillarOrFlee' : 'barrierFlee'), target: h.name, winChance: wc.chance, reason: '勝算' + wc.chance + '不足,拉距/墊高不硬打' }
 }
 function hostilesWithin (r = 16) {
   return Object.values(bot.entities)
@@ -4845,6 +4862,8 @@ function combatSnapshot () {
     hp: bot.health, armor,
     shield: has('shield') || bot.inventory.slots[45]?.name === 'shield',
     weapon: ['iron_sword', 'stone_sword', 'iron_axe', 'stone_axe'].some(n => has(n)),
+    weaponDps: has('iron_sword') ? 6 : has('stone_axe') || has('iron_axe') ? 6.5 : has('stone_sword') ? 5 : 1,
+    cooked: (() => { try { return foodReserve().carryCooked } catch { return 0 } })(),
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), // audit0325死亡#57:mustShelter含白天hostileClose,白天骷髏/殭屍被判夜間暴露挖洞封閉,封好又天亮脫困,骷髏5.5格射死;白天只掩體/墊高/拉距逃跑
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
     hostiles: hostilesWithin(16).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y }))
@@ -4921,7 +4940,11 @@ async function fleeOrFight () {
   }
   if (dec.action === 'fight') {
     setGoal(`迎戰 ${h.name}`)
+    const _hp0 = bot.health; const _mob = h.name // COMBAT_TRY_V1 記錄勝負學習
     await combatLoop(h)
+    memory.combatRecord = memory.combatRecord || {}; const _cr = memory.combatRecord[_mob] = memory.combatRecord[_mob] || { attempts: 0, wins: 0, losses: 0 }
+    _cr.attempts++; if (bot.health <= 0) _cr.losses++; else if (!hostilesWithin(8).some(x => x.name === _mob)) _cr.wins++; _cr.lastHpDelta = +(bot.health - _hp0).toFixed(1); saveMemory()
+    log('[戰鬥學習]', _mob, JSON.stringify(_cr), 'hp', _hp0.toFixed(1), '->', bot.health.toFixed(1))
     if (bot.health < 16) await eatIfNeeded()
     return true
   }
@@ -5780,19 +5803,19 @@ async function starterBase () {
     return true
   }
   const s = new Vec3(sb.site.x, sb.site.y, sb.site.z)
-  // --- 階段2 備料：建材>=71（牆46+屋頂25）且門料（門或木板>=6） ---
+  // --- 階段2 備料：建材>=40先建牆且門料（門或木板>=6） ---
   if (sb.stage === 'materials') {
     while (countAny(PLANKS) < 40 && countAny(LOGS) > 0) {
       const li = inv().find(i => LOGS.includes(i.name))
       if (!li || !await craft(li.name.replace('_log', '_planks'), 1)) break
     }
     const doorReady = inv().some(i => i.name.endsWith('_door')) || countAny(PLANKS) >= 6
-    if (sbMatCount() >= 71 && doorReady) { sb.stage = 'walls'; saveMemory(); log('[開局基地] 備料完成 建材', sbMatCount()); return true }
+    if (sbMatCount() >= 40 && doorReady) { sb.stage = 'walls'; saveMemory(); log('[開局基地] 備料完成 建材', sbMatCount()); return true }
     if (countAny(LOGS) + countAny(PLANKS) / 4 < 12) await gatherLogs(14)
     else if (countAny(['cobblestone', 'cobbled_deepslate']) < 24 && inv().some(i => i.name.endsWith('_pickaxe'))) await mineStone(24)
     else await gatherLogs(14)
     await ensureBasics() // 石劍/石斧/熔爐/箱子/門順手合成
-    log('[開局基地] 備料中 建材', sbMatCount(), '/71 木板', countAny(PLANKS), '鵝卵石', countAny(['cobblestone', 'cobbled_deepslate']), '泥土', count('dirt'))
+    log('[開局基地] 備料中 建材', sbMatCount(), '/40 木板', countAny(PLANKS), '鵝卵石', countAny(['cobblestone', 'cobbled_deepslate']), '泥土', count('dirt'))
     return progress()
   }
   // --- 階段3 牆：5x5 三層，南面中央留門洞 ---
@@ -5897,7 +5920,7 @@ async function animalPen () {
   setGoal('建造動物圈(留種畜)')
   if (!outdoorWorkOk() || bot.entity.position.y < 58) { log('[動物圈取消] 刷怪風險/地下不施工'); globalThis.__policyCancel = true; return false }
   const fenceNames = PLANKS.map(n => n.replace('_planks', '_fence'))
-  if (countAny(fenceNames) < 16) await ensureBasics()
+  if (countAny(fenceNames) < 8) await ensureBasics() // SIMPLIFY 柵欄16->8小圈先行
   const fence = fenceNames.find(n => has(n))
   if (!fence) return false
   const c = bot.entity.position.floored()
@@ -5910,9 +5933,9 @@ async function animalPen () {
   }
   if (!center) return false
   let placed = 0
-  for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
-    if (Math.abs(dx) !== 3 && Math.abs(dz) !== 3) continue
-    if (dx === 0 && dz === 3) continue // 門口缺口，之後引動物進來
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (Math.abs(dx) !== 2 && Math.abs(dz) !== 2) continue
+    if (dx === 0 && dz === 2) continue // 門口缺口，之後引動物進來
     const target = center.offset(dx, 0, dz)
     const below = bot.blockAt(target.offset(0, -1, 0))
     if (!below || below.boundingBox !== 'block') continue
@@ -5921,9 +5944,9 @@ async function animalPen () {
     if (!outdoorWorkOk()) break
   }
   log('[動物圈] 柵欄放置', placed, '中心', center.toString())
-  if (placed >= 10) { memory.animalPen = { x: center.x, y: center.y, z: center.z, fences: placed, breedingReserve: 2, establishedAt: new Date().toISOString() }; saveMemory(); log('[動物圈建立]', memory.animalPen, '成年種畜', JSON.stringify(adultAnimalCounts(48))) }
+  if (placed >= 8) { memory.animalPen = { x: center.x, y: center.y, z: center.z, fences: placed, breedingReserve: 2, establishedAt: new Date().toISOString() }; saveMemory(); log('[動物圈建立]', memory.animalPen, '成年種畜', JSON.stringify(adultAnimalCounts(48))) }
   stateLog('animalPen完成')
-  return placed >= 10
+  return placed >= 8
 }
 async function treehouseStart () {
   setGoal('樹屋基地主結構')
@@ -5934,7 +5957,7 @@ async function treehouseStart () {
     if (!logItem || !await craft(logItem.name.replace('_log', '_planks'), 2)) break
   }
   const plank = PLANKS.find(n => has(n))
-  if (!plank || countAny(PLANKS) < 30) return false
+  if (!plank || countAny(PLANKS) < 16) return false // SIMPLIFY 樹屋木板30->16
   const c = bot.entity.position.floored()
   const baseY = c.y
   let placed = 0
@@ -5968,9 +5991,9 @@ async function treehouseStart () {
   }
   if (count('torch') > 0) await placeAt(new Vec3(c.x, baseY + 5, c.z), 'torch').catch(() => {})
   log('[樹屋] 主結構放置方塊', placed, '中心', c.toString(), '平台y=', baseY + 4)
-  if (placed >= 25) { memory.treehouse = { x: c.x, y: baseY + 4, z: c.z, blocks: placed }; memory.base = memory.treehouse; saveMemory() }
+  if (placed >= 16) { memory.treehouse = { x: c.x, y: baseY + 4, z: c.z, blocks: placed }; memory.base = memory.treehouse; saveMemory() }
   stateLog('treehouse完成')
-  return placed >= 25
+  return placed >= 16
 }
 
 
@@ -6064,8 +6087,8 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
   const sources = []
   const deadline = Date.now() + 4 * 60000
   const tod0 = bot.time ? bot.time.timeOfDay : 6000
-  setGoal('核心常駐收集食物 身上' + startReserve.carryCooked + '/8 箱子' + startReserve.chestCooked + '/16')
-  log('[食物核心開始]', '身上熟食', startReserve.carryCooked + '/8', '箱子熟食', startReserve.chestCooked + '/16', '生食', startReserve.carryRaw, '農場', !!memory.farm, '動物圈', !!memory.animalPen, '種子', JSON.stringify(startReserve.seeds), posStr())
+  setGoal('核心常駐收集食物 身上' + startReserve.carryCooked + '/8 箱子' + startReserve.chestCooked + '/8')
+  log('[食物核心開始]', '身上熟食', startReserve.carryCooked + '/4', '箱子熟食', startReserve.chestCooked + '/8', '生食', startReserve.carryRaw, '農場', !!memory.farm, '動物圈', !!memory.animalPen, '種子', JSON.stringify(startReserve.seeds), posStr())
   const progress = () => { const r = foodReserve(); return r.deficitScore < startReserve.deficitScore || r.carryCooked + r.chestCooked > startReserve.carryCooked + startReserve.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }
   const finish = async (finalize = true) => { if (finalize && count('wheat') >= 3) { sources.push('bread'); await craftBread() }
     if (finalize && countAny(RAW_FOOD_ITEMS) && has('furnace')) { sources.push('cook'); await cookFood() }
@@ -6074,7 +6097,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     const r = foodReserve()
     memory.foodCore = { lastAt: new Date().toISOString(), sources, carryCooked: r.carryCooked, chestCooked: r.chestCooked, secure: r.secure }
     saveMemory()
-    log('[食物核心結束]', '來源', sources.join('>') || '無', '身上熟食', startReserve.carryCooked, '->', r.carryCooked, '/8', '箱子熟食', startReserve.chestCooked, '->', r.chestCooked, '/16', '生食', r.carryRaw, '農場', !!memory.farm, '動物圈', !!memory.animalPen, '達標', r.secure)
+    log('[食物核心結束]', '來源', sources.join('>') || '無', '身上熟食', startReserve.carryCooked, '->', r.carryCooked, '/4', '箱子熟食', startReserve.chestCooked, '->', r.chestCooked, '/8', '生食', r.carryRaw, '農場', !!memory.farm, '動物圈', !!memory.animalPen, '達標', r.secure)
     return progress()
   }
   // 夜晚/地下只做庇護內烹飪與存箱調節,不外出狩獵農耕
@@ -6280,7 +6303,7 @@ async function buildNetherPortalFrame () {
   let placed = 0
   for (const pt of frame) { if (await placeAt(pt, 'obsidian')) placed++ }
   log('[地獄門] 門框放置', placed, '/12（未點火，進地獄需規劃確認）')
-  return placed >= 10
+  return placed >= 8
 }
 // collectblock 礦脈整串採集（背包滿自動存基地箱子）
 async function collectVein (block) {
