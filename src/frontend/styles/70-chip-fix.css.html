@@ -95,8 +95,8 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
    固定 top 會被卡片蓋住）；meta 改刻意兩列網格；英文長按鈕背包/成就手機只留圖示。 */
 @media(max-width:640px){
   #view-switch{top:calc(8px + env(safe-area-inset-top,0px));left:8px;gap:4px}
-  #inv-btn{top:calc(8px + env(safe-area-inset-top,0px));right:52px;width:40px!important;padding:0!important}
-  #adv-btn{top:calc(8px + env(safe-area-inset-top,0px))!important;right:8px;width:40px!important;padding:0!important}
+  #inv-btn{top:calc(8px + env(safe-area-inset-top,0px));right:98px;width:40px!important;padding:0!important}
+  #adv-btn{top:calc(8px + env(safe-area-inset-top,0px))!important;right:8px;width:auto!important;padding:0 8px!important}
   #inv-btn .btn-label,#adv-btn .btn-label{display:none}
   #mode-btn,#gamma-btn,#toggle-view-btn{padding:0 7px!important;font-size:12px!important}
   #goal-bar{top:calc(56px + env(safe-area-inset-top,0px))!important}
@@ -116,13 +116,13 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
 }
 @media(max-width:380px){
   #toggle-view-btn,#mode-btn,#gamma-btn{width:auto;padding:0 6px!important;font-size:11.5px!important}
-  #inv-btn{right:50px}#adv-btn{right:6px}
+  #inv-btn{right:96px}#adv-btn{right:6px}
   #dm-name{width:74px}
 }
 
 /* LAYOUT_V2 + SURVIVED_DAYS_V1（2026-12-15 版面重新思考）:
    目標卡改資訊層級:頂列=主線標題+累積存活天數大數字藥丸(一眼看進度),
-   中段=Current/Sub-goal,底欄=四格統計網格(時間/成就/死亡/座標)等寬對齊,
+   中段=Current/Sub-goal,底欄=三格統計網格(時間/死亡/座標)等寬對齊,成就數量在成就按鈕,
    取代舊 meta 任意換行置中。手機頂列不擠壓、統計 2x2。 */
 #goal-bar{width:min(460px,94vw)!important;gap:6px}
 .goal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.14)}
@@ -130,7 +130,7 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
 .survived-pill{display:inline-flex;align-items:baseline;gap:5px;flex:none;background:linear-gradient(180deg,rgba(126,231,135,.28),rgba(126,231,135,.14));border:1px solid rgba(126,231,135,.55);border-radius:999px;padding:3px 12px}
 .survived-pill small{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.85}
 .survived-pill b{font-size:19px;font-weight:900;line-height:1;color:#7ee787;text-shadow:0 1px 3px rgba(0,0,0,.6)}
-.goal-meta{display:grid!important;grid-template-columns:repeat(4,1fr);gap:4px 8px;justify-content:stretch}
+.goal-meta{display:grid!important;grid-template-columns:repeat(3,1fr);gap:4px 8px;justify-content:stretch}
 .goal-meta .goal-cell{flex-direction:column;align-items:flex-start!important;gap:0;min-width:0}
 .goal-meta .goal-cell small{font-size:9.5px;letter-spacing:.05em;text-transform:uppercase}
 .goal-meta .goal-cell b{font-size:12px;white-space:nowrap}
@@ -139,6 +139,72 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
   .survived-pill{padding:2px 10px}.survived-pill b{font-size:17px}
   .goal-meta{grid-template-columns:repeat(2,1fr);gap:5px 10px}
 }
+/* FONT_TYPE_V1（2026-12-15 字體與字級）：統一字體堆疊與字級階層。
+   系統字體（不外載字型檔，載入不變慢）；英文優先、中文 fallback；
+   數字 tabular 對齊不跳動。階層：標籤11 / 次要12.5 / 內文14 / 強調15.5 / 大數字20，
+   最小可讀字 11px（舊 meta 標籤 9.5px 太小）。 */
+:root{
+  --font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;
+  --fs-label:11px;--fs-sm:12.5px;--fs-base:14px;--fs-md:15.5px;--fs-lg:17px;--fs-xl:20px;
+  --btn-font:13.5px;--btn-icon:14px;
+}
+html,body,button,input,select,textarea{font-family:var(--font-ui)}
+#toggle-view-btn,#mode-btn,#gamma-btn,#inv-btn,#adv-btn,#dm-bar button,#ui-toggle-btn,
+#full-overlay button,#inv-close,#adv-close,.adv-tab{font-family:var(--font-ui)!important}
+body{font-size:var(--fs-base);line-height:1.45;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+#goal-bar,#stat-chip,#token-banner,#conn-banner,#bright-label,#dm-msg,
+.goal-meta .goal-cell b,.survived-pill b,#adv-count,#xp-level{font-variant-numeric:tabular-nums}
+.goal-head-title{font-size:var(--fs-base)}
+.survived-pill small{font-size:var(--fs-label)}
+.survived-pill b{font-size:var(--fs-xl)}
+.goal-row small{font-size:var(--fs-label)}
+.goal-main b{font-size:var(--fs-base)}
+.goal-current b{font-size:var(--fs-md)}
+.goal-small b{font-size:13.5px}
+.goal-meta .goal-cell small{font-size:10.5px}
+.goal-meta .goal-cell b{font-size:var(--fs-sm)}
+#view-mode-label,#stat-chip,#bright-label{font-size:var(--fs-sm)}
+#token-banner,#conn-banner,#dm-msg{font-size:13.5px}
+#token-banner.exhausted{font-size:var(--fs-md)}
+#info-panel{font-size:13.5px;line-height:1.65}
+#loading{font-size:var(--fs-xl)!important}
+#loading-sub{font-size:var(--fs-base)!important}
+#loading-skip{font-size:var(--fs-md)!important;font-family:var(--font-ui)}
+#full-overlay{font-size:22px!important}
+#inv-panel{font-family:var(--font-ui)}
+#inv-panel .inv-title{font-size:var(--fs-lg)}
+#inv-tip{font-size:var(--fs-base)}
+#adv-head b{font-size:19px}
+#adv-count{font-size:var(--fs-md)}
+.adv-tab{font-size:var(--fs-base)!important}
+#adv-tip{font-size:var(--fs-base)}
+#adv-tip .d{font-size:var(--fs-sm);line-height:1.55}
+.dm-item{font-size:16px}
+.dm-item.dm-official{font-size:17px}
+.dm-replyto{font-size:var(--fs-sm)}
+#dm-bar input{font-size:13.5px;font-family:var(--font-ui)}
+.slot .count{font-size:var(--fs-md)}
+.inv-slot .count{font-size:var(--fs-base)}
+#offhand-slot::after{font-size:var(--fs-label)}
+@media(max-width:640px){
+  :root{--btn-font:13px}
+  #mode-btn,#gamma-btn,#toggle-view-btn{font-size:12.5px!important}
+  .goal-head-title{font-size:13.5px}
+  .survived-pill b{font-size:18px}
+  .goal-row small{font-size:10.5px}
+  .goal-main b{font-size:13.5px}
+  .goal-current b{font-size:14.5px}
+  .goal-small b{font-size:13px}
+  .goal-meta .goal-cell small{font-size:10px}
+  .goal-meta .goal-cell b{font-size:12px}
+  #dm-bar input{font-size:14px}
+  .dm-item{font-size:15px}
+  .dm-item.dm-official{font-size:16px}
+  #inv-panel .inv-title{font-size:var(--fs-md)}
+}
+/* ADV_COUNT_ON_BUTTON_V1 成就數量藥丸在成就按鈕內(桌面標籤後/手機圖示後),資訊格不重複 */
+#adv-btn-count{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:rgba(126,231,135,.22);border:1px solid rgba(126,231,135,.5);color:#a7f3b0;font-size:11.5px;font-weight:800;line-height:1.35;vertical-align:1px}
+@media(max-width:640px){#adv-btn-count{margin-left:4px;padding:0 6px;font-size:11px}}
 </style>
 </body>
 </html>
