@@ -38,8 +38,10 @@ function render(){
   n.onmousemove=e=>{tip.style.left=Math.min(innerWidth-300,e.clientX+16)+'px';tip.style.top=(e.clientY+16)+'px'};
   n.onmouseleave=()=>tip.style.display='none';n.onclick=e=>{tip.innerHTML='<b>'+d[4]+'</b>'+(done.has(d[0])?' ✔':'')+'<div class="d">'+d[5]+'</div>';tip.style.display='block';tip.style.left=Math.min(innerWidth-300,e.clientX+12)+'px';tip.style.top=Math.max(8,e.clientY-70)+'px'};tree.appendChild(n)});
 }
+let advTimer=null;
+function refreshAdv(){fetch('/status.json',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.advancements&&Array.isArray(s.advancements.done)){adv=s.advancements;render()}else{const m=String(s.goal||'').match(/(?:成就|Advancements)\s*(\d+)\s*\/\s*(\d+)/);if(m){document.getElementById('adv-count').textContent=m[1]+' / '+m[2];document.querySelector('#adv-prog i').style.width=(m[1]/m[2]*100)+'%'}}}).catch(()=>{})} // ADV_PANEL_COUNT_V1:開啟即抓實際成就清單,無清單時至少用goal計數,不顯示fallback假數字
 function toggle(force){const o=document.getElementById('adv-overlay');const open=force!==undefined?force:!o.classList.contains('open');
- o.classList.toggle('open',open);if(open){render();fetch('/status.json',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.advancements){adv=s.advancements;render()}}).catch(()=>{})}}
+ o.classList.toggle('open',open);if(open){render();refreshAdv();clearInterval(advTimer);advTimer=setInterval(refreshAdv,5000)}else clearInterval(advTimer)}
 document.getElementById('adv-btn').onclick=()=>toggle();document.getElementById('adv-close').onclick=()=>toggle(false);document.getElementById('adv-overlay').addEventListener('click',e=>{if(e.target.id==='adv-overlay')toggle(false)});
 document.addEventListener('keydown',e=>{if(e.code==='KeyL')toggle();if(e.code==='Escape')toggle(false)});
 window.__duetAdv={toggle,render,get adv(){return adv}};

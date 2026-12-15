@@ -9,8 +9,8 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
 
   const io = require('socket.io')(http, { path: prefix + '/socket.io', transports: ['websocket', 'polling'] })
 
-  // [Muse patch] 視角切換 + HUD status
-  // 預設模式（全域）由啟動參數決定；每位觀眾可用 cookie muse_view=first|third 各自切換
+  // [Duet patch] 視角切換 + HUD status
+  // 預設模式（全域）由啟動參數決定；每位觀眾可用 cookie duet_view=first|third 各自切換
   let firstPersonState = firstPerson
   function statusData () {
     const slots = []
@@ -18,13 +18,6 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
       const it = bot.inventory ? bot.inventory.slots[i] : null
       slots.push(it ? { name: it.name, count: it.count } : null)
     }
-    const allSlots = []
-    for (let i = 0; i <= 45; i++) {
-      const it = bot.inventory ? bot.inventory.slots[i] : null
-      allSlots.push(it ? { name: it.name, count: it.count, displayName: it.displayName, durabilityUsed: it.durabilityUsed || 0, maxDurability: it.maxDurability || null } : null)
-    }
-    let biome = null
-    try { const b = bot.blockAt(bot.entity.position); biome = b && b.biome ? (b.biome.name || b.biome.displayName || (b.biome.id != null ? "biome#" + b.biome.id : null)) : null } catch (e) {}
     const inv = {}
     if (bot.inventory) for (const i of bot.inventory.items()) inv[i.name] = (inv[i.name] || 0) + i.count
     const p = bot.entity ? bot.entity.position : { x: 0, y: 0, z: 0 }
@@ -33,19 +26,14 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
       xpLevel: bot.experience ? bot.experience.level : 0,
       xpProgress: bot.experience ? bot.experience.progress : 0,
       pos: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) },
-      goal: bot.museGoal || '',
-      advancements: bot.museAdvancements || null,
-      digging: bot.museDigging ? { x: bot.museDigging.x, y: bot.museDigging.y, z: bot.museDigging.z, name: bot.museDigging.name,
-        progress: Math.min(1, (Date.now() - bot.museDigging.startedAt) / Math.max(1, bot.museDigging.durationMs)) } : null,
-      yaw: bot.entity ? bot.entity.yaw : null, pitch: bot.entity ? bot.entity.pitch : null,
+      goal: bot.duetGoal || '',
+      offhand: bot.duetOffhand || null,
       heldSlot: bot.quickBarSlot,
       hotbar: slots,
-      slots: allSlots,
-      offhand: bot.museOffhand || null,
-      biome,
       inventory: inv,
       timeOfDay: bot.time ? bot.time.timeOfDay : null,
       survivalDays: bot.museSurvival ? bot.museSurvival.survivalDays : null, worldDay: bot.museSurvival ? bot.museSurvival.worldDay : (bot.time ? Math.floor(bot.time.age / 24000) + 1 : null), playDays: bot.museSurvival ? bot.museSurvival.playDays : null, // SURVIVED_CURRENT_LIFE_V1:單條命存活天數,死亡歸零;playDays累積遊玩天數
+      advancements: bot.museAdvancements ? { done: bot.museAdvancements.done || [], doneCount: bot.museAdvancements.doneCount, total: bot.museAdvancements.total, byTab: bot.museAdvancements.byTab, recent: bot.museAdvancements.recent } : null, // ADV_PANEL_COUNT_V1:成就面板計數資料來源(原status無此欄,面板永遠fallback 6)
       firstPersonDefault: firstPersonState, viewers: sockets.length, maxViewers: MAX_VIEWERS
     }
   }
@@ -54,93 +42,10 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   })
   app.get(prefix + '/toggle-view', (req, res) => {
     firstPersonState = !firstPersonState
-    console.log('[viewer] default view switched to', firstPersonState ? 'First person' : 'Third person')
+    console.log('[viewer] 預設視角切換為', firstPersonState ? '第一人稱' : '第三人稱')
     res.json({ firstPerson: firstPersonState, mode: firstPersonState ? 'first-person' : 'third-person' })
   })
   app.get(prefix + '/status.json', (req, res) => res.json(statusData()))
-
-  // [彈幕] 觀眾留言：只儲存與廣播給其他觀眾，絕不傳給 bot、不控制遊戲
-  const dmFs = require('fs')
-  const DM_FILE = '/srv/minecraft/bot/danmaku.jsonl'
-  const DM_MAX_LEN = 60
-  const DM_BANNED = ['Fuck your mother','fuck you','Damn it','Damn it','Fuck','Fucking annoying','Moron','Idiot','fuck','shit','bitch','nigger','porn','gambling','Casino','Add on Line','Add on Line','DM me','http://','https://','www.','.com','.tw','.net','discord.gg','t.me/']
-  const dmRecent = []
-  try {
-    const lines = dmFs.readFileSync(DM_FILE, 'utf8').trim().split('\n').slice(-50)
-    for (const l of lines) { try { dmRecent.push(JSON.parse(l)) } catch (e) {} }
-  } catch (e) {}
-  const dmRate = new Map() // ip -> [timestamps]
-  function dmClean (s, max) {
-    return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
-  }
-  const dmGlobal = []
-  app.post(prefix + '/danmaku', express.json({ limit: '2kb' }), (req, res) => {
-    const ip = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?'
-    const now = Date.now()
-    while (dmGlobal.length && now - dmGlobal[0] > 60000) dmGlobal.shift()
-    if (dmGlobal.length >= 60) return res.status(429).json({ ok: false, error: 'Chat too lively, post later' })
-    // cookie 識別防出口 IP 輪替繞過頻率限制
-    let dmId = ((req.headers.cookie || '').match(/dm_id=([a-z0-9]{8,32})/) || [])[1]
-    if (!dmId) {
-      dmId = Math.random().toString(36).slice(2, 14)
-      res.setHeader('Set-Cookie', 'dm_id=' + dmId + '; Path=/; Max-Age=31536000; SameSite=Lax')
-    }
-    const rateKey = dmId // cookie為主鍵，IP輪替繞不過；IP另計
-    const hits = (dmRate.get(rateKey) || []).filter(t => now - t < 60000)
-    const ipHits = (dmRate.get('ip:' + ip) || []).filter(t => now - t < 60000)
-    if (ipHits.length >= 20) return res.status(429).json({ ok: false, error: 'At most 10 per minute' })
-    if (hits.length && now - hits[hits.length - 1] < 3000) return res.status(429).json({ ok: false, error: 'Too fast, post again in 3 seconds' })
-    if (hits.length >= 10) return res.status(429).json({ ok: false, error: 'At most 10 per minute' })
-    const text = dmClean(req.body && req.body.text, DM_MAX_LEN)
-    const name = dmClean(req.body && req.body.name, 16) || 'viewer'
-    if (!text) return res.status(400).json({ ok: false, error: 'comment cannot be blank' })
-    const lower = text.toLowerCase()
-    if (DM_BANNED.some(w => lower.includes(w))) return res.status(400).json({ ok: false, error: 'comment contains disallowed content' })
-    hits.push(now); dmRate.set(rateKey, hits); ipHits.push(now); dmRate.set('ip:' + ip, ipHits); dmGlobal.push(now)
-    if (dmRate.size > 500) for (const [k, v] of dmRate) if (!v.length || now - v[v.length - 1] > 120000) dmRate.delete(k)
-    const msg = { ts: now, name, text }
-    dmRecent.push(msg); if (dmRecent.length > 50) dmRecent.shift()
-    try {
-      dmFs.appendFileSync(DM_FILE, JSON.stringify(msg) + '\n')
-      const st = dmFs.statSync(DM_FILE)
-      if (st.size > 5 * 1024 * 1024) { // 5MB 輪替，保留最近一半供審計分析
-        const keep = dmFs.readFileSync(DM_FILE, 'utf8').split('\n').slice(-2000).join('\n')
-        dmFs.writeFileSync(DM_FILE, keep)
-      }
-    } catch (e) { console.log('[chat] Save failed', e.message) }
-    io.emit('danmaku', msg)
-    res.json({ ok: true, msg })
-  })
-  app.get(prefix + '/danmaku.json', (req, res) => {
-    const since = Number(req.query.since || 0)
-    res.json({ messages: dmRecent.filter(m => m.ts > since) })
-  })
-
-  // [Muse patch] 真實客戶端 HLS 串流（同 port 3007，觀眾上限保護）
-  const streamIps = new Map()
-  app.use(prefix + '/stream', (req, res, next) => {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '?'
-    const now = Date.now()
-    for (const [k, t] of streamIps) if (now - t > 30000) streamIps.delete(k)
-    if (!streamIps.has(ip) && streamIps.size >= 20) return res.status(503).send('full')
-    streamIps.set(ip, now)
-    res.setHeader('Cache-Control', req.path.endsWith('.m3u8') ? 'no-cache' : 'public, max-age=30')
-    next()
-  }, express.static('/srv/minecraft/bot/stream'))
-  // MuseCam supervisor 自動啟動（已在跑就不重複）
-  try {
-    const fs = require('fs')
-    const pidFile = '/srv/minecraft/cam/supervisor.pid'
-    let alive = false
-    try { const pid = Number(fs.readFileSync(pidFile, 'utf8')); process.kill(pid, 0); alive = true } catch (e) {}
-    if (!alive && process.env.CAM_AUTOSTART !== '0') {
-      const child = require('child_process').spawn('/bin/sh', ['/srv/minecraft/cam/start-cam.sh'],
-        { detached: true, stdio: 'ignore', env: { HOME: '$HOME', PATH: '/usr/local/bin:/usr/bin:/bin' } })
-      fs.writeFileSync(pidFile, String(child.pid))
-      child.unref()
-      console.log('[cam] MuseCam supervisor started pid', child.pid)
-    }
-  } catch (e) { console.log('[cam] autostart failed', e.message) }
 
   // 靜態資源長快取（首次載入改善）；index.html 不快取確保拿到新 HUD
   app.use((req, res, next) => {
@@ -160,7 +65,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   const ipCounts = {}
   let approxBytesOut = 0
   setInterval(() => {
-    console.log(`[viewer usage] online viewers=${sockets.length}/${MAX_VIEWERS} cumulative approx outbound=${(approxBytesOut/1048576).toFixed(1)}MB`)
+    console.log(`[viewer用量] 線上觀眾=${sockets.length}/${MAX_VIEWERS} 累計約出站=${(approxBytesOut/1048576).toFixed(1)}MB`)
   }, 300000)
   const primitives = {}
 
@@ -186,7 +91,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   io.on('connection', (socket) => {
     // HUD 專用連線：只送 status，不建立 WorldView（省區塊流量）
     if (socket.handshake.query && socket.handshake.query.hud === '1') {
-      const send = () => socket.emit('muse-status', statusData())
+      const send = () => socket.emit('duet-status', statusData())
       send()
       const timer = setInterval(send, 500)
       socket.on('disconnect', () => clearInterval(timer))
@@ -196,8 +101,8 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
       (socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
       socket.handshake.address || 'unknown')
     if (sockets.length >= MAX_VIEWERS || (ipCounts[ip] || 0) >= MAX_PER_IP) {
-      console.log('[viewer] Rejecting new viewer (full or too many from same IP) current', sockets.length)
-      socket.emit('muse-full', { viewers: sockets.length, maxViewers: MAX_VIEWERS })
+      console.log('[viewer] 拒絕新觀眾（已滿或同IP過多）目前', sockets.length)
+      socket.emit('duet-full', { viewers: sockets.length, maxViewers: MAX_VIEWERS })
       setTimeout(() => socket.disconnect(true), 500)
       return
     }
@@ -205,9 +110,9 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
     socket.emit('version', bot.version)
     sockets.push(socket)
 
-    // 每位觀眾各自的視角：cookie muse_view 優先，否則用預設
+    // 每位觀眾各自的視角：cookie duet_view 優先，否則用預設
     const cookie = (socket.handshake.headers && socket.handshake.headers.cookie) || ''
-    const m = cookie.match(/muse_view=(first|third)/)
+    const m = cookie.match(/duet_view=(first|third)/)
     const socketFirstPerson = true // 永遠帶 pitch，視角由 client 本機瞬間切換
 
     const effectiveViewDistance = sockets.length > 15 ? Math.min(viewDistance, 4) : viewDistance // 人多時降視距省流量
@@ -238,7 +143,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
     })
   })
 
-  http.listen(port, process.env.VIEWER_HOST || undefined, () => {
+  http.listen(port, () => {
     console.log(`Prismarine viewer web server running on *:${port}`)
   })
 

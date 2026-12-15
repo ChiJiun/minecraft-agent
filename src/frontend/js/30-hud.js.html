@@ -388,11 +388,11 @@
         const titleM = (parts[0] || '').match(/^(.*?)\s*(Day\s*\d+)?$/)
         const title = 'Beat the dragon | All advancements'
         const day = titleM[2] || ''
-        const adv = parts.find(t => /^成就/.test(t)) || ''
+        const adv = parts.find(t => /^(成就|Advancements)/.test(t)) || '' // ADV_PANEL_COUNT_V1:goal英文化後按鈕計數也要認英文
         // 三層目標：主線（標題列）／當前目標（正在做的）／小目標（承諾子目標，去掉秒數與次數雜訊）
         const smallGoal = (parts.find(t => /^小目標/.test(t)) || '').replace(/^小目標[:：]\s*/, '')
           .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || 'Planning'
-        const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join(' | ') || 'Exploring'
+        const goal = parts.filter((t, i) => i > 0 && !/^(成就|Advancements)/.test(t) && !/^小目標/.test(t)).join(' | ') || 'Exploring'
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
         // GAME_TIME_V1 遊戲時間/晝夜：tod 0=06:00、6000=正午、12000=18:00 日落、18000=午夜
         const tod = s.timeOfDay
