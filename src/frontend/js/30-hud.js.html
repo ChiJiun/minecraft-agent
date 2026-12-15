@@ -404,14 +404,33 @@
           gameTime = phase + ' ' + hh + ':' + mm
         }
         document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title
-        // SURVIVED_DAYS_V1 累積存活天數:世界累積天數(Day N,跨死亡累計),status 若帶 survivalDays/day 優先
+        // ADV_COUNT_ON_BUTTON_V1 成就數量只顯示在成就按鈕上,資訊格不再重複(使用者:不用兩個)
+        const advCount = ((adv.match(/\d+\s*\/\s*\d+/) || [])[0] || (s.advancements && s.advancements.done ? s.advancements.done.length + '/105' : '')).replace(/\s/g, '')
+        const advBtn = document.getElementById('adv-btn')
+        if (advBtn && advCount) {
+          if (!advBtn.querySelector('.btn-label')) advBtn.innerHTML = '<span class="btn-icon">🏆</span><span class="btn-label">Advancements</span>'
+          let advCnt = document.getElementById('adv-btn-count')
+          if (!advCnt) { advCnt = document.createElement('span'); advCnt.id = 'adv-btn-count'; advBtn.appendChild(advCnt) }
+          if (advCnt.textContent !== advCount) advCnt.textContent = advCount
+          advBtn.title = 'Advancements ' + advCount + ' (L)'
+        }
+        // SURVIVED_PLAYED_DAYS_V1 兩個天數並列(使用者澄清:累積存活天數跟遊玩天數都寫):
+        // 累積存活天數=遊戲內世界天數 Day N(跨死亡累計);遊玩天數=現實天數,2026-12-13(台北)開播起算第1天
         const dayNum = s.survivalDays ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
-        const survived = dayNum != null ? '<span class="survived-pill" title="Cumulative days survived in this world"><small>Survived</small><b>' + dayNum + '</b><small>days</small></span>' : ''
+        const survived = dayNum != null ? '<span class="survived-pill" title="Cumulative in-game days survived (across deaths)"><small>Survived</small><b>' + dayNum + '</b><small>days</small></span>' : ''
+        let playedDays = s.playDays ?? s.playedDays ?? null
+        if (playedDays == null) {
+          try {
+            const tp = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+            playedDays = Math.max(1, Math.round((Date.parse(tp + 'T00:00:00Z') - Date.parse('2026-12-13T00:00:00Z')) / 86400000) + 1)
+          } catch (e) { playedDays = null }
+        }
         document.getElementById('goal-bar').innerHTML =
           '<div class="goal-head"><span class="goal-head-title">🎯 ' + esc(title) + '</span>' + survived + '</div>' +
           '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
           '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
-          '<span class="goal-cells goal-meta">' + cell('Game time', gameTime) + cell('Advancements', adv.replace(/^成就\s*/, '')) +
+          '<span class="goal-cells goal-meta">' + cell('Game time', gameTime) +
+          cell('Days played', playedDays != null ? '📅 Day ' + playedDays : '') +
           cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
           cell('Position', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
       }
