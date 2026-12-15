@@ -4811,7 +4811,7 @@ async function gatherLogs (target = 10) {
   let fails = 0
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
   while (countAny(LOGS) + countAny(PLANKS) / 4 < target && fails < 5 && outdoorWorkOk()) {
-    if (isInPitNow()) { log('[砍樹坑內] 掉坑先脫困再砍樹', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
+    if (isInPitNow() || isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68)) { log('[砍樹地下] 封閉/頭頂實心先脫困回地表再砍樹,不地下換區徒手挖石隧道', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855; audit2255:重生地下y65脫困到y60後gatherWood找不到樹explore relocate徒手挖石8s/格東進3分鐘空背包
     const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString())) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
     if (!pts.length) { log('[找不到樹] 定向換區找樹'); await explore(32, null, 'relocate', true); fails++; continue }
     // 優先低處的樹幹; audit2055:dy+4樹冠oak_log(17,76,849)被樹葉擋Block not in view,
@@ -5007,7 +5007,9 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length && !approachedFar) { // 審計1325 P1:動物在30-39格(state near pig36/cow39)時32格硬上限瞬間失敗進熔斷,explore隨機9格低血亂走入水food11->9整段白天無食物;改朝已知32-48格動物接近一次再獵
     const far = Object.values(bot.entities).filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && (!prefer || e.name === prefer) && (prefer || (adultCounts[e.name] || 0) > 2 || countAny(COOKED_FOODS) < 2) && bot.entity.position.distanceTo(e.position) >= 48 && bot.entity.position.distanceTo(e.position) < 64 && Math.abs(e.position.y - bot.entity.position.y) <= 10 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())).sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0] // BOLD 遠獵48-64
     const _rFar = nightRisk()
-    if (far) { // NO_THRESHOLD
+    const _farCost = far ? bot.entity.position.distanceTo(far.position) + Math.max(0, Math.abs(far.position.y - bot.entity.position.y) - 6) * 2 + Math.max(0, 12 - bot.health) * 4 + Math.max(0, 14 - bot.food) * 2 : 999 // audit2255死亡#90:hp4.5朝53格cow接近失敗再追61格高38格pig,落水被溺屍殺;遠獵以連續旅行成本(距離+高差+低血/飢餓風險)權衡,成本>72不遠征改近處/撤退
+    if (far && _farCost > 72) log('[狩獵遠征延後]', far.name, '旅行成本', _farCost.toFixed(0), '距離', bot.entity.position.distanceTo(far.position).toFixed(0), '高差', Math.abs(far.position.y - bot.entity.position.y).toFixed(0), 'hp', bot.health.toFixed(1), 'food', bot.food, posStr())
+    if (far && _farCost <= 72) { // NO_THRESHOLD
       const d0 = bot.entity.position.distanceTo(far.position)
       setGoal(`朝已知 ${far.name} 接近獵食 (${Math.round(d0)}格)`)
       log('[狩獵接近]', far.name, '距離', d0.toFixed(1), '超出32格上限,先接近不熔斷', posStr())
@@ -5021,7 +5023,9 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length && !approachedFar) { // AWARENESS_V1: walk to a herd seen earlier (<=96 blocks, fresh, low hazard) before giving up to random explore (collectFood ~0%)
     const _known = (() => { try { return aw().knownFood(_awPos(), 128).filter(f => (!prefer || f.what === prefer) && f.dist >= 20 && !aw().isUnreachable(f.pos)) } catch { return [] } })()[0]
     const _rK = nightRisk()
-    if (_known) { // NO_THRESHOLD
+    const _knownCost = _known ? _known.dist + Math.max(0, Math.abs((_known.pos?.[1] ?? bot.entity.position.y) - bot.entity.position.y) - 6) * 2 + Math.max(0, 12 - bot.health) * 4 + Math.max(0, 14 - bot.food) * 2 : 999 // audit2255死亡#90:記憶pig群61格高差38成本>140仍goto挖路落水;同連續成本權衡
+    if (_known && _knownCost > 72) log('[狩獵遠征延後] 記憶', _known.what, '旅行成本', _knownCost.toFixed(0), '距離', _known.dist, '高差', Math.abs((_known.pos?.[1] ?? bot.entity.position.y) - bot.entity.position.y).toFixed(0), 'hp', bot.health.toFixed(1), posStr())
+    if (_known && _knownCost <= 72) { // NO_THRESHOLD
       setGoal(`去記憶中的 ${_known.what} 群 (${Math.round(_known.dist)}格)`)
       log('[空間記憶] 前往已知', _known.what, 'x' + _known.count, '距離', _known.dist, '約', Math.round((Date.now() - _known.at) / 1000) + 's前看到', posStr())
       const _kp = new Vec3(_known.pos[0], _known.pos[1], _known.pos[2])
@@ -6183,33 +6187,111 @@ async function raiseShield (ms = 900) {
   handUseBusy = 'shieldRaise'
   try { bot.activateItem(true); await sleep(ms); bot.deactivateItem(); log('[技巧-盾擋] 舉盾', ms, 'ms'); return true } catch { return false } finally { if (handUseBusy === 'shieldRaise') handUseBusy = '' }
 }
+
+// COMBAT_COLLISION_V1 (2026-12-15 使用者:角色位置判定優化,戰鬥被周遭方塊卡到)
+// 根因:戰鬥用3D距離(怪在崖上/下也往牆衝)、橫移/後退盲按不查碰撞、1格台階不跳、
+// 之字逃跑forward+left實際是斜45度偏離評分路線、封閉判定只看中心floored一格(身體0.6寬跨格時誤判)。
+function bodyColumnOffsets (pos) { // 純函式:身體四角(±0.29)落入的方塊欄位,去重
+  const cols = []
+  for (const dx of [-0.29, 0.29]) for (const dz of [-0.29, 0.29]) {
+    const c = { x: Math.floor(pos.x + dx), z: Math.floor(pos.z + dz) }
+    if (!cols.some(o => o.x === c.x && o.z === c.z)) cols.push(c)
+  }
+  return cols
+}
+function combatMoveDecision (inp) { // 純函式:依水平距離/高低差/四向碰撞決定移動鍵
+  const d = inp.dHoriz; const dy = inp.dy || 0; const clear = inp.clear || {}
+  const ok = dir => clear[dir] === 'clear' || clear[dir] === 'step'
+  const jumpFor = dir => clear[dir] === 'step'
+  const strafe = inp.strafeDir > 0 ? 'left' : 'right'
+  const strafeAlt = strafe === 'left' ? 'right' : 'left'
+  // 怪在頭頂2格以上且水平貼近:往前只會撞崖壁,後退拉開讓怪下來/看清地形
+  if (dy >= 2 && d < 3.5) {
+    if (ok('back')) return { back: true, jump: jumpFor('back'), reason: 'mob-above-back' }
+    if (ok(strafe)) return { [strafe]: true, jump: jumpFor(strafe), reason: 'mob-above-strafe' }
+    if (ok(strafeAlt)) return { [strafeAlt]: true, jump: jumpFor(strafeAlt), reason: 'mob-above-strafe-alt' }
+    return { reason: 'mob-above-boxed' }
+  }
+  let radial = null
+  if (d > 3.2) radial = 'forward'
+  else if (d < 2.2) radial = 'back'
+  // 理想:徑向+橫移斜走;任一分量撞牆/落差就丟掉該分量,不頂牆
+  const want = []
+  if (radial && ok(radial)) want.push(radial)
+  if (ok(strafe)) want.push(strafe)
+  if (want.length) {
+    const out = { reason: want.join('+') }
+    for (const w of want) out[w] = true
+    out.jump = want.some(jumpFor)
+    return out
+  }
+  // 理想方向全堵:換邊橫移,再不行反徑向脫困,全堵就跳(可能卡在1格凹口)
+  if (ok(strafeAlt)) return { [strafeAlt]: true, jump: jumpFor(strafeAlt), flipStrafe: true, reason: 'strafe-alt' }
+  const anti = radial === 'forward' ? 'back' : radial === 'back' ? 'forward' : null
+  if (anti && ok(anti)) return { [anti]: true, jump: jumpFor(anti), flipStrafe: true, reason: 'anti-radial' }
+  return { jump: true, flipStrafe: true, reason: 'boxed-jump' }
+}
+function moveClearance (ux, uz, dist = 1.3) { // 沿世界方向取樣身體寬度:clear/step(1格可跳)/wall/drop/hazard
+  const pos = bot.entity.position; const px = -uz; const pz = ux
+  let step = false
+  for (const t of [0.55, 0.95, dist]) {
+    for (const side of [-0.3, 0.3]) {
+      const x = Math.floor(pos.x + ux * t + px * side); const z = Math.floor(pos.z + uz * t + pz * side)
+      const feetY = Math.floor(pos.y)
+      const feet = bot.blockAt(new Vec3(x, feetY, z)); const head = bot.blockAt(new Vec3(x, feetY + 1, z)); const above = bot.blockAt(new Vec3(x, feetY + 2, z))
+      const solid = b => b && b.boundingBox === 'block'
+      if (feet && (feet.name === 'water' || feet.name === 'lava' || feet.name === 'flowing_lava')) return 'hazard'
+      if (solid(head)) return 'wall' // 頭高有牆:2格高障礙,跳不過
+      if (solid(feet)) { if (solid(above)) return 'wall'; step = true } // 腳高1格:可跳上
+    }
+  }
+  if (step) return 'step'
+  // 終點下方落差:3.5格內無地面=懸崖,戰鬥走位不盲退下崖
+  const ex = Math.floor(pos.x + ux * dist); const ez = Math.floor(pos.z + uz * dist)
+  for (let gy = Math.floor(pos.y); gy > pos.y - 3.5; gy--) { const g = bot.blockAt(new Vec3(ex, gy, ez)); if (g && g.boundingBox === 'block') return 'clear' }
+  return 'drop'
+}
 async function combatLoop (h) {
   // COMBAT_SURVIVAL_V4:無盾+甲不主動打怪,苦力怕/骷髏/末影人/女巫永不近戰
   const dec = combatDecision(combatSnapshot())
   if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[戰鬥保命] 拒絕迎戰', h.name, '判定=', dec.action, dec.reason); return false }
   await equipBestArmor()
   await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe']); // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
-  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; const _hpStart = bot.health // audit2125止損
+  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; const _hpStart = bot.health // audit2125止損
   log('[技巧-戰鬥] 走位冷卻迎戰', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) {
     if (_hpStart - bot.health >= 8 && hits <= 1) { log('[戰鬥止損] hp', _hpStart.toFixed(1), '->', bot.health.toFixed(1), '僅命中', hits, '下,勝算模型與實況不符,撤退封洞'); break } // audit2125 // COMBAT_WINCHANCE:判定勝算已決定迎戰,迴圈只守hp<=4底線(舊版hp>=14與判定hp>=10不一致,10-13血揮0下)
     if (hostilesWithin(16).length >= 3) { log('[戰鬥勝算] 第三隻敵對接近,勝算重估撤退'); break } // 勝算模型已含怪數,2隻不自動放棄
-    const d = bot.entity.position.distanceTo(h.position)
+    const _dx = h.position.x - bot.entity.position.x; const _dz = h.position.z - bot.entity.position.z
+    const d = Math.hypot(_dx, _dz); const dyMob = h.position.y - bot.entity.position.y // COMBAT_COLLISION_V1 水平距離控距,3D距離會朝崖上/下怪撞牆
     await lookAtSmooth(h.position.offset(0, (h.height || 1.8) * 0.75, 0))
-    // 距離控制:>3.2 前進,<2.2 後退,維持約3格攻擊距離
-    bot.setControlState('forward', d > 3.2); bot.setControlState('back', d < 2.2)
     if (Date.now() - lastStrafe > (h.name === 'spider' ? 420 : 700)) { lastStrafe = Date.now(); strafeDir = -strafeDir } // 蜘蛛跳擊:更快換向
-    bot.setControlState('left', strafeDir > 0); bot.setControlState('right', strafeDir < 0)
+    // COMBAT_COLLISION_V1 四向碰撞取樣(朝怪/背怪/左右橫移),撞牆分量丟掉、1格台階跳、懸崖不盲退
+    const _ux = d > 0.01 ? _dx / d : 0; const _uz = d > 0.01 ? _dz / d : 1
+    const _clear = { forward: moveClearance(_ux, _uz), back: moveClearance(-_ux, -_uz), left: moveClearance(_uz, -_ux), right: moveClearance(-_uz, _ux) } // 面向怪時左手方向=(uz,-ux)
+    const _mv = combatMoveDecision({ dHoriz: d, dy: dyMob, strafeDir, clear: _clear })
+    if (_mv.flipStrafe) strafeDir = -strafeDir
+    for (const c of ['forward', 'back', 'left', 'right']) bot.setControlState(c, !!_mv[c])
+    if (_mv.jump && bot.entity.onGround) { bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 180) }
+    // 卡牆偵測:想移動但700ms位移<0.25=被方塊卡住,換橫移邊+跳+log,不站樁被打
+    if (!_stuckAt || Date.now() - _stuckAt > 700) {
+      if (_stuckPos && (_mv.forward || _mv.back || _mv.left || _mv.right) && bot.entity.position.distanceTo(_stuckPos) < 0.25 && bot.entity.onGround) {
+        strafeDir = -strafeDir; bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 200)
+        log('[戰鬥卡牆] 位移不足換邊跳躍 clear=', JSON.stringify(_clear), 'mv=', _mv.reason, posStr())
+      }
+      _stuckAt = Date.now(); _stuckPos = bot.entity.position.clone()
+    }
     const cdMs = (bot.heldItem && bot.heldItem.name.endsWith('_axe')) ? 1250 : 650 // 戰鬥v3:斧攻速0.8冷卻1250ms,劍1.6冷卻625ms
     if (h.name === 'spider' && d < 2.6 && bot.entity.onGround) { bot.setControlState('jump', true); bot.setControlState('back', true); await sleep(160); bot.setControlState('jump', false) } // 蜘蛛撲擊:跳退閃避不站樁
-    if (d <= 3.4 && Date.now() - lastHit >= cdMs) { // 冷卻滿才揮,不亂揮降傷
+    let _los = true; try { _los = bot.canSeeEntity(h) } catch {} // COMBAT_COLLISION_V1 隔牆不揮空、不計命中
+    if (d <= 3.4 && Math.abs(dyMob) <= 2 && _los && Date.now() - lastHit >= cdMs) { // 冷卻滿才揮,不亂揮降傷
       lastHit = Date.now()
       handUseBusy = 'attack'; try { await bot.attack(h); hits++ } catch {} finally { if (handUseBusy === 'attack') handUseBusy = '' }
-      bot.setControlState('back', true); bot.setControlState('sprint', true); await sleep(200); bot.setControlState('back', false); bot.setControlState('sprint', false) // 揮後衝刺後退拉開
+      if (_clear.back === 'clear' || _clear.back === 'step') { bot.setControlState('back', true); bot.setControlState('sprint', true); await sleep(200); bot.setControlState('back', false); bot.setControlState('sprint', false) } // 揮後後退先查背後無牆/懸崖
     } else if (d <= 4.5 && has('shield')) { await raiseShield(300) } // 冷卻期間面向敵人舉盾格檔
     await sleep(90)
   }
-  for (const c of ['forward','back','left','right','sprint']) bot.setControlState(c, false)
+  for (const c of ['forward','back','left','right','sprint','jump']) bot.setControlState(c, false) // COMBAT_COLLISION_V1 jump也要清,舊版殘留跳躍鍵
   log('[技巧-戰鬥] 結束 命中揮擊', hits, '目標存活=', !!h.isValid, 'hp=', bot.health.toFixed(1))
   return hits > 0
 }
@@ -6474,12 +6556,19 @@ async function fleeOrFight () {
     for (let k = 0; k < 16; k++) {
       const th = k * Math.PI / 8; const ux = Math.cos(th); const uz = Math.sin(th)
       let open = 0; let hazardPenalty = 0; let wallPenalty = 0
-      for (const dist of [3, 6, 9, 12]) {
-        const g = fleeGroundAt(p0.x + ux * dist, p0.z + uz * dist)
-        if (g.hazard) hazardPenalty += g.hazard === 'lava' ? 6 : 2.5
-        else if (g.y > p0.y + 1.5) wallPenalty += 1.6 // 前方高牆=死路
-        else if (g.y < p0.y - 3.5) hazardPenalty += 2
-        else open++
+      for (const dist of [1.5, 3, 4.5, 6, 9, 12]) { // COMBAT_COLLISION_V1 中間點+身體寬度取樣,舊版只查中心3/6/9/12漏掉樹幹/牆角
+        for (const side of [-0.35, 0.35]) {
+          const sx = p0.x + ux * dist - uz * side; const sz = p0.z + uz * dist + ux * side
+          const g = fleeGroundAt(sx, sz)
+          if (g.hazard) hazardPenalty += (g.hazard === 'lava' ? 6 : 2.5) / 2
+          else if (g.y > p0.y + 1.5) wallPenalty += 0.8 // 前方高牆=死路
+          else if (g.y < p0.y - 3.5) hazardPenalty += 1
+          else {
+            open += 0.5
+            // 頭部淨空:地面上方1-2格有實心=牆/樹幹擋路(地面掃描看不到)
+            for (const hy of [1, 2]) { const hb = bot.blockAt(new Vec3(Math.floor(sx), g.y + hy, Math.floor(sz))); if (hb && hb.boundingBox === 'block' && g.y + hy > p0.y + 0.5) { wallPenalty += 0.7; break } }
+          }
+        }
       }
       // 側向出口:6格處左右各3格有地面=不是窄死巷
       let exits = 0
@@ -6487,7 +6576,7 @@ async function fleeOrFight () {
       const endX = p0.x + ux * 12; const endZ = p0.z + uz * 12
       let minEndDist = 28; let awayScore = 0
       for (const hh of hsAll) { const w = Math.exp(-hh.d / 9); minEndDist = Math.min(minEndDist, Math.hypot(endX - hh.e.position.x, endZ - hh.e.position.z)); awayScore += w * (ux * (p0.x - hh.e.position.x) / Math.max(1, hh.d) + uz * (p0.z - hh.e.position.z) / Math.max(1, hh.d)) }
-      const openness = open / 4
+      const openness = Math.min(1, open / 6) // COMBAT_COLLISION_V1 6取樣點
       const score = openness * 4 + exits * 0.9 + Math.min(14, minEndDist) * 0.28 + awayScore * 1.6 - hazardPenalty - wallPenalty
       if (!best || score > best.score) best = { yaw: Math.atan2(-ux, -uz), score: +score.toFixed(2), openness: +openness.toFixed(2), exits, minEndDist: +minEndDist.toFixed(1) }
     }
@@ -6507,14 +6596,16 @@ async function fleeOrFight () {
   try {
     await bot.look(fleeYaw, 0)
     bot.setControlState('sprint', true); bot.setControlState('forward', true)
-    const _zigzag = ['skeleton', 'stray', 'pillager', 'creeper'].includes(h.name) // audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
+    const _zigzag = ['skeleton', 'stray', 'pillager', 'creeper'].includes(h.name); let _fleePrevPos = null // audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
     for (let i = 0; i < 20; i++) { // audit2125死亡82-84:固定6x450ms=2.7s就判成功,敵仍0.8-4.8格;改跑到敵>12格或上限9s
       const _nh = nearestHostile(24)
       if (!_nh || bot.entity.position.distanceTo(_nh.position) > 12) break
       _route = fleeRoute(); fleeYaw = _route.yaw // NIGHT_FLEE_SURROUND_V1 每步重評16方向路線,不背對最近怪跑進死路
       if (i % 4 === 0) log('[逃跑路線] 重評', _route.score, '開闊', _route.openness, '側出口', _route.exits, '終點最近敵', _route.minEndDist, posStr())
-      await bot.look(fleeYaw, 0)
-      if (_zigzag) { bot.setControlState(i % 2 ? 'left' : 'right', true); bot.setControlState(i % 2 ? 'right' : 'left', false) } else { bot.setControlState('left', false); bot.setControlState('right', false) }
+      // COMBAT_COLLISION_V1 forward+left實際斜45度:轉頭補償∓45度使合力方向=評分路線,不再斜撞牆
+      if (_zigzag) { const _side = i % 2 ? 'left' : 'right'; await bot.look(fleeYaw + (_side === 'left' ? Math.PI / 4 : -Math.PI / 4), 0); bot.setControlState(_side, true); bot.setControlState(_side === 'left' ? 'right' : 'left', false) } else { await bot.look(fleeYaw, 0); bot.setControlState('left', false); bot.setControlState('right', false) }
+      if (_fleePrevPos && bot.entity.position.distanceTo(_fleePrevPos) < 0.3 && bot.entity.onGround) { bot.setControlState('jump', true); await sleep(150); bot.setControlState('jump', false); log('[逃跑卡牆] 步進位移不足跳躍脫困', posStr()) } // COMBAT_COLLISION_V1
+      _fleePrevPos = bot.entity.position.clone()
       if (bot.entity.onGround && i % 2 === 0) { bot.setControlState('jump', true); await sleep(120); bot.setControlState('jump', false) }
       await sleep(450)
       if (bot.health <= 0) break // audit1455
@@ -6995,10 +7086,12 @@ function hasRoofAbove () { // audit2125:地下隧道不封閉但頭頂有岩層=
 }
 function isEnclosedNow () {
   if (!bot.entity) return false
-  const pp = bot.entity.position.floored()
-  const roof = bot.blockAt(pp.offset(0, 2, 0))
-  const sides = solidSidesAt(pp)
-  return sides >= 4 || (sides >= 3 && !!roof && roof.boundingBox === 'block') // 1x1豎井四面實心即安全,屋頂封閉亦可
+  // COMBAT_COLLISION_V1 身體0.6寬跨格時只看中心欄會假封閉:每個身體欄位都要封閉
+  const y = Math.floor(bot.entity.position.y)
+  return bodyColumnOffsets(bot.entity.position).every(c => {
+    const pp = new Vec3(c.x, y, c.z); const roof = bot.blockAt(pp.offset(0, 2, 0)); const sides = solidSidesAt(pp)
+    return sides >= 4 || (sides >= 3 && !!roof && roof.boundingBox === 'block')
+  })
 }
 function isInPitNow () { // audit1855:開口坑(頭頂見天但三面以上實心牆)舊判式不算封閉,gatherWood掉坑後goto假成功乾跳344s
   if (!bot.entity) return false
