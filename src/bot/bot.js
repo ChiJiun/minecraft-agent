@@ -198,17 +198,17 @@ function preflightTask (name) {
   return { ok: true, missing, note: 'NO_THRESHOLD:缺料是資訊不是門檻' }
 }
 
-// ===== INTEGRATION_V2 成熟模組完整縫合（clean-room，無外部LLM API）=====
-// Mindcraft: modes反射註冊表 / Voyager: 技能庫+課程+critic謂詞 /
-// GITM: 結構化子目標 / JARVIS: 經驗檢索 / Plan4MC: 技能圖frontier。
+// ===== INTEGRATION_V2 mature-module integration (clean-room, no external LLM API) =====
+// Mindcraft: modes reflex registry / Voyager: skill library + curriculum + critic predicates /
+// GITM: structured subgoals / JARVIS: experience retrieval / Plan4MC: skill-graph frontier.
 const MODES = [
-  { id: 'self_preservation', priority: 100, trigger: 'hp<=12或敵對<=12', action: 'fleeOrFight+eat' },
-  { id: 'water_escape', priority: 95, trigger: '氧氣<=16或頭沉水', action: 'escapeWater' },
-  { id: 'night_shelter', priority: 90, trigger: '夜間權衡選擇庇護/睡床', action: 'shelterForNight/睡床' },
-  { id: 'unstuck', priority: 70, trigger: '繞圈watchdog', action: '換向/脫困' },
-  { id: 'item_collecting', priority: 50, trigger: '掉落物<=16格', action: 'collectDrops' },
-  { id: 'cowardice', priority: 85, trigger: '苦力怕<=10/無盾骷髏<=16', action: '拉距/掩體' },
-  { id: 'hunger', priority: 80, trigger: '飽食<=12或hp<18且有熟食', action: 'eatIfNeeded' }
+  { id: 'self_preservation', priority: 100, trigger: 'hp<=12 or hostile<=12', action: 'fleeOrFight+eat' },
+  { id: 'water_escape', priority: 95, trigger: 'oxygen<=16 or head underwater', action: 'escapeWater' },
+  { id: 'night_shelter', priority: 90, trigger: 'night tradeoff chooses shelter/sleep', action: 'shelterForNight/sleep' },
+  { id: 'unstuck', priority: 70, trigger: 'circling watchdog', action: 'change direction/unstuck' },
+  { id: 'item_collecting', priority: 50, trigger: 'drops within 16 blocks', action: 'collectDrops' },
+  { id: 'cowardice', priority: 85, trigger: 'creeper<=10 or skeleton<=16 without shield', action: 'keep distance/use cover' },
+  { id: 'hunger', priority: 80, trigger: 'food<=12 or hp<18 with cooked food', action: 'eatIfNeeded' }
 ]
 function modesState () {
   const active = []
@@ -220,7 +220,7 @@ function modesState () {
   } catch {}
   return { registry: MODES, active }
 }
-// Plan4MC skill graph: 節點=任務,邊=前置任務;frontier=前置已滿足可執行者
+// Plan4MC skill graph: nodes=tasks, edges=prerequisites; frontier=executable now
 const SKILL_GRAPH = {
   gatherWood: { requires: [], provides: 'logs' },
   craftChain: { requires: ['gatherWood'], provides: 'stone_tools' },
@@ -257,7 +257,7 @@ const SUBGOAL_SPEC = {
   getWoolBed: { object: 'wool_same_color', count: 3, tool: 'sword/shears' }, mineCoal: { object: 'coal', count: 8, tool: 'pickaxe' }
 }
 function structuredSubgoal (name) { return { task: name, ...(SUBGOAL_SPEC[name] || { object: name, count: 1 }), info: (SKILLS[name] && SKILLS[name].provides) || '' } }
-// Voyager skill library: 成功/失敗統計+文字檢索(無embedding,詞彙重疊)
+// Voyager skill library: success/fail stats + text retrieval (no embeddings, lexical overlap)
 function recordSkillLibrary (name, verified, deltaText) {
   try {
     memory.skillLibrary = memory.skillLibrary || {}
@@ -272,14 +272,14 @@ function retrieveSkills (query, k = 3) {
   return Object.entries(lib).map(([id, e]) => ({ id, ...e, score: (id.toLowerCase().includes(q) ? 2 : 0) + (String(e.description).toLowerCase().includes(q) ? 1 : 0) + e.success * 0.1 }))
     .sort((a, b) => b.score - a.score).slice(0, k)
 }
-// JARVIS experience retrieval: 同任務歷史成功率供planner參考
+// JARVIS experience retrieval: same-task historical success rate for the planner
 function retrieveExperience (task) {
   const all = (typeof memory !== 'undefined' && memory.taskExperience) || []
   const rel = all.filter(e => e.task === task)
   const ok = rel.filter(e => e.outcome === 'success').length
   return { task, samples: rel.length, successRate: rel.length ? +(ok / rel.length).toFixed(2) : null, recent: rel.slice(-3) }
 }
-// Voyager curriculum: 依裝備/庫存判階段與下一里程碑(常規通關,非speedrun)
+// Voyager curriculum: stage + next milestone from gear/inventory (regular completion, not speedrun)
 function curriculumState () {
   const hasAny = ns => { try { return ns.some(n => has(n)) } catch { return false } }
   const stages = [
@@ -290,7 +290,7 @@ function curriculumState () {
   const next = stages.find(([, done]) => !done)
   return { stages: stages.map(([id, done]) => ({ id, done })), nextGoal: next ? next[0] : 'all_advancements' }
 }
-// Voyager critic: delta謂詞註冊表,恆真verify的第二道檢查(只攔明確假成功)
+// Voyager critic: delta-predicate registry, second check behind always-true verify (blocks clear false successes only)
 const CRITIC_PREDICATES = {
   gatherWood: d => (d.log || 0) > 0, mineStone: d => (d.cobblestone || 0) > 0,
   mineIron: d => (d.raw_iron || 0) > 0, mineCoal: d => (d.coal || 0) > 0,
@@ -299,12 +299,12 @@ const CRITIC_PREDICATES = {
 function criticCheck (name, before, after) {
   const f = CRITIC_PREDICATES[name]; if (!f) return 'na'
   const d = {}; for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) d[k] = (after[k] || 0) - (before[k] || 0)
-  // 原木種類多:彙總 *_log
+  // many log species: aggregate *_log
   d.log = Object.keys(d).filter(k => k.endsWith('_log')).reduce((a, k) => a + d[k], 0)
   try { return f(d) ? 'pass' : 'fail' } catch { return 'na' }
 }
 
-// INTEGRATION_V3 完整覆蓋:子目標樹/課程下一步/經驗建議(保留獨有:彈幕FIFO/副手/夜間風險/食物核心/任務承諾/回放/流量保護在各自層)
+// INTEGRATION_V3 full coverage: subgoal tree / curriculum next / experience advice (unique layers kept separate: danmaku FIFO / offhand / night risk / food core / task commit / replay / traffic guard)
 function subgoalTree (target) {
   const plan = graphPlan(target)
   return { root: target, nodes: plan.map(id => ({ ...structuredSubgoal(id), requires: SKILL_GRAPH[id].requires, provides: SKILL_GRAPH[id].provides, experience: retrieveExperience(id) })) }
@@ -316,7 +316,7 @@ function curriculumNextTask () {
 }
 function experienceAdvice (task) {
   const e = retrieveExperience(task)
-  return { ...e, advice: e.samples === 0 ? '無歷史,依技能圖frontier執行' : e.successRate >= 0.5 ? '歷史成功率高,照原策略' : '歷史成功率低,換策略/換區/補前置' }
+  return { ...e, advice: e.samples === 0 ? 'no history; follow the skill-graph frontier' : e.successRate >= 0.5 ? 'historical success rate is high; keep the current strategy' : 'historical success rate is low; change strategy/area or fill prerequisites' }
 }
 function integrationState () {
   return { version: 'INTEGRATION_V2', modes: modesState(), skillGraph: graphFrontier(),
@@ -357,15 +357,20 @@ if (KNOWLEDGE.humanTechniques && (!memory.humanTechniquesSeed || memory.humanTec
 }
 // 反射/規劃查詢人類技巧：techniqueFor('combat') 等，查不到回 null 不影響主迴圈
 function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; const cat = (ht.reflexIndex || {})[key] || key; return (ht.categories || {})[cat] || null } catch { return null } }
-// KB_RETRIEVAL_V1 (2026-12-15 使用者:怎麼讓知識庫真的有用)
-// 問題:616條攻略只被planner讀摘要,bot決策從不查(techniqueFor從未被呼叫)。
-// 解法:局面標籤(技能+即時狀態)->reflexIndex分類+關鍵字評分->只取最相關~8條,
-// 注入 situation-brief(planner每輪讀)+state.knowledgeRetrieval+[知識檢索]log引用,
-// 並記 memory.knowledgeUse 使用計數,成效可量測(引用次數/分類/後續成敗由審計對照)。
-// 門檻式舊規則(hp<12不迎戰類)降權不刪除,與NO_THRESHOLD方向一致:資訊非門檻。
+// KB_RETRIEVAL_V1 (2026-12-15 user: how to make the knowledge base actually useful)
+// Problem: 616 guide rules were only read as a planner summary; bot decisions never
+// queried them (techniqueFor was never called).
+// Fix: situation tags (skill + live state) -> reflexIndex categories + keyword scoring
+// -> keep only the ~8 most relevant, injected into situation-brief (planner reads it
+// every round) + state.knowledgeRetrieval + [knowledge] citation log, with
+// memory.knowledgeUse counters so effect is measurable (citations/categories/outcomes).
+// Threshold-style legacy rules (e.g. hp<12 never fight) are demoted, not deleted,
+// matching NO_THRESHOLD: information, not gates.
 const KB_SKILL_KEYS = { collectFood: ['food', 'hunt', 'forage'], huntFood: ['hunt', 'animal', 'food'], cookFood: ['cook', 'smelt'], mineCoal: ['mine', 'cave'], mineIron: ['mine', 'cave'], mineStone: ['mine'], staircaseMine: ['mine', 'nightmine', 'staircase'], nightShelter: ['night', 'shelterhole'], sealShelter: ['night', 'shelterhole'], escapeWater: ['water', 'drown'], fleeOrFight: ['combat', 'creeper'], getWoolBed: ['wool', 'animal'], farmCycle: ['farm', 'crop'], farmStart: ['farm', 'crop'], farmAutomation: ['farm'], gatherWood: [], craftChain: [], chestStore: ['inventory'], organizeInventory: ['inventory'], strategyDeathReset: ['death', 'respawn', 'daybudget'], returnBase: ['respawn', 'night'], returnBed: ['night', 'respawn'], explore: ['forage'], dragonFight: ['dragon'], enchantGear: ['enchant'], tradeVillager: ['village', 'trader'], scanVillage: ['village'], breedAnimals: ['animal', 'pen'], animalPen: ['animal', 'pen', 'lure'], smeltIron: ['smelt'], craftIronGear: [], craftTorches: [], pillarUp: ['pillar'], bridgeSneak: ['pillar'], escapeEnclosed: ['shelterhole'], unstuck: [], starterBase: ['night'], respawnChest: ['respawn', 'inventory'], collectSeeds: ['crop', 'farm'], collectDrops: ['death'], placeTorch: [], equipArmor: ['combat'], buildNetherPortal: [], treehouse: [], discardJunk: ['inventory'], scanSurroundings: [] }
-const KB_SKILL_WORDS = { gatherWood: ['砍樹', '原木', '樹幹'], craftChain: ['合成', '工作台', '2x2'], craftIronGear: ['鐵', '盾', '盔甲'], craftTorches: ['火把', '木炭', '煤'], placeTorch: ['火把', '光照'], unstuck: ['脫困', '階梯'], starterBase: ['基地', '封洞', '牆'], buildNetherPortal: ['地獄', '傳送門'], treehouse: ['樹屋', '基地'], scanSurroundings: ['環顧', '資源'] }
-const KB_TAG_WORDS = { water: ['水', '上岸', '游泳'], drown: ['溺', '氧氣', '上浮'], critical: ['瀕死', '低血', '回血'], food: ['食物', '熟食', '飽食', '烹飪'], forage: ['覓食', '野果', '蘋果'], night: ['夜晚', '黃昏', '封洞', '刷怪'], combat: ['戰鬥', '走位', '盾'], creeper: ['苦力怕', '爆炸'], skeleton: ['骷髏', '掩體', '箭'], zombie: ['殭屍'], enderman: ['終界使者', '直視'], cave: ['洞窟', '地下', '火把'], mine: ['挖掘', '礦', '鎬'], wool: ['羊毛', '床', '羊'], storm: ['雷雨', '雨'], respawn: ['重生', '取回', '裝備'], death: ['死亡', '掉落', '回收'], inventory: ['背包', '箱子', '快捷欄'], farm: ['農場', '小麥', '種子'], hunt: ['狩獵', '獵', '動物'], notools: ['木鎬', '石工具', '工作台', '原木'] }
+// Keywords are bilingual on purpose: English matches a translated KB, the Chinese
+// aliases keep matching data/knowledge.json while its rules are still Chinese.
+const KB_SKILL_WORDS = { gatherWood: ['chop', 'log', 'tree trunk', '砍樹', '原木', '樹幹'], craftChain: ['craft', 'crafting table', '2x2', '合成', '工作台'], craftIronGear: ['iron', 'shield', 'armor', '鐵', '盾', '盔甲'], craftTorches: ['torch', 'charcoal', 'coal', '火把', '木炭', '煤'], placeTorch: ['torch', 'lighting', '火把', '光照'], unstuck: ['unstuck', 'staircase', '脫困', '階梯'], starterBase: ['base', 'seal', 'wall', '基地', '封洞', '牆'], buildNetherPortal: ['nether', 'portal', '地獄', '傳送門'], treehouse: ['treehouse', 'base', '樹屋', '基地'], scanSurroundings: ['look around', 'resources', '環顧', '資源'] }
+const KB_TAG_WORDS = { water: ['water', 'shore', 'swim', '水', '上岸', '游泳'], drown: ['drown', 'oxygen', 'surface', '溺', '氧氣', '上浮'], critical: ['near death', 'low health', 'regen', '瀕死', '低血', '回血'], food: ['food', 'cooked', 'hunger', 'cook', '食物', '熟食', '飽食', '烹飪'], forage: ['forage', 'berries', 'apple', '覓食', '野果', '蘋果'], night: ['night', 'dusk', 'seal', 'spawn', '夜晚', '黃昏', '封洞', '刷怪'], combat: ['combat', 'strafe', 'shield', '戰鬥', '走位', '盾'], creeper: ['creeper', 'explosion', '苦力怕', '爆炸'], skeleton: ['skeleton', 'cover', 'arrow', '骷髏', '掩體', '箭'], zombie: ['zombie', '殭屍'], enderman: ['enderman', 'eye contact', '終界使者', '直視'], cave: ['cave', 'underground', 'torch', '洞窟', '地下', '火把'], mine: ['mine', 'ore', 'pickaxe', '挖掘', '礦', '鎬'], wool: ['wool', 'bed', 'sheep', '羊毛', '床', '羊'], storm: ['thunderstorm', 'rain', '雷雨', '雨'], respawn: ['respawn', 'retrieve', 'gear', '重生', '取回', '裝備'], death: ['death', 'drops', 'recover', '死亡', '掉落', '回收'], inventory: ['inventory', 'chest', 'hotbar', '背包', '箱子', '快捷欄'], farm: ['farm', 'wheat', 'seeds', '農場', '小麥', '種子'], hunt: ['hunt', 'animal', '狩獵', '獵', '動物'], notools: ['wooden pickaxe', 'stone tools', 'crafting table', 'log', '木鎬', '石工具', '工作台', '原木'] }
 function kbSituationTags (ctx = {}) {
   const tags = new Set(KB_SKILL_KEYS[ctx.skill] || [])
   if (ctx.inWater) tags.add('water')
@@ -389,8 +394,8 @@ function kbRetrieve (tags, skill, limit = 8) {
     for (const rule of cat.rules || []) {
       let score = wanted.has(key) ? 10 : 0
       for (const w of words) if (rule.includes(w)) score += 2
-      if (/(hp|血量|飽食|food)\s*[<≤>=]/i.test(rule)) score -= 3 // 門檻式舊規則降權
-      if (/tod\s*[=約]|座標\s*\(?-?\d|當前批次|位置約|批次稽核/.test(rule)) score -= 3 // 快照型過期資訊降權
+      if (/(hp|health|hunger|food|血量|飽食)\s*[<≤>=]/i.test(rule)) score -= 3 // demote threshold-style legacy rules
+      if (/tod\s*[=約]|座標\s*\(?-?\d|當前批次|位置約|批次稽核|current batch|batch audit/.test(rule)) score -= 3 // demote stale snapshot-style info
       if (score > 0) scored.push({ category: key, name: cat.name || key, rule, score })
     }
   }
@@ -412,47 +417,48 @@ function kbLiveCtx (skill) {
     dark: p.y < 55 || isNight(), surplus: Math.max(0, inv().length - 20), emptyInventory: inv().length === 0 }
 }
 
-// KB_CHECKS_V1 (2026-12-15 使用者同意:約30條攻略轉可執行檢查)
-// 每條是連續資訊/評分,不是門檻:agent依分數與局面權衡。citeKnowledge一併輸出。
+// KB_CHECKS_V1 (2026-12-15 user-approved: ~30 guide rules as executable checks)
+// Each is continuous information/scoring, not a gate: the agent weighs score vs
+// situation. Emitted together by citeKnowledge.
 function kbExecutableChecks (ctx = {}) {
   const c = { hp: 20, food: 20, oxygen: 20, cooked: 0, rawFood: 0, iron: 0, coal: 0, torches: 0, wood: 0, stone: 0, woolSame: 0, seeds: 0, hostiles: [], ...ctx }
   const out = []; const add = (id, score, advice) => { if (score > 0) out.push({ id, score: Math.round(score * 100) / 100, advice }) }
-  add('iron-shield-first', c.iron > 0 && !c.hasShield ? 3 + Math.min(c.iron, 7) * 0.2 : 0, '有鐵先做盾,防禦收益高於先做劍')
-  add('tool-tier', c.nearOre && !c.hasStonePickaxe ? 4 : 0, '礦物需對應鎬階才掉落,無合適工具先升級或記錄座標')
-  add('torch-place-not-hold', c.dark && c.torches > 0 ? 3.5 : 0, '手持火把不發光,要放置才照明防刷怪')
-  add('charcoal-bootstrap', c.dark && c.torches === 0 && c.wood > 0 ? 3 : 0, '無煤可用原木燒木炭做火把自舉')
-  add('craft-2x2', c.needSmallCraft ? 2 : 0, '木板木棍火把等2x2合成不必跑工作台')
-  add('table-carry', c.tablesNearby > 1 ? 2.5 : 0, '路邊工作台回收攜帶,基地只留一個')
-  add('regen-saturation', c.hp < 20 && c.food < 18 && (c.cooked > 0 || c.rawFood > 0) ? (18 - c.food) * 0.25 : 0, '飽食到18才慢速回血、20加飽和快速回血,吃夠份量')
-  add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, '生食批次烹飪,燃料一煤燒8件精算')
-  add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, '無煤營火可煮食兼照明')
-  add('food-reserve-gap', Math.max(0, 12 - c.cooked) * 0.18, '熟食儲備缺口越大,狩獵農場麵包優先序越高')
-  add('bread-chain', c.cooked === 0 && c.seeds > 0 ? 2.6 : 0, '無動物走小麥麵包鏈,種子留種與食用權衡')
-  add('seed-reserve', c.seeds > 0 && c.seeds < 8 ? 1.5 : 0, '種子少時留種擴產價值高於全吃掉')
-  add('bed-same-wool', c.woolSame >= 3 && !c.hasBed ? 3.2 : (c.sheepNear && !c.hasBed ? 1.8 : 0), '床需3塊同色羊毛,機會型取得後回基地安放設重生')
-  add('zombie-detect', c.hostiles.includes('zombie') ? 3 : 0, '殭屍偵測距離遠且會增援,拉開距離或掩體')
-  add('skeleton-cover', c.hostiles.includes('skeleton') ? 3.4 : 0, '骷髏先立2格掩體再接近,橫移躲箭')
-  add('creeper-distance', c.hostiles.includes('creeper') ? 4 : 0, '苦力怕保持距離,引信後退開爆炸半徑')
-  add('enderman-gaze', c.hostiles.includes('enderman') ? 3.6 : 0, '不直視終界使者頭部,誤惹進2格高掩體')
-  add('combat-winchance', c.hostiles.length && c.hasWeapon ? 2 + Math.max(0, c.hp - 8) * 0.12 : 0, '依武器盾甲血量食物估勝算再決定試打或撤退')
-  add('fall-damage', c.dropHeight > 3 ? (c.dropHeight - 3) * 0.5 : 0, '墜落傷害約落差-3,高處用階梯水柱軟著陸')
-  add('oxygen-budget', c.inWater ? Math.max(0, 15 - c.oxygen) * 0.4 + 1 : 0, '氧氣約15秒預算,先上浮換氣再挖方塊自救')
-  add('water-shore-place', c.inWater && c.blocks > 0 ? 2.8 : 0, '水中可放方塊墊階梯上岸,不只游泳找岸')
-  add('dig-reach-eyes', c.digTargetHigh ? 2.4 : 0, '挖掘距離從眼睛算約4.5格,頭頂原木先清葉再挖')
-  add('leaves-decay', c.leavesBlocking ? 1.8 : 0, '清連通樹葉或等枯萎,準星被擋先清障')
-  add('night-spawn-light', c.secondsToSpawn != null && c.secondsToSpawn < 300 ? 3 - c.secondsToSpawn / 150 : 0, '夜晚風險看刷怪光照與回庇護距離,黃昏安全光可續作')
-  add('night-tradeoff', c.isNight ? 2.2 : 0, '夜間權衡繼續工作封洞睡覺的死亡成本與收益,不一律躲')
-  add('chest-anchor', c.surplus > 0 ? 2 + Math.min(c.surplus, 32) * 0.05 : 0, '盈餘存箱並記錄內容座標,重生可取回不用重收集')
-  add('strategy-store-capacity', c.strategyDeath ? 4.5 : 0, '策略死亡先依箱容量與重要程度存物資,不夠擴雙箱或做新箱')
-  add('respawn-chest', c.emptyInventory ? 3 : 0, '空背包先查資訊記憶箱子與重生箱取備份')
-  add('reserve-stock', c.stockGap > 0 ? Math.min(3.5, c.stockGap * 0.1) : 0, '木石煤鐵火把熟食安全庫存看總量,缺口順路補')
-  add('opportunistic-ore', c.nearOre ? 2.6 : 0, '路過礦物動物作物掉落順路採集,價值減繞路風險評分')
-  add('home-build', c.homeIncomplete && !c.isNight ? 2.3 : 0, '家牆屋頂門床箱農場生活圈,白天權衡續建與食物')
+  add('iron-shield-first', c.iron > 0 && !c.hasShield ? 3 + Math.min(c.iron, 7) * 0.2 : 0, 'with iron, craft a shield first; defense pays more than a sword first')
+  add('tool-tier', c.nearOre && !c.hasStonePickaxe ? 4 : 0, 'ores only drop with the right pickaxe tier; upgrade first or record coordinates')
+  add('torch-place-not-hold', c.dark && c.torches > 0 ? 3.5 : 0, 'a held torch emits no light; place it to light the area and prevent spawns')
+  add('charcoal-bootstrap', c.dark && c.torches === 0 && c.wood > 0 ? 3 : 0, 'without coal, smelt logs into charcoal to bootstrap torches')
+  add('craft-2x2', c.needSmallCraft ? 2 : 0, 'planks/sticks/torches are 2x2 crafts; no need to run to a crafting table')
+  add('table-carry', c.tablesNearby > 1 ? 2.5 : 0, 'reclaim stray crafting tables and carry one; keep only one at base')
+  add('regen-saturation', c.hp < 20 && c.food < 18 && (c.cooked > 0 || c.rawFood > 0) ? (18 - c.food) * 0.25 : 0, 'slow regen starts at food 18, fast regen at 20 with saturation; eat enough')
+  add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, 'cook raw food in batches; one coal smelts exactly 8 items')
+  add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, 'without coal, a campfire cooks food and provides light')
+  add('food-reserve-gap', Math.max(0, 12 - c.cooked) * 0.18, 'the bigger the cooked-food reserve gap, the higher hunting/farming/bread priority')
+  add('bread-chain', c.cooked === 0 && c.seeds > 0 ? 2.6 : 0, 'with no animals, run the wheat-to-bread chain; weigh seed reserve vs eating')
+  add('seed-reserve', c.seeds > 0 && c.seeds < 8 ? 1.5 : 0, 'with few seeds, keeping seed stock to expand beats eating them all')
+  add('bed-same-wool', c.woolSame >= 3 && !c.hasBed ? 3.2 : (c.sheepNear && !c.hasBed ? 1.8 : 0), 'a bed needs 3 same-color wool; grab it opportunistically, then place it at base to set respawn')
+  add('zombie-detect', c.hostiles.includes('zombie') ? 3 : 0, 'zombies detect from far and call reinforcements; keep distance or use cover')
+  add('skeleton-cover', c.hostiles.includes('skeleton') ? 3.4 : 0, 'against skeletons, raise a 2-block cover first, then approach while strafing arrows')
+  add('creeper-distance', c.hostiles.includes('creeper') ? 4 : 0, 'keep distance from creepers; once the fuse starts, back out of blast radius')
+  add('enderman-gaze', c.hostiles.includes('enderman') ? 3.6 : 0, 'do not look at an enderman head; if provoked, get under a 2-block-high cover')
+  add('combat-winchance', c.hostiles.length && c.hasWeapon ? 2 + Math.max(0, c.hp - 8) * 0.12 : 0, 'estimate win chance from weapon/shield/armor/hp/food before fighting or retreating')
+  add('fall-damage', c.dropHeight > 3 ? (c.dropHeight - 3) * 0.5 : 0, 'fall damage is roughly drop height minus 3; use stairs or a water column from heights')
+  add('oxygen-budget', c.inWater ? Math.max(0, 15 - c.oxygen) * 0.4 + 1 : 0, 'oxygen budget is about 15s; surface for air before digging blocks to self-rescue')
+  add('water-shore-place', c.inWater && c.blocks > 0 ? 2.8 : 0, 'place blocks in water to stair up to shore instead of only swimming for a bank')
+  add('dig-reach-eyes', c.digTargetHigh ? 2.4 : 0, 'dig reach is ~4.5 blocks from the eyes; clear leaves before overhead logs')
+  add('leaves-decay', c.leavesBlocking ? 1.8 : 0, 'clear connected leaves or wait for decay; if the crosshair is blocked, clear the obstruction first')
+  add('night-spawn-light', c.secondsToSpawn != null && c.secondsToSpawn < 300 ? 3 - c.secondsToSpawn / 150 : 0, 'night risk depends on spawn light level and distance back to shelter; safe dusk light can keep working')
+  add('night-tradeoff', c.isNight ? 2.2 : 0, 'weigh continuing vs sealing in vs sleeping by death cost and gain; do not always hide')
+  add('chest-anchor', c.surplus > 0 ? 2 + Math.min(c.surplus, 32) * 0.05 : 0, 'store surplus in a chest and record contents/coordinates so respawn retrieval avoids re-gathering')
+  add('strategy-store-capacity', c.strategyDeath ? 4.5 : 0, 'before a strategic death, store gear by chest capacity and importance; expand to a double chest or craft another if short')
+  add('respawn-chest', c.emptyInventory ? 3 : 0, 'with an empty inventory, check info-memory chests and the respawn chest for the backup kit first')
+  add('reserve-stock', c.stockGap > 0 ? Math.min(3.5, c.stockGap * 0.1) : 0, 'safety stock for wood/stone/coal/iron/torches/cooked food counts totals; top up gaps opportunistically')
+  add('opportunistic-ore', c.nearOre ? 2.6 : 0, 'gather passing ores/animals/crops/drops opportunistically, scored by value minus detour risk')
+  add('home-build', c.homeIncomplete && !c.isNight ? 2.3 : 0, 'home = walls/roof/door/bed/chest/farm living circle; by day, weigh building vs food')
   return out.sort((a, b) => b.score - a.score)
 }
 
 let _kbSig = ''
-function citeKnowledge (skill) { // 技能開始時引用:log+計數+state,同局面60s內不重複洗版
+function citeKnowledge (skill) { // cite at skill start: log + counters + state, throttled per situation for 60s
   try {
     if (!bot.entity) return null
     const _ctx = kbLiveCtx(skill); const tags = kbSituationTags(_ctx); const cited = kbRetrieve(tags, skill); const checks = kbExecutableChecks(_ctx).slice(0, 5)
@@ -464,15 +470,15 @@ function citeKnowledge (skill) { // 技能開始時引用:log+計數+state,同�
       _kbSig = sig; globalThis.__kbLogAt = Date.now()
       memory.knowledgeUse.total++; memory.knowledgeUse.lastAt = globalThis.__knowledgeRetrieval.at
       for (const c of cited) memory.knowledgeUse.byCategory[c.category] = (memory.knowledgeUse.byCategory[c.category] || 0) + 1
-      log('[知識檢索]', skill, '標籤', tags.join('/'), '引用', cited.map(c => c.category + ':' + c.rule.slice(0, 40)).join(' | '), '檢查', checks.map(c => c.id + ':' + c.score).join(','))
+      log('[knowledge]', skill, 'tags', tags.join('/'), 'cited', cited.map(c => c.category + ':' + c.rule.slice(0, 40)).join(' | '), 'checks', checks.map(c => c.id + ':' + c.score).join(','))
     }
     return cited
   } catch { return null }
 }
-function knowledgeBriefLine () { // planner brief:只給當前局面最相關攻略,不塞616條
+function knowledgeBriefLine () { // planner brief: only the most relevant rules for this situation, not all 616
   const k = globalThis.__knowledgeRetrieval
   if (!k || !k.cited.length) return ''
-  return `- 相關攻略(知識庫依局面檢索,技能 ${k.skill},標籤 ${k.tags.join('/')}): ` + k.cited.map(c => '[' + c.category + '] ' + c.rule).join('; ') + '。可執行檢查: ' + (k.checks || []).map(c => c.id + '(' + c.score + ') ' + c.advice).join('; ') + '。以上是資訊與經驗,agent依局面判斷,不是門檻。\n'
+  return `- Relevant guide rules (knowledge base retrieved by situation, skill ${k.skill}, tags ${k.tags.join('/')}): ` + k.cited.map(c => '[' + c.category + '] ' + c.rule).join('; ') + '. Executable checks: ' + (k.checks || []).map(c => c.id + '(' + c.score + ') ' + c.advice).join('; ') + '. This is information and experience for the agent to judge by situation, not a gate.\n'
 }
 
 // AWARENESS_V1 (2026-12-15): spatial memory, whole-scene threat + time budget, task feasibility,
@@ -708,92 +714,94 @@ try {
   bot.on('entitySpawn', e => { if (_nearEnt(e)) touchInfoMemory('entity:' + e.name) })
   bot.on('entityGone', e => { if (_nearEnt(e)) touchInfoMemory('entity-gone:' + e.name) })
 } catch {}
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(失效?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
 function readDeathsFloor () { try { const d = JSON.parse(fs.readFileSync(DEATHS_FLOOR_FILE, 'utf8')); return typeof d.deaths === 'number' ? d.deaths : 0 } catch { return 0 } }
 function writeDeathsFloor () { writeAtomic(DEATHS_FLOOR_FILE, JSON.stringify({ deaths: memory.metrics.deaths, at: new Date().toISOString() })) } // ATOMIC_WRITE_V1
 const SKILLS = {
-  gatherWood: { requires: '附近有樹', provides: '原木' },
-  craftChain: { requires: '原木/木板/鵝卵石', provides: '工具與工作台' },
-  mineStone: { requires: '木鎬以上', provides: '鵝卵石' },
-  huntFood: { requires: '附近有成年動物且留種畜', provides: '生肉/食物進帳' },
-  collectFood: { requires: '白天安全或庇護內烹飪存箱', provides: '熟食身上4+箱子8(狩獵/釣魚/採集/農耕/畜牧/烹飪/存箱)' },
-  getWoolBed: { requires: '羊或羊毛3+木板3', provides: '床與重生點' },
-  cookFood: { requires: '熔爐+生肉+燃料', provides: '熟食' },
-  // 導入自 Voyager 公開技能庫 trial3（MIT，commit 55e45a8）改寫：mineThreeIronOre/smeltRawIron/craftShield/craftIronPickaxe
-  mineIron: { requires: '石鎬+露天鐵礦', provides: '生鐵' },
-  smeltIron: { requires: '熔爐+生鐵+燃料', provides: '鐵錠' },
-  craftIronGear: { requires: '鐵錠+木棍/木板', provides: '鐵鎬/鐵劍/盾' },
-  // 導入自 Mindcraft modes 反射設計改寫：unstuck 脫困
-  escapeEnclosed: { requires: '白天', provides: '離開封閉空間' },
-  nightShelter: { requires: '方塊或天然掩體', provides: '安全過夜' },
-  explore: { requires: '白天', provides: '新地形資訊' },
-  staircaseMine: { requires: '石鎬+食物+火把', provides: '地下鐵礦/煤炭' },
-  farmStart: { requires: '種子+鋤+水邊泥土', provides: '小麥農場' },
-  animalPen: { requires: '柵欄8+', provides: '動物圈' },
-  treehouse: { requires: '木板16+', provides: '樹屋平台主結構' },
-  // Mindcraft skills.equip/discard/putInChest/takeFromChest + Voyager equipIron*/equipShield/openChest 改寫
-  organizeInventory: { requires: '背包有物品', provides: '盔甲穿戴+快捷欄配置+堆疊整理+箱子存取' },
-  // 技能包/Mindcraft 未匯入部分改寫（2026-12-13）
-  farmCycle: { requires: '農場+成熟作物', provides: '收割+重種+食物' },
-  breedAnimals: { requires: '同種動物2隻+飼料', provides: '繁殖幼體' },
-  tradeVillager: { requires: '村民+綠寶石或交易物', provides: '村民交易物資' },
-  enchantGear: { requires: '附魔台+青金石+經驗等級', provides: '附魔裝備' },
-  // Mindcraft skills.js 積木擴充（MIT 改寫對應既有函式，2026-12-13 harness 最佳化）
-  mineCoal: { requires: '石鎬+露天煤礦', provides: '煤炭燃料/火把' },
-  placeTorch: { requires: '火把或煤+木棍', provides: '照明' },
-  collectSeeds: { requires: '草叢', provides: '小麥種子' },
-  buildNetherPortal: { requires: '黑曜石10+打火石', provides: '地獄門框' },
-  unstuck: { requires: '被困/地下', provides: '脫困回地表' },
-  returnBase: { requires: '基地/床座標記憶', provides: '回到基地' },
-  pillarUp: { requires: '墊高方塊', provides: '柱高脫困/瞭望' },
-  // 積木補齊 43（2026-12-13 對照 Kradle 43 skills）：既有函式白名單化 + 新積木
-  bridgeSneak: { requires: '方塊+安全血量', provides: '潛行搭橋前進' },
-  scanVillage: { requires: '村莊附近', provides: '村民/工作站/床座標記憶' },
-  farmAutomation: { requires: '農場', provides: '照明+圍欄檢查後收割' },
-  dragonFight: { requires: '裝備資訊供判斷(弓/箭/緩降/hp)', provides: '終界龍戰鬥（agent 自行決定）' },
-  eat: { requires: '背包有食物', provides: '飽食回復' },
-  sleep: { requires: '床可達+夜晚', provides: '跳夜+重生點' },
-  collectDrops: { requires: '附近有掉落物', provides: '撿拾掉落物進背包' },
-  equipArmor: { requires: '背包有盔甲/盾', provides: '穿戴最佳盔甲+副手盾' },
-  discardJunk: { requires: '背包有過量垃圾', provides: '釋放背包空間' },
-  chestStore: { requires: '基地箱子可達', provides: '存貴重/取備份' },
-  respawnChest: { requires: '重生錨點資訊+箱子/木板或空背包取套裝', provides: '重生點物資箱:放箱存備份套裝/重生取回' }, // RESPAWN_CHEST_V1
-  escapeWater: { requires: '在水中', provides: '游出水面/上岸' },
-  scanSurroundings: { requires: '無', provides: '周遭實體/方塊掃描記憶' },
-  returnBed: { requires: '床座標記憶', provides: '回到床邊' },
-  sealShelter: { requires: '墊高方塊', provides: '封閉庇護所' },
-  craftTorches: { requires: '煤/木炭+木棍', provides: '火把補給' },
-  starterBase: { requires: '白天+hp>=12+石工具', provides: '封閉小屋/門/床/工作台/熔爐/箱子/火把/食物備份' }
+  gatherWood: { requires: 'trees nearby', provides: 'logs' },
+  craftChain: { requires: 'logs/planks/cobblestone', provides: 'tools and crafting table' },
+  mineStone: { requires: 'wooden pickaxe or better', provides: 'cobblestone' },
+  huntFood: { requires: 'adult animals nearby, keep breeders', provides: 'raw meat/food income' },
+  collectFood: { requires: 'safe daytime or cooking/storing inside shelter', provides: 'cooked food carry 4 + chest 8 (hunt/fish/gather/farm/ranch/cook/store)' },
+  getWoolBed: { requires: 'sheep, or 3 wool + 3 planks', provides: 'bed and respawn point' },
+  cookFood: { requires: 'furnace + raw food + fuel', provides: 'cooked food' },
+  // Adapted from Voyager public skill library trial3 (MIT, commit 55e45a8): mineThreeIronOre/smeltRawIron/craftShield/craftIronPickaxe
+  mineIron: { requires: 'stone pickaxe + exposed iron ore', provides: 'raw iron' },
+  smeltIron: { requires: 'furnace + raw iron + fuel', provides: 'iron ingots' },
+  craftIronGear: { requires: 'iron ingots + sticks/planks', provides: 'iron pickaxe/iron sword/shield' },
+  // Adapted from Mindcraft modes reflex design: unstuck escape
+  escapeEnclosed: { requires: 'daytime', provides: 'exit enclosed space' },
+  nightShelter: { requires: 'blocks or natural cover', provides: 'safe night' },
+  explore: { requires: 'daytime', provides: 'new terrain info' },
+  staircaseMine: { requires: 'stone pickaxe + food + torches', provides: 'underground iron/coal' },
+  farmStart: { requires: 'seeds + hoe + dirt near water', provides: 'wheat farm' },
+  animalPen: { requires: '8+ fences', provides: 'animal pen' },
+  treehouse: { requires: '16+ planks', provides: 'treehouse platform main structure' },
+  // Mindcraft skills.equip/discard/putInChest/takeFromChest + Voyager equipIron*/equipShield/openChest, adapted
+  organizeInventory: { requires: 'items in inventory', provides: 'armor worn + hotbar layout + stack tidying + chest access' },
+  // Skill-pack/Mindcraft gaps adapted (2026-12-13)
+  farmCycle: { requires: 'farm + mature crops', provides: 'harvest + replant + food' },
+  breedAnimals: { requires: '2 same-species animals + feed', provides: 'bred juveniles' },
+  tradeVillager: { requires: 'villager + emeralds or trade goods', provides: 'villager trade supplies' },
+  enchantGear: { requires: 'enchanting table + lapis + XP levels', provides: 'enchanted gear' },
+  // Mindcraft skills.js building blocks (MIT, adapted to existing functions, 2026-12-13 harness optimization)
+  mineCoal: { requires: 'stone pickaxe + exposed coal ore', provides: 'coal fuel/torches' },
+  placeTorch: { requires: 'torch, or coal + stick', provides: 'lighting' },
+  collectSeeds: { requires: 'grass', provides: 'wheat seeds' },
+  buildNetherPortal: { requires: '10 obsidian + flint and steel', provides: 'nether portal frame' },
+  unstuck: { requires: 'trapped/underground', provides: 'escape back to surface' },
+  returnBase: { requires: 'base/bed coordinates in memory', provides: 'back at base' },
+  pillarUp: { requires: 'pillar blocks', provides: 'pillar-up escape/lookout' },
+  // Building blocks completed to 43 (2026-12-13 vs Kradle 43 skills): existing functions whitelisted + new blocks
+  bridgeSneak: { requires: 'blocks + safe health', provides: 'sneak-bridge forward' },
+  scanVillage: { requires: 'near a village', provides: 'villager/workstation/bed coordinate memory' },
+  farmAutomation: { requires: 'farm', provides: 'lighting + fence check, then harvest' },
+  dragonFight: { requires: 'gear info for judging (bow/arrows/slow falling/hp)', provides: 'ender dragon fight (agent decides)' },
+  eat: { requires: 'food in inventory', provides: 'hunger restored' },
+  sleep: { requires: 'bed reachable + night', provides: 'skip night + respawn point' },
+  collectDrops: { requires: 'drops nearby', provides: 'drops picked into inventory' },
+  equipArmor: { requires: 'armor/shield in inventory', provides: 'best armor worn + offhand shield' },
+  discardJunk: { requires: 'excess junk in inventory', provides: 'inventory space freed' },
+  chestStore: { requires: 'base chest reachable', provides: 'store valuables / retrieve backup' },
+  respawnChest: { requires: 'respawn anchor info + chest/planks, or empty inventory retrieving kit', provides: 'respawn supply chest: store backup kit / retrieve on respawn' }, // RESPAWN_CHEST_V1
+  escapeWater: { requires: 'in water', provides: 'swim to surface / get ashore' },
+  scanSurroundings: { requires: 'none', provides: 'surrounding entity/block scan memory' },
+  returnBed: { requires: 'bed coordinates in memory', provides: 'back at bed' },
+  sealShelter: { requires: 'pillar blocks', provides: 'sealed shelter' },
+  craftTorches: { requires: 'coal/charcoal + sticks', provides: 'torch resupply' },
+  starterBase: { requires: 'daytime + hp>=12 + stone tools', provides: 'sealed hut/door/bed/table/furnace/chest/torches/food backup' }
 }
 const BLOCKS43 = ['gatherWood','craftChain','mineStone','huntFood','getWoolBed','cookFood','mineIron','smeltIron','craftIronGear','escapeEnclosed','nightShelter','explore','staircaseMine','farmStart','animalPen','treehouse','organizeInventory','farmCycle','breedAnimals','tradeVillager','enchantGear','mineCoal','placeTorch','collectSeeds','buildNetherPortal','unstuck','returnBase','pillarUp','bridgeSneak','scanVillage','farmAutomation','dragonFight','eat','sleep','collectDrops','equipArmor','discardJunk','chestStore','escapeWater','scanSurroundings','returnBed','sealShelter','craftTorches','starterBase','collectFood']
-// ===== PARALLEL_ACTIONS_V1 並行/互斥動作知識（2026-12-14）=====
-// 可並行:移動+進食(減速不停)、移動+切主手、上浮(jump)+進食、冶煉背景+副任務、挖掘+警戒掃描、移動+預規劃
-// 互斥:合成/熔爐/箱子視窗開啟、拉弓、舉盾、攻擊、進食、挖掘——共用主手使用狀態或視窗,同時做會互相取消/錯位
+// ===== PARALLEL_ACTIONS_V1 parallel/mutex action knowledge (2026-12-14) =====
+// Parallel: move+eat (slows, does not stop), move+switch main hand, float (jump)+eat,
+// background smelting+side task, dig+vigilance scan, move+pre-plan.
+// Mutex: craft/furnace/chest window open, bow draw, shield raise, attack, eat, dig --
+// they share the main-hand use state or a window and cancel/misalign each other.
 const PARALLEL_ACTIONS = {
   canParallel: [
-    ['move', 'eat', '移動中進食只減速不停止,不清 pathfinder/方向鍵'],
-    ['move', 'equip', '移動中切主手工具/食物,到達即可動作'],
-    ['float', 'eat', '水中按住 jump 上浮邊吃,頭不沉水;氧氣低/頭沉水改先上岸'],
-    ['smeltWait', 'sideTask', '冶煉/烹飪在熔爐背景進行,等待做進食/整理/插火把/2x2合成補給/環顧/撿拾,不乾等'],
-    ['dig', 'vigilance', '挖掘中每500ms掃敵對,接近<=8格停挖交戰鬥反射'],
-    ['move', 'plan', '移動中預規劃下一步與預選工具']
+    ['move', 'eat', 'eating while moving only slows down; does not clear pathfinder/direction keys'],
+    ['move', 'equip', 'switch main-hand tool/food while moving; ready to act on arrival'],
+    ['float', 'eat', 'hold jump to float while eating, head stays above water; low oxygen/head submerged -> get ashore first'],
+    ['smeltWait', 'sideTask', 'smelting/cooking runs in the furnace background; while waiting do eat/tidy/place torches/2x2-craft resupply/look around/pick up, never idle-wait'],
+    ['dig', 'vigilance', 'scan for hostiles every 500ms while digging; at <=8 blocks stop digging and hand over to combat reflex'],
+    ['move', 'plan', 'pre-plan the next step and pre-select tools while moving']
   ],
   mutex: [
-    ['craftWindow', 'move/eat/attack/bowDraw/shieldRaise', '合成/熔爐/箱子視窗開啟時不移動不進食不攻擊,先關窗'],
-    ['bowDraw', 'eat/shieldRaise/attack', '拉弓佔主手使用狀態'],
-    ['shieldRaise', 'eat/bowDraw/attack', '舉盾佔使用狀態,放下才吃/射/砍'],
-    ['attack', 'eat/bowDraw/shieldRaise', '揮砍與使用物品互斥'],
-    ['eat', 'equip/dig/craftWindow', '進食佔主手,吃完才切工具/挖掘/合成'],
-    ['dig', 'eat/equip', '挖掘中不切手不進食,停挖後再吃']
+    ['craftWindow', 'move/eat/attack/bowDraw/shieldRaise', 'with a craft/furnace/chest window open, do not move/eat/attack; close the window first'],
+    ['bowDraw', 'eat/shieldRaise/attack', 'drawing a bow occupies the main-hand use state'],
+    ['shieldRaise', 'eat/bowDraw/attack', 'raised shield occupies the use state; lower it before eating/shooting/swinging'],
+    ['attack', 'eat/bowDraw/shieldRaise', 'swinging and item use are mutually exclusive'],
+    ['eat', 'equip/dig/craftWindow', 'eating occupies the main hand; finish before switching tools/digging/crafting'],
+    ['dig', 'eat/equip', 'do not switch hands or eat while digging; stop digging first']
   ],
   plannerRules: [
-    '等待型任務(smeltIron/cookFood/熔斷冷卻)一律 productiveWait 填副任務,禁止 sleep 乾等排程',
-    'eat 可排在移動途中/上浮時,不必先停下;氧氣<=16或頭沉水先 escapeWater 上岸再吃',
-    '合成/開箱/熔爐取放與戰鬥動作互斥,規劃不要同批要求邊合成邊打怪/邊吃',
-    '挖掘任務自帶警戒,規劃不需另排 scan 填充'
+    'waiting tasks (smeltIron/cookFood/circuit-breaker cooldown) always fill productiveWait side tasks; never sleep-idle in the schedule',
+    'eat may be queued while moving/floating, no need to stop first; oxygen<=16 or head submerged -> escapeWater ashore before eating',
+    'crafting/opening chests/furnace handling is mutex with combat actions; do not plan crafting while fighting/eating in one batch',
+    'digging tasks carry their own vigilance; the planner need not add scan filler'
   ]
 }
 const HAND_USE_ACTIONS = ['eat', 'bowDraw', 'shieldRaise', 'attack', 'dig']
@@ -1042,14 +1050,14 @@ function needsStorage () { const r = foodReserve(); return storageExcess() >= 16
 // 安全庫存是參考水位不是01門檻:總庫存=身上+箱子,缺口比例+近期消耗(burn)連續評分,
 // agent 依評分決定多採/順路加權/存箱調節;囤滿降權不擋主線,缺料時順路看到就多拿。
 const RESERVE_TARGETS = {
-  wood: { label: '木材(原木當量)', target: 24, carry: 12, task: 'gatherWood' },
-  stone: { label: '石材(圓石)', target: 64, carry: 32, task: 'mineStone' },
-  coal: { label: '煤/木炭', target: 32, carry: 16, task: 'mineCoal' },
-  iron: { label: '鐵(生鐵+錠)', target: 24, carry: 6, task: 'mineIron' },
-  torch: { label: '火把', target: 32, carry: 16, task: 'craftTorches' },
-  food: { label: '熟食', target: 12, carry: 4, task: 'collectFood' },
-  blocks: { label: '建材方塊(圓石+泥土)', target: 64, carry: 32, task: 'mineStone' },
-  stick: { label: '木棍', target: 16, carry: 8, task: 'craftChain' }
+  wood: { label: 'wood (log-equivalent)', target: 24, carry: 12, task: 'gatherWood' },
+  stone: { label: 'stone (cobblestone)', target: 64, carry: 32, task: 'mineStone' },
+  coal: { label: 'coal/charcoal', target: 32, carry: 16, task: 'mineCoal' },
+  iron: { label: 'iron (raw+ingots)', target: 24, carry: 6, task: 'mineIron' },
+  torch: { label: 'torches', target: 32, carry: 16, task: 'craftTorches' },
+  food: { label: 'cooked food', target: 12, carry: 4, task: 'collectFood' },
+  blocks: { label: 'building blocks (cobblestone+dirt)', target: 64, carry: 32, task: 'mineStone' },
+  stick: { label: 'sticks', target: 16, carry: 8, task: 'craftChain' }
 }
 function reserveStockDecision (snap = {}) { // 純函式:缺口/消耗連續評分,無硬門檻
   const items = {}; const need = {}; const deficits = []
@@ -1076,10 +1084,10 @@ function reserveStockDecision (snap = {}) { // 純函式:缺口/消耗連續評�
   }
   deficits.sort((a, b) => b.score - a.score)
   const top = deficits[0] || null
-  const summary = deficits.slice(0, 4).map(d => `${d.label} ${d.total}/${d.effTarget}(身上${d.carry}+箱${d.chest})`).join('、') || '安全庫存齊'
+  const summary = deficits.slice(0, 4).map(d => `${d.label} ${d.total}/${d.effTarget} (carry ${d.carry}+chest ${d.chest})`).join(', ') || 'safety stock full'
   return { items, need, deficits, top, depositScore: Math.round(depositScore),
     chestKnown: !!snap.chestKnown, summary,
-    reason: top ? `最缺${top.label} 缺${top.deficit} 評分${top.score} 建議${top.task}; ${summary}` : summary }
+    reason: top ? `biggest gap: ${top.label} short ${top.deficit}, score ${top.score}, suggested ${top.task}; ${summary}` : summary }
 }
 function _chestSum (names) { return names.reduce((a, n) => a + chestCount(n), 0) }
 function reserveSnapshot () {
@@ -1881,7 +1889,7 @@ function loadApprovedSkills () {
       if (problems.length) { log('[核准技能拒絕] 審查未過', f, problems.join(';')); continue }
       APPROVED_SKILLS[meta.id] = { id: meta.id, requires: meta.requires, provides: meta.provides, code }
       _approvedMtimes[f] = fs.statSync(full).mtimeMs
-      SKILLS[meta.id] = { requires: meta.requires || '規劃者技能', provides: meta.provides || '自訂技能產出' }
+      SKILLS[meta.id] = { requires: meta.requires || 'planner skill', provides: meta.provides || 'custom skill output' }
       log('[核准技能載入-沙盒]', meta.id, 'from', f)
     } catch (e) { log('[核准技能載入失敗]', f, e.message) }
   }
@@ -2653,7 +2661,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 工作站 ${_im.counts.workstations || 0}(${(_im.workstations || []).join(';') || '無'}) 結構 ${_im.counts.structures || 0}(${(_im.structures || []).join(';') || '無'}) 村莊 ${_im.counts.villages || 0} 作物 ${_im.counts.crops || 0} 水源 ${_im.counts.water || 0} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -4518,16 +4526,16 @@ function respawnChestDecision (s) {
   const chestToAnchor = s.chestToAnchor == null ? 999 : s.chestToAnchor
   const hasKitChest = chestToAnchor <= 16
   let score = 0; const why = []
-  if (!s.anchorKnown) { why.push('重生錨點未學,下次重生取樣學習') }
-  else if (!hasKitChest) { score += 45; why.push('重生點旁無物資箱(最近箱距錨點' + Math.round(chestToAnchor) + '格)') }
-  else { score += 15; why.push('重生箱已在錨點' + Math.round(chestToAnchor) + '格內') }
-  if (s.emptyInventory && hasKitChest) { score += 50; why.push('空背包可取回備份套裝') }
-  if (s.surplus > 0) { score += Math.min(25, s.surplus); why.push('有多餘物資可存備份') }
-  if (s.hasChestItem || s.planks >= 8 || s.logs >= 2) { score += 15; why.push('有箱子/木料可放箱') }
+  if (!s.anchorKnown) { why.push('respawn anchor not learned yet; sample it on next respawn') }
+  else if (!hasKitChest) { score += 45; why.push('no supply chest near respawn (nearest chest ' + Math.round(chestToAnchor) + ' blocks from anchor)') }
+  else { score += 15; why.push('respawn chest already within ' + Math.round(chestToAnchor) + ' blocks of anchor') }
+  if (s.emptyInventory && hasKitChest) { score += 50; why.push('empty inventory can retrieve the backup kit') }
+  if (s.surplus > 0) { score += Math.min(25, s.surplus); why.push('surplus supplies available to store as backup') }
+  if (s.hasChestItem || s.planks >= 8 || s.logs >= 2) { score += 15; why.push('has chest/wood to place a chest') }
   score -= Math.min(45, anchorDist * 0.5)
   if (s.hostileDist <= 12) score -= 35
   if (s.inWater) score -= 40
-  return { score: Math.round(score), hasKitChest, reason: why.join(';') || '重生箱資訊' }
+  return { score: Math.round(score), hasKitChest, reason: why.join('; ') || 'respawn chest info' }
 }
 function respawnChestInfo () {
   const anchor = respawnAnchor()
@@ -4811,7 +4819,7 @@ async function gatherLogs (target = 10) {
   let fails = 0
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
   while (countAny(LOGS) + countAny(PLANKS) / 4 < target && fails < 5 && outdoorWorkOk()) {
-    if (isInPitNow() || isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68)) { log('[砍樹地下] 封閉/頭頂實心先脫困回地表再砍樹,不地下換區徒手挖石隧道', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855; audit2255:重生地下y65脫困到y60後gatherWood找不到樹explore relocate徒手挖石8s/格東進3分鐘空背包
+    if (isInPitNow()) { log('[砍樹坑內] 掉坑先脫困再砍樹', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
     const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString())) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
     if (!pts.length) { log('[找不到樹] 定向換區找樹'); await explore(32, null, 'relocate', true); fails++; continue }
     // 優先低處的樹幹; audit2055:dy+4樹冠oak_log(17,76,849)被樹葉擋Block not in view,
@@ -4990,6 +4998,117 @@ async function retreatToBed () {
   return false
 }
 
+
+// HUNT_CRIT_RETRIEVE_V1 (2026-12-15 使用者:殺動物用斧頭或刀跳+攻擊爆擊;死掉復活不去拿物資)
+// 武器表:斧單擊傷高(石斧9/木斧7)爆擊x1.5可一擊牛豬(10hp);劍冷卻短(650ms)斧1250ms。
+// 狩獵選武器=擊殺所需下數最少,其次總耗時;舊版只裝石劍優先且不分冷卻每650ms揮斧(傷害被冷卻打折),鐵/鑽武器不在清單。
+const WEAPON_STATS = { netherite_axe:{dmg:10,cd:1000}, diamond_axe:{dmg:9,cd:1000}, iron_axe:{dmg:9,cd:1100}, stone_axe:{dmg:9,cd:1250}, golden_axe:{dmg:7,cd:1000}, wooden_axe:{dmg:7,cd:1250}, netherite_sword:{dmg:8,cd:625}, diamond_sword:{dmg:7,cd:625}, iron_sword:{dmg:6,cd:625}, stone_sword:{dmg:5,cd:625}, golden_sword:{dmg:4,cd:625}, wooden_sword:{dmg:4,cd:625}, iron_pickaxe:{dmg:4,cd:833}, stone_pickaxe:{dmg:3,cd:833}, wooden_pickaxe:{dmg:2,cd:833} }
+const ANIMAL_HP = { cow:10, pig:10, sheep:8, chicken:4, rabbit:3 }
+function huntWeaponDecision (invNames, animal) {
+  const hp = ANIMAL_HP[animal] || 10
+  const cands = [...new Set(invNames || [])].filter(n => WEAPON_STATS[n]).map(n => {
+    const w = WEAPON_STATS[n]; const crit = w.dmg * 1.5
+    const hits = Math.max(1, Math.ceil(hp / crit))
+    return { name:n, dmg:w.dmg, crit, cd:w.cd, hits, killMs:(hits-1)*w.cd, score: crit*2 - hits*3 - w.cd/1000 }
+  }).sort((a,b) => (a.hits-b.hits) || (a.killMs-b.killMs) || (a.cd-b.cd) || (b.crit-a.crit))
+  const bare = { name:null, dmg:1, crit:1.5, cd:250, hits:Math.ceil(hp/1.5), killMs:99999, score:-20 }
+  return { best: cands[0] || null, candidates:cands, bare, animalHp:hp,
+    reason: cands[0] ? cands[0].name+' 爆擊'+cands[0].crit+' 約'+cands[0].hits+'下擊殺'+animal+'('+hp+'hp) 冷卻'+cands[0].cd+'ms' : '無武器:徒手爆擊1.5需'+bare.hits+'下,動物恐慌逃跑幾乎必丟,先做武器效用高於裸追' }
+}
+// 重生取物資連續效用:撿屍(價值x時限內到達機率-旅行-風險) vs 取箱(已知內容價值-旅行) vs 重建。
+// 舊版意外死亡只記lastDeath不排取回,佇列直接砍樹重建;策略死亡存箱才有retrievePending。
+function respawnRetrieveDecision (s = {}) {
+  const opts = []
+  if (s.deathPos && (s.deathValue||0) > 0) {
+    const dist = s.deathDist ?? 999, minsLeft = s.deathMinsLeft ?? 0
+    const etaMin = dist / 220 // 約疾跑+地形折扣 格/分
+    const arriveP = minsLeft <= 0 ? 0 : Math.max(0, Math.min(0.95, (minsLeft - etaMin) / Math.max(1, minsLeft) + 0.35))
+    const risk = (s.night?6:0) + Math.max(0, 16-(s.hostileDist??999))*0.8 + (s.deathInWater?8:0) + Math.max(0, Math.abs(s.deathDy||0)-8)*0.3
+    opts.push({ action:'death_drops', pos:s.deathPos, dist:Math.round(dist), value:+(s.deathValue).toFixed(1), arriveP:+arriveP.toFixed(2), utility:+(s.deathValue*arriveP - dist*0.06 - risk).toFixed(2), reason:'掉落物價值'+(+s.deathValue).toFixed(1)+' 距'+Math.round(dist)+' 剩'+minsLeft.toFixed(1)+'分 到達機率'+arriveP.toFixed(2)+' 風險'+risk.toFixed(1) })
+  }
+  if (s.chestPos && (s.chestUseful||0) > 0) {
+    const dist = s.chestDist ?? 999
+    const risk = (s.night && dist>24 ? 5:0) + Math.max(0, 12-(s.hostileDist??999))*0.6
+    opts.push({ action:'chest', pos:s.chestPos, dist:Math.round(dist), value:+(s.chestUseful).toFixed(1), utility:+(s.chestUseful*0.9 - dist*0.06 - risk).toFixed(2), reason:'箱內需求物價值'+(+s.chestUseful).toFixed(1)+' 距'+Math.round(dist)+' 風險'+risk.toFixed(1) })
+  }
+  opts.sort((a,b)=>b.utility-a.utility)
+  const best = opts[0] || null
+  // 重建基準:砍樹做木鎬約2-3分鐘;效用>2才值得先取回,否則重建順路再拿
+  return { action: best && best.utility > 2 ? best.action : 'rebuild', best, options:opts,
+    reason: best ? best.reason+' 效用'+best.utility+(best.utility>2?' 先取回再重建':' 不划算先重建') : '無已知掉落/箱子物資,重建' }
+}
+async function attackWithCrit (target, weapon) {
+  // 跳劈爆擊:停疾跑(疾跑攻擊是擊退非爆擊),跳起後下落(vy<0,離地)才揮,爆擊x1.5
+  const cd = weapon?.cd || 650
+  bot.setControlState('sprint', false); bot.pathfinder.setGoal(null)
+  let crit = false
+  if (bot.entity.onGround && !eyeInWater()) {
+    const head = bot.blockAt(bot.entity.position.floored().offset(0,2,0))
+    if (!head || head.boundingBox !== 'block') {
+      bot.setControlState('jump', true); await sleep(120); bot.setControlState('jump', false)
+      for (let i=0;i<12;i++) { await sleep(50); const vy = bot.entity.velocity?.y ?? 0; if (!bot.entity.onGround && vy < -0.05) { crit = true; break } if (bot.entity.onGround && i>3) break }
+    }
+  }
+  try { await lookAtSmooth(target.position.offset(0,(target.height||1)*0.7,0)) } catch {}
+  handUseBusy = 'attack'; try { await bot.attack(target) } catch {} finally { if (handUseBusy==='attack') handUseBusy='' }
+  log('[狩獵爆擊]', target.name, weapon?.name || '徒手', crit?'跳劈爆擊x1.5':'普通攻擊', '冷卻', cd+'ms')
+  return crit
+}
+async function retrieveRespawnSupplies (dec) {
+  const best = dec.best; if (!best) return false
+  const pos = new Vec3(best.pos.x, best.pos.y, best.pos.z)
+  setGoal(best.action==='death_drops' ? '重生先撿死亡掉落物資' : '重生先取箱子物資')
+  log('[重生取物資]', dec.action, dec.reason, '目標', JSON.stringify(best.pos), posStr())
+  const before = invStr()
+  for (let seg=0; seg<8 && bot.entity.position.distanceTo(pos)>3; seg++) {
+    const cur=bot.entity.position, d=cur.distanceTo(pos), t=Math.min(1,16/d)
+    const wp=new Vec3(cur.x+(pos.x-cur.x)*t, cur.y+(pos.y-cur.y)*t, cur.z+(pos.z-cur.z)*t)
+    const b=d; await gotoNear(wp,2,45000)
+    if (b-bot.entity.position.distanceTo(pos)<2) break
+    if (nearestHostile(10)) { log('[重生取物資] 敵對接近中止,交反射'); return false }
+  }
+  if (best.action==='death_drops') { await collectDrops(18); await sleep(400); await collectDrops(18) }
+  else {
+    const block=bot.blockAt(pos)
+    if (block && ['chest','trapped_chest','barrel'].includes(block.name)) {
+      try { const chest=await withTimeout(bot.openContainer(block),10000,'重生取箱')
+        const items=[...chest.containerItems()].sort((a,b)=>strategyItemImportance(b.name)-strategyItemImportance(a.name))
+        for (const ci of items) { if (['dirt','cobblestone','gravel'].includes(ci.name)) continue; try{ await chest.withdraw(ci.type,null,ci.count); log('[重生取箱]',ci.name,'x'+ci.count)}catch(e){log('[重生取箱失敗]',ci.name,e.message)} await sleep(60) }
+        try{ const ci2=chest.containerItems(); recordChestContents(best.pos,Object.fromEntries([...new Set(ci2.map(i=>i.name))].map(n=>[n,ci2.filter(j=>j.name===n).reduce((a,j)=>a+j.count,0)]))) }catch{}
+        try{chest.close()}catch{}
+      } catch(e){ log('[重生取箱] 開箱失敗',e.message); return false }
+    } else { log('[重生取箱] 箱子不存在', block&&block.name); return false }
+  }
+  const gained = invStr()!==before
+  log('[重生取物資完成]', dec.action, '背包', before,'->',invStr())
+  return gained
+}
+function respawnRetrieveInfo () {
+  try {
+    const ld = memory.lastDeath
+    let deathValue=0, deathDist=999, deathMinsLeft=0, deathDy=0
+    if (ld?.pos) {
+      const items = ld.items || String(ld.inv||'').split(/\s+/).filter(Boolean).map(t=>{const m=t.match(/^(.+)x(\d+)$/);return m?{name:m[1],count:+m[2]}:{name:t,count:1}})
+      deathValue = deathCostDecision(items).itemValue
+      const dp=new Vec3(ld.pos.x,ld.pos.y,ld.pos.z); deathDist=bot.entity.position.distanceTo(dp); deathDy=ld.pos.y-bot.entity.position.y
+      deathMinsLeft = ld.recoverBy ? (Date.parse(ld.recoverBy)-Date.now())/60000 : 0
+    }
+    // 箱子:已知內容中需求物價值(工具/食物/盾/火把/煤鐵)
+    let chestBest=null
+    try { const needs={}; const want=(names,w,weight)=>{for(const n of names) if(w>0) needs[n]={want:w,weight}}
+      want(COOKED_FOODS,Math.max(0,8-countAny(COOKED_FOODS)),3); want(['coal','charcoal'],8,1.2); want(['torch'],16,0.8)
+      if(!inv().some(i=>i.name.endsWith('_pickaxe'))) want(['stone_pickaxe','iron_pickaxe','wooden_pickaxe'],1,6)
+      if(!inv().some(i=>i.name.endsWith('_sword')||i.name.endsWith('_axe'))) want(['stone_axe','iron_axe','stone_sword','iron_sword','wooden_axe'],1,5)
+      if(!has('shield')) want(['shield'],1,6)
+      const d=chestRetrieveDecision(chestEntriesMerged(),needs,bot.entity.position); if(d.best) chestBest=d.best
+    } catch {}
+    const h=nearestHostile(32)
+    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy,
+      chestPos:chestBest?{x:chestBest.x,y:chestBest.y,z:chestBest.z}:null, chestUseful:chestBest?chestBest.useful:0, chestDist:chestBest?chestBest.dist:999,
+      night:!!nightRisk().mustShelter, hostileDist:h?bot.entity.position.distanceTo(h.position):999 })
+  } catch(e){ return {action:'rebuild',best:null,options:[],reason:'評估失敗'+e.message} }
+}
+
 async function hunt (prefer = null, approachedFar = false) {
   // NO_THRESHOLD:狩獵夜間門刪除
   // 審計1355 死亡#40:48格內無動物是環境缺料不是技能失敗,舊版0秒失敗進熔斷→explore低血亂走入水。
@@ -5007,9 +5126,7 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length && !approachedFar) { // 審計1325 P1:動物在30-39格(state near pig36/cow39)時32格硬上限瞬間失敗進熔斷,explore隨機9格低血亂走入水food11->9整段白天無食物;改朝已知32-48格動物接近一次再獵
     const far = Object.values(bot.entities).filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && (!prefer || e.name === prefer) && (prefer || (adultCounts[e.name] || 0) > 2 || countAny(COOKED_FOODS) < 2) && bot.entity.position.distanceTo(e.position) >= 48 && bot.entity.position.distanceTo(e.position) < 64 && Math.abs(e.position.y - bot.entity.position.y) <= 10 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())).sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0] // BOLD 遠獵48-64
     const _rFar = nightRisk()
-    const _farCost = far ? bot.entity.position.distanceTo(far.position) + Math.max(0, Math.abs(far.position.y - bot.entity.position.y) - 6) * 2 + Math.max(0, 12 - bot.health) * 4 + Math.max(0, 14 - bot.food) * 2 : 999 // audit2255死亡#90:hp4.5朝53格cow接近失敗再追61格高38格pig,落水被溺屍殺;遠獵以連續旅行成本(距離+高差+低血/飢餓風險)權衡,成本>72不遠征改近處/撤退
-    if (far && _farCost > 72) log('[狩獵遠征延後]', far.name, '旅行成本', _farCost.toFixed(0), '距離', bot.entity.position.distanceTo(far.position).toFixed(0), '高差', Math.abs(far.position.y - bot.entity.position.y).toFixed(0), 'hp', bot.health.toFixed(1), 'food', bot.food, posStr())
-    if (far && _farCost <= 72) { // NO_THRESHOLD
+    if (far) { // NO_THRESHOLD
       const d0 = bot.entity.position.distanceTo(far.position)
       setGoal(`朝已知 ${far.name} 接近獵食 (${Math.round(d0)}格)`)
       log('[狩獵接近]', far.name, '距離', d0.toFixed(1), '超出32格上限,先接近不熔斷', posStr())
@@ -5023,9 +5140,7 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length && !approachedFar) { // AWARENESS_V1: walk to a herd seen earlier (<=96 blocks, fresh, low hazard) before giving up to random explore (collectFood ~0%)
     const _known = (() => { try { return aw().knownFood(_awPos(), 128).filter(f => (!prefer || f.what === prefer) && f.dist >= 20 && !aw().isUnreachable(f.pos)) } catch { return [] } })()[0]
     const _rK = nightRisk()
-    const _knownCost = _known ? _known.dist + Math.max(0, Math.abs((_known.pos?.[1] ?? bot.entity.position.y) - bot.entity.position.y) - 6) * 2 + Math.max(0, 12 - bot.health) * 4 + Math.max(0, 14 - bot.food) * 2 : 999 // audit2255死亡#90:記憶pig群61格高差38成本>140仍goto挖路落水;同連續成本權衡
-    if (_known && _knownCost > 72) log('[狩獵遠征延後] 記憶', _known.what, '旅行成本', _knownCost.toFixed(0), '距離', _known.dist, '高差', Math.abs((_known.pos?.[1] ?? bot.entity.position.y) - bot.entity.position.y).toFixed(0), 'hp', bot.health.toFixed(1), posStr())
-    if (_known && _knownCost <= 72) { // NO_THRESHOLD
+    if (_known) { // NO_THRESHOLD
       setGoal(`去記憶中的 ${_known.what} 群 (${Math.round(_known.dist)}格)`)
       log('[空間記憶] 前往已知', _known.what, 'x' + _known.count, '距離', _known.dist, '約', Math.round((Date.now() - _known.at) / 1000) + 's前看到', posStr())
       const _kp = new Vec3(_known.pos[0], _known.pos[1], _known.pos[2])
@@ -5037,7 +5152,14 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length) { setGoal(prefer ? `附近無${prefer}，換區找` : '附近無動物，換區找食物'); log('[狩獵取消] 附近48格無', prefer || '動物', '環境缺料不計熔斷,90秒後再查'); globalThis.__policyCancel = true; return false } // NO_THRESHOLD 無動物是物理資訊,無冷卻 // 審計2355 goal誤顯示;審計1355不計熔斷
   const target = animals[0]
   setGoal(`狩獵 ${target.name} 取得食物`)
-  await equipBest(['stone_sword', 'stone_axe', 'wooden_sword', 'wooden_axe'])
+  const _wd = huntWeaponDecision(inv().map(i=>i.name), target.name) // HUNT_CRIT_RETRIEVE_V1
+  log('[狩獵武器]', _wd.reason, '候選', _wd.candidates.map(c=>c.name+'爆'+c.crit+'/'+c.hits+'下').join(' ')||'無')
+  if (!_wd.best) { // 空背包裸追證據2026-12-15 15:01追cow20s距離2.4放棄零進帳;先做武器再獵
+    if (countAny(PLANKS)>=3 && count('stick')>=2) { log('[狩獵武器] 有材料先合成斧/劍再獵'); await ensureBasics() }
+    const _wd2 = huntWeaponDecision(inv().map(i=>i.name), target.name)
+    if (!_wd2.best) { log('[狩獵取消] 無武器不裸追', target.name, _wd.reason, '先砍樹合成武器'); globalThis.__policyCancel=true; return false }
+    await equipBest([_wd2.best.name]); globalThis.__huntWeapon=_wd2.best
+  } else { await equipBest([_wd.best.name]); globalThis.__huntWeapon=_wd.best }
   const start = Date.now(); const startY = bot.entity.position.y
   let bestDist = 999; let lastProgress = Date.now(); let gaveUp = false; let duskAbort = false
   while (Date.now() - start < 45000 && target.isValid && bot.health > 1.5) { // 審計2355:被動動物不反擊,hp3.7舊門檻>6永不攻擊永遠沒食物
@@ -5055,9 +5177,8 @@ async function hunt (prefer = null, approachedFar = false) {
       bot.pathfinder.setGoal(new goals.GoalFollow(target, 2), true)
       await sleep(700)
     } else {
-      bot.pathfinder.setGoal(null); bot.setControlState('sprint', false)
-      try { await bot.attack(target) } catch {}
-      await sleep(650)
+      await attackWithCrit(target, globalThis.__huntWeapon) // HUNT_CRIT_RETRIEVE_V1 跳劈爆擊
+      await sleep(globalThis.__huntWeapon?.cd || 650) // 依武器冷卻,斧1250不亂揮打折
     }
   }
   bot.pathfinder.setGoal(null); bot.setControlState('sprint', false)
@@ -6658,14 +6779,14 @@ function deathCostDecision (items = [], xpLevel = 0) {
   }
   const score = +(itemValue + xpValue).toFixed(2)
   return { score, itemValue: +itemValue.toFixed(2), xpValue: +xpValue.toFixed(2), valuable,
-    info: '死亡成本資訊:物資價值' + (+itemValue.toFixed(2)) + '+XP價值' + (+xpValue.toFixed(2)) + (valuable.length ? '(' + valuable.join(',') + ')' : '') + ';與風險/收益一起權衡,不作分類' }
+    info: 'death-cost info: item value ' + (+itemValue.toFixed(2)) + ' + XP value ' + (+xpValue.toFixed(2)) + (valuable.length ? ' (' + valuable.join(',') + ')' : '') + '; weigh with risk/gain, not a category' }
 }
 function deathCost () {
   try {
     const items = [...inv()]
     for (const slot of [5, 6, 7, 8, 45]) { const it = bot.inventory.slots[slot]; if (it && !items.includes(it)) items.push(it) }
     return deathCostDecision(items, bot.experience?.level || 0)
-  } catch { return { score: null, itemValue: null, xpValue: null, valuable: [], info: '背包讀取失敗,死亡成本未知;以其他風險/收益資訊判斷' } }
+  } catch { return { score: null, itemValue: null, xpValue: null, valuable: [], info: 'inventory read failed, death cost unknown; judge from other risk/gain info' } }
 }
 function nightTradeoffDecision (s = {}) {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(+v) ? +v : lo))
@@ -6721,17 +6842,17 @@ function nightTradeoffDecision (s = {}) {
   const sorted = Object.values(utilities).sort((a, b) => b - a)
   const margin = +(sorted[0] - sorted[1]).toFixed(2)
   const factors = [
-    '死亡成本' + deathCostScore, '恢復成本' + (+recoveryCost.toFixed(1)), '重置收益' + (+resetBenefit.toFixed(1)),
-    '續推進死亡機率' + (+pContinue.toFixed(2)), '庇護死亡機率' + (+pShelter.toFixed(2)),
-    '推進收益' + progressGain, '庇護收益' + shelterGain, '敵距' + (hostileDist >= 999 ? '無' : Math.round(hostileDist)),
-    '距天亮約' + (+minsToDawn.toFixed(1)) + '分', '機會分' + (+opportunity.toFixed(1))
+    'deathCost ' + deathCostScore, 'recoveryCost ' + (+recoveryCost.toFixed(1)), 'resetBenefit ' + (+resetBenefit.toFixed(1)),
+    'pDeathContinue ' + (+pContinue.toFixed(2)), 'pDeathShelter ' + (+pShelter.toFixed(2)),
+    'progressGain ' + progressGain, 'shelterGain ' + shelterGain, 'hostileDist ' + (hostileDist >= 999 ? 'none' : Math.round(hostileDist)),
+    'minsToDawn ~' + (+minsToDawn.toFixed(1)), 'opportunity ' + (+opportunity.toFixed(1))
   ]
   return { choice, utilities, margin, confidence: +logistic(margin / 3).toFixed(2),
     deathProbability: { continue: +pContinue.toFixed(3), shelter: +pShelter.toFixed(3), sleep: s.bedReachable ? +pSleep.toFixed(3) : null },
     deathCostScore, recoveryCost: +recoveryCost.toFixed(2), resetBenefit: +resetBenefit.toFixed(2), netDeathLoss: +netDeathLoss.toFixed(2),
     progressGain, shelterGain, sleepGain: s.bedReachable ? sleepGain : null, injuryCost: +injuryCost.toFixed(2),
     horizonMin: +horizonMin.toFixed(1), spawnIntensity: +spawnIntensity.toFixed(2), hostilePressure: +hostilePressure.toFixed(2),
-    factors, reason: 'agent權衡選擇' + choice + ':效用續推進' + utilities.continue + '/庇護' + utilities.shelter + '/睡床' + utilities.sleep + ';' + factors.join(',') }
+    factors, reason: 'agent tradeoff chose ' + choice + ': utility continue ' + utilities.continue + ' / shelter ' + utilities.shelter + ' / sleep ' + utilities.sleep + '; ' + factors.join(', ') }
 }
 function nightTradeoffSnapshot (risk) {
   const p = bot.entity.position
@@ -8394,6 +8515,7 @@ async function mainLoop () {
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] 重生後回實際存入箱取回物資'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
+      if (memory.respawnRetrievePending && bot.health>0 && !nearestHostile(10) && Date.now()-(globalThis.__respawnRetrieveAt||0)>30000) { globalThis.__respawnRetrieveAt=Date.now(); const _rd=respawnRetrieveInfo(); log('[重生取物資決策]', _rd.action, _rd.reason, '選項', JSON.stringify(_rd.options)); if (_rd.action!=='rebuild') { const _ok=await runSkill('collectDrops',()=>retrieveRespawnSupplies(_rd),()=>true); memory.respawnRetrievePending=false; saveMemory(); if(_ok) continue } else { memory.respawnRetrievePending=false; saveMemory() } } // HUNT_CRIT_RETRIEVE_V1 意外死亡也評估撿屍/取箱,不直接重建
       if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() - ((memory.strategyDeath && memory.strategyDeath.abortAt) || 0) > 600000) // audit2155:重置中止後10分鐘冷卻,先取回物資覓食不立刻重觸發存箱-中止循環 { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
@@ -8729,7 +8851,7 @@ bot.on('death', () => {
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
   try { if (bot.entity) aw().recordDeath(_awPos(), String(currentGoal || '')) } catch {} // AWARENESS_V1: death spot becomes a 24h hazard for direction choice
   memory.lessons = memory.lessons || []
-  memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
+  memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), items: inv().map(i=>({name:i.name,count:i.count})), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
   memory.lessons = memory.lessons.slice(-20); saveMemory()
   sheltered = false; memory.nightsHp15 = 0
@@ -8738,7 +8860,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[死亡重置] 任務失敗計數與熔斷已清,重生後可立即 recovery')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); learnRespawnPosition(); saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (!(memory.strategyDeath&&memory.strategyDeath.retrievePending)) memory.respawnRetrievePending = true; learnRespawnPosition(); saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return
