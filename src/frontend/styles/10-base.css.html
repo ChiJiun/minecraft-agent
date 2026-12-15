@@ -11,10 +11,10 @@
       #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; }
       #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
       #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
-      /* 手持物品（原版第一人稱右下角）：簡易模型，含揮動動畫 */
+      /* 手持物品（原版第一人稱右下角）：簡易模型，含揮動動畫。ARM_ORIENTATION_V1：.arm 上端=手（皮膚握物品）、下端=肩（青色袖子），舊漸層上下倒置 */
       #hand { position: fixed; right: 4vw; bottom: -2vh; z-index: 9998; width: min(26vh, 240px); height: min(26vh, 240px); pointer-events: none; transform-origin: 80% 90%; }
       #hand img { width: 100%; height: 100%; image-rendering: pixelated; transform: rotate(-18deg); filter: drop-shadow(-6px 8px 6px rgba(0,0,0,.35)); }
-      #hand .arm { position: absolute; right: 6%; bottom: -18%; width: 34%; height: 72%; background: linear-gradient(90deg, #b98a5e, #d9a878 55%, #c49568); transform: rotate(24deg); border-radius: 6px; box-shadow: inset -8px 0 12px rgba(0,0,0,.25); }
+      #hand .arm { position: absolute; right: 6%; bottom: -18%; width: 34%; height: 72%; background: linear-gradient(180deg,#c89878 0 58%,#b3815f 58% 66%,#078383 66% 74%,#0aa6a6 74% 100%),repeating-linear-gradient(90deg,rgba(0,0,0,.16) 0 6px,transparent 6px 12px); background-blend-mode:multiply; image-rendering:pixelated; transform: rotate(24deg); border-radius: 2px; outline:2px solid rgba(60,35,20,.55); box-shadow: inset -8px 0 12px rgba(0,0,0,.25); }
       #hand.swing { animation: duet-swing .30s ease-in-out infinite; }
       #hand.equip { animation: duet-equip .3s ease-out; }
       @keyframes duet-swing { 0%,100% { transform: rotate(0) translate(0,0); } 35% { transform: rotate(-26deg) translate(-4vh,3vh); } 60% { transform: rotate(8deg) translate(1vh,-1vh); } }
@@ -45,7 +45,7 @@
       /* 第一人稱副手（左下）：盾牌直式模型圖示 + 左臂 */
       #offhand-hand { position: fixed; left: 3vw; bottom: 11vh; z-index: 9998; width: min(17vh, 150px); height: min(23vh, 205px); pointer-events: none; transform-origin: 20% 90%; perspective: 420px; }
       #offhand-hand img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; transform: rotate(7deg) rotateY(24deg) rotateX(4deg); filter: drop-shadow(6px 8px 6px rgba(0,0,0,.35)); }
-      #offhand-hand .arm { position: absolute; left: 2%; bottom: -20%; width: 30%; height: 58%; background: linear-gradient(90deg,#7d5636,#a87a52 45%,#c89878 80%,#8a5f3d); transform: rotate(-24deg) rotateY(18deg); border-radius: 6px; box-shadow: inset 8px 0 12px rgba(0,0,0,.25); }
+      #offhand-hand .arm { position: absolute; left: 2%; bottom: -20%; width: 30%; height: 58%; background: linear-gradient(180deg,#c89878 0 58%,#b3815f 58% 66%,#078383 66% 74%,#0aa6a6 74% 100%),repeating-linear-gradient(90deg,rgba(0,0,0,.16) 0 6px,transparent 6px 12px); background-blend-mode:multiply; image-rendering:pixelated; transform: rotate(-24deg) rotateY(18deg); border-radius: 2px; outline:2px solid rgba(60,35,20,.55); box-shadow: inset 8px 0 12px rgba(0,0,0,.25); }
       #offhand-hand.equip { animation: duet-equip .3s ease-out; }
       #offhand-hand.blocking { transform: translate(4vw,-5vh) rotate(-4deg); }
       .slot { width: 46px; height: 46px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.35); border-radius: 4px; position: relative; box-sizing: border-box; }
@@ -128,7 +128,7 @@
       /* [Muse fidelity] 手部3D感/受傷紅閃/方塊破裂/原版暗角 */
       #hand { perspective: 420px; }
       #hand img { transform: rotate(-16deg) rotateY(-22deg) rotateX(10deg); transform-style: preserve-3d; }
-      #hand .arm { transform: rotate(24deg) rotateY(-18deg); background: linear-gradient(90deg,#8a5f3d,#c89878 45%,#a87a52 80%,#7d5636); }
+      #hand .arm { transform: rotate(24deg) rotateY(-18deg); }
       #hurt-flash { position: fixed; inset: 0; z-index: 9997; pointer-events: none; opacity: 0;
         background: radial-gradient(ellipse at center, rgba(255,0,0,.12) 40%, rgba(200,0,0,.55) 100%); }
       #crack-overlay { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; z-index: 9996;

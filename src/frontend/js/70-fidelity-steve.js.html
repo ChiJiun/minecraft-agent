@@ -791,17 +791,19 @@
     const head = skinBox(THREE, tex, 8, 8, 8, [0, 0]); head.position.y = 4 * S; headPivot.add(head)
     const hat = skinBox(THREE, tex, 9, 9, 9, [32, 0], 8, 8, 8); hat.position.y = 4 * S; headPivot.add(hat)
     const jacket = skinBox(THREE, tex, 8.5, 12.5, 4.5, [20, 32], 8, 12, 4); jacket.position.y = 18 * S; root.add(jacket)
-    function limb (w, h, d, uv, x, y) {
+    function limb (w, h, d, uv, x, y, cy) {
+      // ARM_ORIENTATION_V1：手臂 pivot 在肩 y22、方塊 y12-24，中心相對 pivot 是 -4 不是 -6；
+      // 舊版 -6 讓整條手臂下移 2px，肩膀低於軀幹、手垂到大腿。腿 pivot y12、方塊 y0-12，中心 -6。
       const pivot = new THREE.Group(); pivot.position.set(x * S, y * S, 0)
-      const m = skinBox(THREE, tex, w, h, d, uv); m.position.y = -h / 2 * S; pivot.add(m); root.add(pivot)
+      const m = skinBox(THREE, tex, w, h, d, uv); m.position.y = (cy == null ? -h / 2 : cy) * S; pivot.add(m); root.add(pivot)
       return pivot
     }
-    const armR = limb(4, 12, 4, [40, 16], -6, 22)
-    const armL = limb(4, 12, 4, [32, 48], 6, 22)
+    const armR = limb(4, 12, 4, [40, 16], -6, 22, -4)
+    const armL = limb(4, 12, 4, [32, 48], 6, 22, -4)
     const legR = limb(4, 12, 4, [4, 16], -2, 12)
     const legL = limb(4, 12, 4, [20, 48], 2, 12)
-    for (const [pivot, uv] of [[armR, [40, 32]], [armL, [48, 48]], [legR, [4, 32]], [legL, [4, 48]]]) {
-      const ov = skinBox(THREE, tex, 4.5, 12.5, 4.5, uv, 4, 12, 4); ov.position.y = -6 * S; pivot.add(ov)
+    for (const [pivot, uv, cy] of [[armR, [40, 32], -4], [armL, [48, 48], -4], [legR, [4, 32], -6], [legL, [4, 48], -6]]) {
+      const ov = skinBox(THREE, tex, 4.5, 12.5, 4.5, uv, 4, 12, 4); ov.position.y = cy * S; pivot.add(ov)
     }
     root.scale.setScalar(1.0); root.position.y = -0.04
     // 盔甲顯示（依 status slots 5-8）與手持物品（heldSlot / 副手 45）
@@ -821,7 +823,7 @@
     const helm = armorBox(9.2, 9.2, 9.2, [0, 0]); helm.position.y = 4 * S; headPivot.add(helm); armorParts.helmet.push(helm)
     const chest = armorBox(8.7, 12.4, 4.7, [16, 16]); chest.position.y = 18 * S; root.add(chest); armorParts.chest.push(chest)
     for (const [arm, uv] of [[armR, [40, 16]], [armL, [32, 48]]]) {
-      const sleeve = armorBox(4.7, 12.4, 4.7, uv); sleeve.position.y = -6 * S; arm.add(sleeve); armorParts.chest.push(sleeve)
+      const sleeve = armorBox(4.7, 12.4, 4.7, uv); sleeve.position.y = -4 * S; arm.add(sleeve); armorParts.chest.push(sleeve)
     }
     for (const [leg, uv] of [[legR, [4, 16]], [legL, [20, 48]]]) {
       const pants = armorBox(4.6, 12.3, 4.6, uv, true); pants.position.y = -6 * S; leg.add(pants); armorParts.legs.push(pants)
@@ -845,8 +847,8 @@
       m.visible = false
       return m
     }
-    const heldMesh = itemPlane(); heldMesh.position.set(-0.03, -0.8, 0.15); heldMesh.rotation.set(-0.2, 0.3, 0.55); armR.add(heldMesh)
-    const offMesh = itemPlane(); offMesh.position.set(0.08, -0.82, 0.22); offMesh.rotation.set(-0.2, -0.3, -0.55); armL.add(offMesh)
+    const heldMesh = itemPlane(); heldMesh.position.set(-0.03, -0.66, 0.15); heldMesh.rotation.set(-0.2, 0.3, 0.55); armR.add(heldMesh)
+    const offMesh = itemPlane(); offMesh.position.set(0.08, -0.66, 0.22); offMesh.rotation.set(-0.2, -0.3, -0.55); armL.add(offMesh)
     let lastEquipKey = ''
     function updateEquipment () {
       if (!status || !status.slots) return
