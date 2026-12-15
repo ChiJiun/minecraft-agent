@@ -6,7 +6,7 @@ function seg(a,b){return src.slice(src.indexOf(a),src.indexOf(b))}
 const {boldDecision}=new Function(seg('function boldDecision','function boldSnapshot')+';return{boldDecision}')()
 const {exploreGateDecision}=new Function(seg('function exploreGateDecision','function exploreGateSnapshot')+';return{exploreGateDecision}')()
 const {bedOpportunityDecision,envTaskScoreDecision}=new Function(seg('function bedOpportunityDecision','function bedOpportunitySnapshot')+';return{bedOpportunityDecision,envTaskScoreDecision}')()
-const {combatDecision}=new Function(seg('function combatDecision','function hostilesWithin')+';return{combatDecision}')()
+const {combatDecision}=new Function(seg('const MOB_STATS','function hostilesWithin')+';return{combatDecision}')()
 const base={hp:20,food:20,cooked:4,hasStonePick:true,ironDone:false,diamondPick:false,inWater:false,oxygen:20,creeperDist:99,nightTier:3,nightMineOk:true}
 assert.strictEqual(boldDecision(base).nextTask,'mineIron','cooked4 iron stage pushes mineIron')
 assert.strictEqual(boldDecision({...base,cooked:1}).nextTask,'collectFood')
@@ -29,7 +29,7 @@ assert.strictEqual(env[0].id,'mineIron','mainline iron score top')
 // combat: shield+armor1 hp12 fights single zombie; hp8 flees; 3 hostiles flee; creeper flee
 const cbase={hp:12,armor:1,shield:true,weapon:true,nightExposed:false,nightTier:0,hostiles:[{name:'zombie',d:4,dy:0}]}
 assert.strictEqual(combatDecision(cbase).action,'fight','bold combat ready')
-assert.strictEqual(combatDecision({...cbase,hp:6}).action,'fleeEat','hp6 bottom line')
+assert.strictEqual(combatDecision({...cbase,hp:4}).action,'fleeEat','hp<=4 bottom line (COMBAT_WINCHANCE_V1)')
 assert.strictEqual(combatDecision({hp:10,armor:0,shield:false,weapon:true,nightExposed:false,nightTier:0,hostiles:[{name:'zombie',d:4,dy:0}]}).action,'fight','COMBAT_TRY weapon only zombie')
 assert.strictEqual(combatDecision({hp:10,armor:0,shield:false,weapon:true,nightExposed:false,nightTier:0,hostiles:[{name:'skeleton',d:7,dy:0}]}).action,'fight','COMBAT_TRY skeleton cover approach')
 assert.strictEqual(combatDecision({...cbase,hostiles:[{name:'zombie',d:4},{name:'zombie',d:5},{name:'spider',d:6}]}).action,'flee','3 hostiles flee')
@@ -42,7 +42,7 @@ assert.ok(src2.includes('FOOD_TARGET = { carry: 4, chest: 8 }'), 'food target 4+
 assert.ok(src2.includes('sbMatCount() >= 40'), 'base materials 40')
 assert.ok(src2.includes('countAny(fenceNames) < 8'), 'pen fences 8')
 assert.ok(src2.includes('needsStorage() && bot.health >= 6'), 'chest hp6')
-assert.ok(src2.includes('s.weapon && s.hp >= 10'), 'combat try weapon hp10')
+assert.ok(src2.includes('wc.chance >= 0.55'), 'combat try by winChance (COMBAT_WINCHANCE_V1)')
 assert.ok(src2.includes('combatRecord'), 'combat learning record')
 assert.ok(src2.includes('__situationDecision'), 'situation decision logged')
 console.log('SIMPLIFY/SITUATION/COMBAT_TRY PASS')

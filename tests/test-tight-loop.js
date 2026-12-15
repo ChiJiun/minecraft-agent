@@ -20,7 +20,8 @@ assert.ok(bot.includes('await new Promise(r => setTimeout(r, 50))'), 'mainLoop i
 // 3. daytime skeleton = barrierFlee, not digIn (combatDecision unit via extract)
 const m = bot.match(/function combatDecision \(s\) \{[\s\S]*?\n\}/);
 assert.ok(m, 'combatDecision extract');
-const combatDecision = eval('(' + m[0].replace('function combatDecision', 'function') + ')');
+const _wc = bot.match(/const MOB_STATS = \{[^\n]*\}\nfunction combatWinChance \(s, h\) \{[\s\S]*?\n\}/);
+const combatDecision = eval('(() => { ' + (_wc ? _wc[0] : '') + ' return (' + m[0].replace('function combatDecision', 'function') + '); })()');
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: false, nightTier: 0, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'digIn');
 assert.ok(bot.includes('nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })()'), 'snapshot nightExposed = spawn-risk only, not daytime hostileClose (audit0325)');

@@ -1819,7 +1819,7 @@ async function digShoreStep (land) {
       if ((bot.oxygenLevel ?? 20) < 6) { log('[水中自救] 低氧禁挖岸氧氣=', bot.oxygenLevel); return false }
       log('[水中自救] 卡岸挖台階', b.name, t.toString(), 'oxygen=', bot.oxygenLevel)
       try { await bot.lookAt(t.offset(0.5, 0.5, 0.5)) } catch {}
-      await Promise.race([bot.dig(b), sleep(6000)])
+      await equipToolForBlock(b, { keepJump: true }); await Promise.race([bot.dig(b), sleep(6000)])
       return true
     }
   } catch (e) { log('[水中自救] 挖岸失敗', e.message) }
@@ -2795,6 +2795,55 @@ function findBlocks (names, maxDistance = 64, n = 24, needExposed = false) {
   return pts.sort((a, b) => a.distanceTo(p) - b.distanceTo(p))
 }
 
+
+// TOOL_SELECT_V1: 方塊->工具判斷(registry material/harvestTools),最低足夠階級保耐久,無收穫工具不挖礦石白費
+// 實證2026-12-15 17:15台北:木鎬挖斷後coal_ore手持dirt挖15s連3次零掉落(coal數不變),舊equipForBlock無requireHarvest
+function toolSelectDecision (blockName, material, harvestTools, invItems) {
+  const mat = String(material || '')
+  let category = null
+  if (/leaves|wool|cobweb|vine/.test(mat) || /_leaves$|cobweb|_wool$/.test(blockName)) category = 'shears'
+  else if (mat.includes('mineable/pickaxe') || mat.includes('incorrect_for_wooden_tool')) category = 'pickaxe'
+  else if (mat.includes('mineable/axe')) category = 'axe'
+  else if (mat.includes('mineable/shovel')) category = 'shovel'
+  else if (mat.includes('mineable/hoe')) category = 'hoe'
+  const tier = n => n.startsWith('wooden_') ? 0 : n.startsWith('stone_') ? 1 : n.startsWith('iron_') ? 2 : n.startsWith('diamond_') ? 3 : n.startsWith('netherite_') ? 4 : n === 'shears' ? 0 : 9 // golden=9最後用,快但耐久低
+  const pickLowest = cands => cands.slice().sort((a, b) => (tier(a.name) - tier(b.name)) || (((b.durabilityLeft ?? 99) > 2 ? 1 : 0) - ((a.durabilityLeft ?? 99) > 2 ? 1 : 0)))[0]
+  if (harvestTools && harvestTools.length) {
+    const cands = invItems.filter(i => harvestTools.includes(i.name))
+    if (!cands.length) return { ok: false, tool: null, category: category || 'pickaxe', reason: 'no-harvest-tool' }
+    const healthy = cands.filter(i => (i.durabilityLeft ?? 99) > 2)
+    return { ok: true, tool: pickLowest(healthy.length ? healthy : cands).name, category: category || 'pickaxe', reason: 'harvest-tool' }
+  }
+  if (!category) return { ok: true, tool: null, category: null, reason: 'hand-ok' }
+  let cands = category === 'shears'
+    ? invItems.filter(i => i.name === 'shears' || i.name.endsWith('_sword') || i.name.endsWith('_hoe'))
+    : invItems.filter(i => i.name.endsWith('_' + category))
+  if (category === 'shears') cands.sort((a, b) => (a.name === 'shears' ? 0 : 1) - (b.name === 'shears' ? 0 : 1))
+  if (!cands.length) return { ok: true, tool: null, category, reason: 'hand-ok-no-' + category }
+  const healthy = cands.filter(i => (i.durabilityLeft ?? 99) > 2)
+  return { ok: true, tool: (category === 'shears' ? (healthy.length ? healthy : cands)[0] : pickLowest(healthy.length ? healthy : cands)).name, category, reason: 'category-tool' }
+}
+async function equipToolForBlock (block, opts = {}) {
+  try {
+    const def = bot.registry.blocksByName[block.name]
+    const harvestTools = def && def.harvestTools ? Object.keys(def.harvestTools).map(id => bot.registry.items[id]?.name).filter(Boolean) : null
+    const invItems = inv().map(i => ({ name: i.name, durabilityLeft: i.maxDurability ? i.maxDurability - (i.durabilityUsed || 0) : 99 }))
+    const dec = toolSelectDecision(block.name, def?.material, harvestTools, invItems)
+    if (!dec.ok) {
+      const valuable = /_ore$|ancient_debris|obsidian|spawner/.test(block.name)
+      memory.metrics.wrongToolSkips = (memory.metrics.wrongToolSkips || 0) + 1
+      if (valuable && !opts.keepJump) { log('[工具不足跳過]', block.name, '需要', dec.category, '收穫工具,背包無,挖了也無掉落不白費時間'); return dec }
+      log('[工具不足徒手挖]', block.name, '無', dec.category, '脫困優先徒手挖(無掉落)')
+      return { ...dec, ok: true, tool: null }
+    }
+    if (dec.tool && bot.heldItem?.name !== dec.tool) {
+      await equipBest([dec.tool])
+      log('[工具選擇]', block.name, '->', bot.heldItem?.name || '空手', dec.category || '')
+    }
+    return dec
+  } catch (e) { return { ok: true, tool: null, category: null, reason: 'error:' + e.message } }
+}
+
 // 挖掘連續性（2026-12-13 使用者反映「沒挖完重複挖」）：
 // 根因：mineflayer bot.dig 在本地計時到就把方塊設成 air 並 resolve，伺服器若因距離>4.5/視線被擋/臉朝向不對拒絕，
 // 方塊會被伺服器還原，舊 digBlock 卻回報成功，呼叫端立刻重選同一方塊再挖，畫面 crack 反覆重來。
@@ -2831,14 +2880,15 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     }
     // 審計2255:short_grass等非實心植物raycast穿透到下方dirt,準星永遠不等於目標,collectSeeds同一株連失敗15s/次。非實心直接看著挖,不做準星驗證/清障
     if (fresh.boundingBox !== 'block') {
-      try { busyLooking = true; await bot.lookAt(targetPos.offset(0.5, 0.4, 0.5)); await withTimeout(bot.dig(fresh), 8000, '挖植物') } catch (e) { log('[挖掘植物失敗]', fresh.name, targetPos.toString(), e.message); return false } finally { busyLooking = false }
+      try { await equipToolForBlock(fresh, opts); busyLooking = true; await bot.lookAt(targetPos.offset(0.5, 0.4, 0.5)); await withTimeout(bot.dig(fresh), 8000, '挖植物') } catch (e) { log('[挖掘植物失敗]', fresh.name, targetPos.toString(), e.message); return false } finally { busyLooking = false }
       await sleep(300)
       const afterP = bot.blockAt(targetPos)
       if (!afterP || afterP.name === 'air' || afterP.name === 'cave_air') { log('[挖掘]', fresh.name, 'at', targetPos.toString()); return true }
       return false
     }
-    if (bot.tool) { try { await withTimeout(bot.tool.equipForBlock(fresh), 4000, '選最佳工具') } catch {} }
-    if (toolNames.length && !(bot.heldItem && toolNames.includes(bot.heldItem.name))) await equipBest(toolNames)
+    const _toolDec = await equipToolForBlock(fresh, opts) // TOOL_SELECT_V1
+    if (!_toolDec.ok) return false
+    if (!_toolDec.tool && toolNames.length && !(bot.heldItem && toolNames.includes(bot.heldItem.name))) await equipBest(toolNames)
     // 停穩再挖：移動/跳躍中挖掘進度與伺服器不一致，會被還原重挖
     try { bot.pathfinder.setGoal(null) } catch {}
     for (const c of ['forward', 'back', 'left', 'right', 'jump', 'sprint']) { if (opts.keepJump && c === 'jump') continue; try { bot.setControlState(c, false) } catch {} }
@@ -2878,7 +2928,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const occluderClearable = cursor && (cursor.name.endsWith('_leaves') || SOFT_OCCLUDERS.includes(cursor.name) || (fresh.name.endsWith('_ore') && ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(cursor.name)))
     if (cursor && !cursor.position.equals(targetPos) && occluderClearable && cursor.position.distanceTo(bot.entity.position) < targetPos.distanceTo(bot.entity.position) && cursor.position.distanceTo(bot.entity.position) <= 4.4 && !underFeet && (digBlockInner._clears = (digBlockInner._clears || 0) + 1) <= 3) {
       log('[挖掘清障]', fresh.name, targetPos.toString(), '先挖擋路', cursor.name, cursor.position.toString())
-      try { busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
+      try { await equipToolForBlock(cursor, opts); busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
       await sleep(400); attempt--; continue
     }
     // 審計2125:準星落在相鄰同類方塊(樹幹/石牆y+1,13:21 birch_log連18次、13:28 stone)就改挖準星那格,不空轉失敗
