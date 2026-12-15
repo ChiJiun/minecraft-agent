@@ -743,7 +743,7 @@ function humanOpeningDecision () {
   else if (!backupReady) next = '基地箱備份食物/工具/火把/方塊,死亡可快速復原'
   else if (!memory.farm) next = '擴小農場與動物圈,食物可再生後再探索'
   else if (!has('diamond_pickaxe')) next = '鐵甲盾食物火把齊才階梯深挖鑽石,回基地附魔'
-  return { bedOpportunity: bedOpportunity(), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
+  return { bedOpportunity: bedOpportunity(), exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
     routine: '白天採集建設農耕;黃昏光照未刷怪可續作並預留回庇護時間;真正刷怪黑暗睡床或封閉基地工作;每段遠征前檢查血量食物火把裝備備份與回程時間' }
 }
 // 依當前狀態同步預排未來 4 步（純判斷、零等待）；執行中由定時器持續刷新
