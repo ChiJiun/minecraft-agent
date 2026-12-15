@@ -34,9 +34,9 @@ assert.strictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDis
 // skip only when storing is costly: far chest and cannot craft a chest
 assert.strictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: false, hp: 6, hostileDist: 999, night: true }).action, 'skip_low')
 // wiring: goal shows store-first, deposit before reset, respawn stops loop, retrieve actual chest
-for (const k of ['STRATEGY_DEATH_STORE_V2', '策略死亡先存物資:存箱驗證後才重置', '物資已存箱驗證',
-  'placeStrategyChest', 'knownChestPositions', 'retrieveStrategyDeposit', '回實際存入箱取回物資',
-  '已死亡重生,舊重置取消', 'deaths0']) assert.ok(src.includes(k), k)
+for (const k of ['STRATEGY_DEATH_STORE_V2', 'Strategic death: store supplies first: reset only after chest storage is verified', 'supplies stored in chest verified',
+  'placeStrategyChest', 'knownChestPositions', 'retrieveStrategyDeposit', 'return to actual deposit chest to retrieve supplies',
+  'died and respawned while stashing, old reset cancelled', 'deaths0']) assert.ok(src.includes(k), k)
 const reset = src.slice(src.indexOf('async function strategyDeathReset'), src.indexOf('async function retrieveStrategyDeposit'))
 assert.ok(reset.indexOf('depositAllValuables(storeDec)') < reset.indexOf('pillarUp'), 'deposit before suicide pillar')
 assert.ok(reset.includes("storeDec.action === 'abort_no_store'"), 'abort path')
@@ -63,5 +63,5 @@ assert.strictEqual(planMerge.storeAll, true, 'merge into existing stack')
 // cheap chest: low-ish materials + can craft chest (8 planks) -> place and store all, not skip
 assert.notStrictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: true, hp: 10, hostileDist: 999, night: false, retrieveDist: 40 }).action, 'skip_low')
 // wiring: double chest expansion, multi-chest retrieve, capacity log
-for (const k of ['STRATEGY_STORE_CAPACITY_V3', 'strategyStorePlan', 'craftChestItem', '擴成雙箱', '策略死亡存箱規劃', '依重要程度存入箱子', '__strategyDepositChests']) assert.ok(src.includes(k), k)
+for (const k of ['STRATEGY_STORE_CAPACITY_V3', 'strategyStorePlan', 'craftChestItem', 'expand to double chest', '[strategic death chest plan]', 'put into chest by importance', '__strategyDepositChests']) assert.ok(src.includes(k), k)
 console.log('test-strategy-store V3 PASS importance pickaxe=' + strategyItemImportance('stone_pickaxe') + ' dirt=' + strategyItemImportance('dirt'))

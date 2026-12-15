@@ -21,9 +21,9 @@ assert.strictEqual(decide({ hostileDist: 4 }).action, 'defer', 'hostile close de
 // Wiring: placement no longer moves memory.base to a roadside table.
 assert.ok(!src.includes("memory.base = { x: target.x, y: target.y, z: target.z }; saveMemory()"),
   'ensureTable placement must not overwrite memory.base')
-assert.ok(src.includes("markTablePlaced(target, '身旁放置')"), 'placed table marked temp/home')
-assert.ok(src.includes("markTablePlaced(near[0], '認領路邊舊台')"), 'stray road table adopted for reclaim')
-assert.ok(src.includes("reclaimTempTable('合成鏈結束')"), 'reclaim after crafting chain')
-assert.ok(src.includes("reclaimTempTable('技能結束:' + name)"), 'reclaim at skill end')
+assert.ok(src.includes("markTablePlaced(target, 'Place beside me')"), 'placed table marked temp/home')
+assert.ok(src.includes("markTablePlaced(near[0], 'Claim old roadside table')"), 'stray road table adopted for reclaim')
+assert.ok(src.includes("reclaimTempTable('Crafting chain ended')"), 'reclaim after crafting chain')
+assert.ok(src.includes("reclaimTempTable('Skill end:' + name)"), 'reclaim at skill end')
 assert.ok(src.includes('_tablePosEq(pt, memory.tableHome)'), 'salvage protects home table')
 console.log('test-table-carry PASS')

@@ -1,47 +1,47 @@
-# Muse Minecraft 直播前端（模組化 + 版控）
+# Muse Minecraft Livestream Frontend (Modularized + Version-Controlled)
 
-線上 `index.html` 原本是 144KB 單檔巨石，多 agent 直接改檔互相覆蓋（成就面板曾被蓋掉）。
-現在拆成 21 個模組片段，build 串回單檔部署，服務方式與執行行為完全不變。
+The live `index.html` was originally a 144KB single-file monolith, and multiple agents editing the file directly kept overwriting each other (the advancements panel was once overwritten).
+It is now split into 21 module fragments; the build concatenates them back into a single file for deployment, with the serving method and runtime behavior completely unchanged.
 
-## 模組地圖（src/，依 MANIFEST.txt 順序串接）
+## Module map (src/, concatenated in MANIFEST.txt order)
 
-| 模組 | 內容 |
+| Module | Contents |
 |---|---|
 | `00-head.html` | doctype/head |
-| `styles/10-base.css.html` | 基礎 HUD/背包/版面樣式 |
-| `20-body-ui.html` | body UI 元素（loading、按鈕、HUD、背包骨架） |
-| `js/10-view-loading.js.html` | 視角切換、loading 遮罩 |
-| `js/20-icons.js.html` | 圖示對照表與解析（1384 物品） |
-| `js/30-hud.js.html` | hotbar、血量飢餓、手持、狀態、疾跑 FOV |
-| `js/40-inventory.js.html` | E 背包介面 |
-| `js/50-info-keys.js.html` | F5/Tab/F3/數字鍵唯讀操作 |
-| `js/60-reconnect.js.html` | 斷線重連、滿員、閒置釋放 |
-| `js/70-fidelity-steve.js.html` | 原版還原層：天空/光照/粒子/Steve 骨骼/背包預覽 |
-| `styles/20-advancements.css.html` + `js/80-advancements.js.html` | 成就面板 |
-| `styles/30-layout-v2.css.html`、`styles/40-layout-v3.css.html` | 版面（標題置頂、資訊格、按鈕） |
-| `js/85-stat-chip.js.html` | 人數晶片 |
-| `js/90-mode-switch.js.html` | 真實/絲滑雙模式切換 |
-| `styles/50-danmaku.css.html` + `js/95-danmaku.js.html` | 彈幕與留言欄 |
-| `styles/60-ui-toggle.css.html` + `js/96-ui-toggle.js.html` | UI 總開關（👁/H） |
-| `styles/70-chip-fix.css.html` | 人數晶片不被留言欄遮擋 |
+| `styles/10-base.css.html` | Base HUD/inventory/layout styles |
+| `20-body-ui.html` | body UI elements (loading, buttons, HUD, inventory skeleton) |
+| `js/10-view-loading.js.html` | View switching, loading overlay |
+| `js/20-icons.js.html` | Icon lookup table and resolution (1384 items) |
+| `js/30-hud.js.html` | hotbar, health/hunger, held item, status, sprint FOV |
+| `js/40-inventory.js.html` | E inventory interface |
+| `js/50-info-keys.js.html` | F5/Tab/F3/number-key read-only controls |
+| `js/60-reconnect.js.html` | Disconnect reconnection, full capacity, idle release |
+| `js/70-fidelity-steve.js.html` | Vanilla restoration layer: sky/lighting/particles/Steve skeleton/inventory preview |
+| `styles/20-advancements.css.html` + `js/80-advancements.js.html` | Advancements panel |
+| `styles/30-layout-v2.css.html`, `styles/40-layout-v3.css.html` | Layout (title pinned to top, info grid, buttons) |
+| `js/85-stat-chip.js.html` | Viewer-count chip |
+| `js/90-mode-switch.js.html` | Real/smooth dual-mode switching |
+| `styles/50-danmaku.css.html` + `js/95-danmaku.js.html` | Danmaku and comment bar |
+| `styles/60-ui-toggle.css.html` + `js/96-ui-toggle.js.html` | UI master toggle (👁/H) |
+| `styles/70-chip-fix.css.html` | Viewer-count chip not obscured by the comment bar |
 
-片段是 exact slices（含各自 `<style>`/`<script>` 標籤；主 script 的開標籤在
-`js/10-view-loading`、閉標籤在 `js/60-reconnect`），串接結果與拆分前 byte-identical。
+The fragments are exact slices (each including its own `<style>`/`<script>` tags; the main script's opening tag is in
+`js/10-view-loading` and its closing tag in `js/60-reconnect`), and the concatenated result is byte-identical to the pre-split file.
 
-## 改版流程（所有 agent 一律走這條，不要直接改線上檔）
+## Revision workflow (all agents must follow this; do not edit the live file directly)
 
-1. `git pull`（本機 repo）→ 改對應模組檔（只改需要的模組）。
-2. `python3 build.py` 產出 `dist/index.html`。
-3. `./deploy.sh`：部署前比對遠端 md5 與 `DEPLOYED_HASH`，不一致就拒絕（有人繞過版控改了線上檔），
-   一致才備份舊版、靜態上傳到 public 與 viewer-patch 兩處（不重啟 mc-bot）、驗證 md5、更新 `DEPLOYED_HASH`。
-4. 截圖驗證桌面+手機後 `git add -A && git commit`（含 DEPLOYED_HASH）。
+1. `git pull` (local repo) → edit the corresponding module file (only the modules that need changing).
+2. `python3 build.py` to produce `dist/index.html`.
+3. `./deploy.sh`: before deploying, compares the remote md5 against `DEPLOYED_HASH` and refuses if they differ (someone bypassed version control and edited the live file);
+   only if they match does it back up the old version, statically upload to both the public and viewer-patch locations (without restarting mc-bot), verify the md5, and update `DEPLOYED_HASH`.
+4. After screenshot-verifying desktop + mobile, `git add -A && git commit` (including DEPLOYED_HASH).
 
-## 有人繞過版控改了線上檔時
+## When someone has bypassed version control and edited the live file
 
-`./deploy.sh sync` 拉回線上版 → `python3 split.py` 重新拆分（結構大改需先更新 split.py 的 SEGMENTS）
-→ `git diff` 檢查 → commit → 再走正常流程。不要硬蓋回去。
+`./deploy.sh sync` to pull back the live version → `python3 split.py` to re-split it (for major structural changes, update split.py's SEGMENTS first)
+→ `git diff` to inspect → commit → then follow the normal workflow. Do not force-overwrite it back.
 
-## 邊界
+## Boundaries
 
-只部署到 `/srv/minecraft` 底下兩個 index.html 路徑，port 3007 不變，不開新 port，
-不重啟 mc-bot/mc-server。bot.js 不在本 repo（見 pending-changes 與 deploy-guard bot 流程）。
+Deploys only to the two index.html paths under `/srv/minecraft`; port 3007 is unchanged, no new ports are opened,
+and mc-bot/mc-server are not restarted. bot.js is not in this repo (see pending-changes and the deploy-guard bot workflow).

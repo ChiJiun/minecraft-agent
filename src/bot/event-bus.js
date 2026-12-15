@@ -47,10 +47,10 @@ class EventBus extends EventEmitter {
       sock.on('error', () => this.clients.delete(sock))
       sock.write(JSON.stringify({ type: 'hello', seq: this.seq, at: new Date().toISOString() }) + '\n')
     })
-    this.server.on('error', e => console.log('[事件匯流排] socket 錯誤', e.message))
+    this.server.on('error', e => console.log('[event bus] socket error', e.message))
     this.server.listen(SOCK_PATH, () => {
       try { fs.chmodSync(SOCK_PATH, 0o600) } catch {}
-      console.log('[事件匯流排] Unix socket 監聽', SOCK_PATH, '(本機唯讀廣播，無公開 port)')
+      console.log('[event bus] Unix socket listening', SOCK_PATH, '(local read-only broadcast, no public port)')
     })
     this.server.unref()
   }
@@ -61,7 +61,7 @@ class EventBus extends EventEmitter {
     const t0 = process.hrtime.bigint()
     const ev = { seq: ++this.seq, at: new Date().toISOString(), type, ...detail }
     this.published++
-    try { this.emit(type, ev) } catch (e) { console.log('[事件匯流排] handler 錯誤', type, e.message) }
+    try { this.emit(type, ev) } catch (e) { console.log('[event bus] handler error', type, e.message) }
     try { this.emit('*', ev) } catch {}
     const ms = Number(process.hrtime.bigint() - t0) / 1e6
     const s = this.latency[type] = this.latency[type] || { n: 0, totalMs: 0, maxMs: 0, lastMs: 0 }

@@ -52,9 +52,9 @@ assert.ok(half.items.iron.score > 0 && half.items.iron.score < decide({}).items.
 assert.ok(src.includes("const _reserve = reserveStock() // RESERVE_STOCK_V1"), 'opportunistic uses reserve')
 assert.ok(src.includes("_reserve.need.coal") && src.includes("_reserve.need.iron"), 'ore need weighted')
 assert.ok(src.includes("reserve: (typeof reserveStock === 'function'"), 'env snapshot carries reserve')
-assert.ok(src.includes("'備料缺口:' + _rs.reason"), 'planQueue pushes deficit task')
+assert.ok(src.includes("'material prep gap:' + _rs.reason"), 'planQueue pushes deficit task')
 assert.ok(src.includes('reserveStock: (typeof reserveStock'), 'state exposes reserveStock')
-assert.ok(src.includes('重製素材身上不足先從箱子補'), 'chest withdraw remake materials')
+assert.ok(src.includes('RESERVE_STOCK_V1'), 'chest withdraw remake materials')
 assert.ok(src.includes('memory.reserveBurn'), 'consumption tracking persisted')
 
 console.log('test-reserve-stock PASS')

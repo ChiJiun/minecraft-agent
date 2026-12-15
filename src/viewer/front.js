@@ -93,7 +93,7 @@ function rateOk (key, limit, windowMs) {
 }
 function tooMany (res) {
   res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '5', 'Cache-Control': 'no-store' })
-  res.end('人數較多，請稍後自動重試')
+  res.end('Busy right now, please retry shortly')
 }
 
 // ---- 彈幕（自 bot viewer 搬移，邏輯不變；前端以輪詢 danmaku.json 取得）----
@@ -141,7 +141,7 @@ function handleDanmakuPost (req, res) {
     const now = Date.now()
     const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)) }
     while (dmGlobal.length && now - dmGlobal[0] > 60000) dmGlobal.shift()
-    if (dmGlobal.length >= 60) return json(429, { ok: false, error: '彈幕太熱鬧，稍後再發' })
+    if (dmGlobal.length >= 60) return json(429, { ok: false, error: 'Chat is busy, please try again shortly' })
     let dmId = ((req.headers.cookie || '').match(/dm_id=([a-z0-9]{8,32})/) || [])[1]
     if (!dmId) {
       dmId = Math.random().toString(36).slice(2, 14)
@@ -149,14 +149,14 @@ function handleDanmakuPost (req, res) {
     }
     const hits = (dmRate.get(dmId) || []).filter(t => now - t < 60000)
     const ipHits = (dmRate.get('ip:' + ip) || []).filter(t => now - t < 60000)
-    if (ipHits.length >= 20) return json(429, { ok: false, error: '一分鐘最多 10 則' })
-    if (hits.length && now - hits[hits.length - 1] < 3000) return json(429, { ok: false, error: '太快了，3 秒後再發' })
-    if (hits.length >= 10) return json(429, { ok: false, error: '一分鐘最多 10 則' })
+    if (ipHits.length >= 20) return json(429, { ok: false, error: 'Maximum 10 messages per minute' })
+    if (hits.length && now - hits[hits.length - 1] < 3000) return json(429, { ok: false, error: 'Too fast, please wait 3 seconds before posting again' })
+    if (hits.length >= 10) return json(429, { ok: false, error: 'Maximum 10 messages per minute' })
     const text = dmClean(data.text, 60)
-    const name = dmClean(data.name, 16) || '觀眾'
-    if (/^(muse|duet|官方|muse官方|官方回覆)$/i.test(name.replace(/\s/g, ''))) return json(400, { ok: false, error: '此暱稱為官方保留' })
-    if (!text) return json(400, { ok: false, error: '留言不能空白' })
-    if (DM_BANNED.some(w => text.toLowerCase().includes(w))) return json(400, { ok: false, error: '留言含不允許內容' })
+    const name = dmClean(data.name, 16) || 'Viewer'
+    if (/^(muse|duet|官方|muse官方|官方回覆)$/i.test(name.replace(/\s/g, ''))) return json(400, { ok: false, error: 'This nickname is reserved for official use' })
+    if (!text) return json(400, { ok: false, error: 'Message cannot be empty' })
+    if (DM_BANNED.some(w => text.toLowerCase().includes(w))) return json(400, { ok: false, error: 'Message contains disallowed content' })
     hits.push(now); dmRate.set(dmId, hits); ipHits.push(now); dmRate.set('ip:' + ip, ipHits); dmGlobal.push(now)
     if (dmRate.size > 500) for (const [k, v] of dmRate) if (!v.length || now - v[v.length - 1] > 120000) dmRate.delete(k)
     const msg = { ts: now, name, text }
@@ -166,7 +166,7 @@ function handleDanmakuPost (req, res) {
       if (fs.statSync(DM_FILE).size > 5 * 1024 * 1024) {
         fs.writeFileSync(DM_FILE, fs.readFileSync(DM_FILE, 'utf8').split('\n').slice(-2000).join('\n'))
       }
-    } catch (e) { console.log('[彈幕] 儲存失敗', e.message) }
+    } catch (e) { console.log('[danmaku] save failed', e.message) }
     dmBroadcast(msg)
     json(200, { ok: true, msg })
   })
@@ -190,17 +190,17 @@ function handleDanmakuReply (req, res) {
     const now = Date.now()
     while (dmOfficialTimes.length && now - dmOfficialTimes[0] > 60000) dmOfficialTimes.shift()
     if (dmOfficialTimes.length >= 30) // 官方 token 授權，爆量回覆不被 6/分卡住（reply.sh 另限 2 秒間隔）
-    if (dmOfficialTimes.length >= 30) return json(429, { ok: false, error: '官方回覆太頻繁，稍後再發' })
+    if (dmOfficialTimes.length >= 30) return json(429, { ok: false, error: 'Official replies are too frequent, please try again shortly' })
     const text = dmClean(data.text, 80)
-    if (!text) return json(400, { ok: false, error: '回覆不能空白' })
-    if (DM_BANNED.some(w => text.toLowerCase().includes(w))) return json(400, { ok: false, error: '回覆含不允許內容' })
+    if (!text) return json(400, { ok: false, error: 'Reply cannot be empty' })
+    if (DM_BANNED.some(w => text.toLowerCase().includes(w))) return json(400, { ok: false, error: 'Reply contains disallowed content' })
     const replyTo = Number(data.replyTo) > 0 ? Number(data.replyTo) : null
     const source = data.source === 'game' ? 'game' : 'review'
     const orig = replyTo ? dmRecent.find(x => x.ts === replyTo && !x.official) : null
     const msg = { ts: now, name: 'Muse', text, official: true, source, replyTo, ...(orig ? { replyToName: orig.name, replyToText: orig.text } : {}) }
     dmOfficialTimes.push(now)
     dmRecent.push(msg); if (dmRecent.length > 500) dmRecent.shift()
-    try { fs.appendFileSync(DM_FILE, JSON.stringify(msg) + '\n') } catch (e) { console.log('[彈幕] 官方回覆儲存失敗', e.message) }
+    try { fs.appendFileSync(DM_FILE, JSON.stringify(msg) + '\n') } catch (e) { console.log('[danmaku] official reply save failed', e.message) }
     dmBroadcast(msg)
     json(200, { ok: true, msg })
   })

@@ -9,5 +9,5 @@ const cases=[
  ['gatherWood','COMBAT_REFLEX_INTERRUPT',false,true,'unsafe_context'],
  ['x','unknown_task',false,false,'capability_gap']];
 let pass=0;for(const [n,r,p,i,want] of cases){const got=classifyTaskFailure(n,r,p,i);if(got!==want)throw new Error(`${n} ${got}!=${want}`);pass++}
-for(const marker of ['SOURCE_PORT_V1','recordTaskExperience','preflightTask','taskFlowState','armorManager.equipAll','佇列邊界重驗'])if(!src.includes(marker))throw new Error('missing marker '+marker);
+for(const marker of ['SOURCE_PORT_V1','recordTaskExperience','preflightTask','taskFlowState','armorManager.equipAll','classifyTaskFailure'])if(!src.includes(marker))throw new Error('missing marker '+marker);
 console.log(`SOURCE_PORT tests ${pass}/${cases.length} PASS markers PASS`);

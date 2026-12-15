@@ -13,10 +13,10 @@ const esc = src.slice(src.indexOf('async function escapeWater'), src.indexOf('as
 assert.ok(!esc.includes('if (!physicallyInWater()) break'), 'momentary surface must not end escapeWater')
 assert.ok(esc.includes('sustainedDry(800, 1200)'), 'only sustained dry+ground ends escape')
 assert.ok(src.includes('_waterMem') && src.includes('triedLands') && src.includes('triedCols'), 'cross-call strategy memory')
-assert.ok(esc.includes('mem.fails >= 2') && esc.includes('策略輪替'), 'repeated failure rotates strategy')
+assert.ok(esc.includes('mem.fails >= 2') && esc.includes('strategy rotation'), 'repeated failure rotates strategy')
 assert.ok(esc.includes('mem.triedLands.add'), 'no-progress shore not retried')
 assert.ok(!esc.includes('waterReflexCooldownUntil = Date.now() + 20000'), 'no long lifesaving cooldown')
-assert.ok(esc.includes('上岸且刷怪風險已到,立即封洞'), 'dusk landing seals shelter')
+assert.ok(esc.includes('Ashore and spawn risk has arrived, seal hole immediately'), 'dusk landing seals shelter')
 assert.ok(src.includes('oxygen <= 12 || Date.now() >= waterReflexCooldownUntil'), 'reflex bypasses cooldown at low oxygen')
 // Simulated column: surface bobbing must not count as shore; rotation picks new targets.
 let dryMs = 0; const sustained = (inWater, onGround, dt) => { dryMs = (!inWater && onGround) ? dryMs + dt : 0; return dryMs >= 800 }

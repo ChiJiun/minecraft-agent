@@ -46,7 +46,7 @@ function runSandboxed ({ code, apiImpl, timeoutMs = 60000, maxApiCalls = 200, lo
   return new Promise(resolve => {
     const problems = reviewCode(code)
     if (problems.length) {
-      log('[Coder沙盒] 靜態審查拒絕', problems.join('; '))
+      log('[Coder sandbox] Static review rejected', problems.join('; '))
       return resolve({ ok: false, rejected: true, error: 'review_rejected: ' + problems.join('; '), logs: [], apiCalls: 0, durationMs: 0 })
     }
     const runner = path.join(__dirname, 'sandbox-runner.js')
@@ -72,7 +72,7 @@ function runSandboxed ({ code, apiImpl, timeoutMs = 60000, maxApiCalls = 200, lo
       resolve({ logs: logs.slice(-50), apiCalls, durationMs: Date.now() - t0, ...result })
     }
     const killer = setTimeout(() => {
-      log('[Coder沙盒] 逾時 kill 子程序', timeoutMs + 'ms')
+      log('[Coder sandbox] timeout, kill subprocess', timeoutMs + 'ms')
       finish({ ok: false, error: `timeout_${timeoutMs}ms` })
     }, timeoutMs)
     child.stdout.on('data', d => { for (const line of String(d).split('\n')) if (line.trim()) logs.push(line.slice(0, 300)) })

@@ -1,38 +1,38 @@
-# prismarine-viewer patch（2026-12-13，v2 HUD + 流暢 + 每位觀眾視角）
+# prismarine-viewer patch (2026-12-13, v2 HUD + smoothness + per-viewer view)
 
-改了什麼：
-- lib/mineflayer.js：
-  - 視角：預設第一人稱；每位觀眾用 cookie `muse_view=first|third` 各自切換（server 依 socket handshake cookie 決定 position packet 是否帶 pitch）。
-  - GET /view-mode 查詢預設模式；GET /toggle-view 切換預設模式（公開端點，任何人可切預設；已用 cookie 的觀眾不受影響）。
-  - GET /status.json 與 socket.io `muse-status` 事件（HUD 連線帶 ?hud=1，每 500ms）：health/food/xp/座標/目標/hotbar 9 格/背包摘要。
-  - socket.io transports 明確 ['websocket','polling']。
-- public/index.html：HUD 疊加（快捷欄圖示+數量+選中高亮、愛心、飢餓、經驗條、準星、目標/座標小字）、切換視角按鈕（寫 cookie 後 reload）。
-  物品圖示用 textures/1.21.4/items，找不到退 blocks，再退名稱文字。
-- public/index.js（重建 bundle）：client 位置/視角插值緩衝 450ms、DPR 上限 1.25、websocket 優先、第三人稱鏡頭跟隨平滑。
-  原始 bundle 備份 index.js.orig-bundle；重建 source 在 lib/index.js（本目錄副本）。
+What changed:
+- lib/mineflayer.js:
+  - View: first-person by default; each viewer switches individually via the cookie `muse_view=first|third` (the server decides from the socket handshake cookie whether position packets carry pitch).
+  - GET /view-mode queries the default mode; GET /toggle-view switches the default mode (a public endpoint anyone can use to switch the default; viewers who already have the cookie are unaffected).
+  - GET /status.json and the socket.io `muse-status` event (HUD connections carry ?hud=1, every 500ms): health/food/xp/coordinates/target/9 hotbar slots/inventory summary.
+  - socket.io transports explicitly set to ['websocket','polling'].
+- public/index.html: HUD overlay (hotbar icons + counts + selection highlight, hearts, hunger, experience bar, crosshair, target/coordinates small text), view-switch button (writes the cookie, then reloads).
+  Item icons use textures/1.21.4/items, falling back to blocks if not found, then to the name as text.
+- public/index.js (rebuilt bundle): client position/view interpolation buffer 450ms, DPR capped at 1.25, websocket preferred, smooth third-person camera following.
+  The original bundle is backed up as index.js.orig-bundle; the rebuild source is in lib/index.js (the copy in this directory).
 
-npm 重裝後套回：複製 mineflayer.js→node_modules/prismarine-viewer/lib/，index.html 與 index.js→node_modules/prismarine-viewer/public/，
-然後 sudo systemctl restart mc-bot。原始檔：mineflayer.js.orig / index.html.orig / index.js.orig-bundle。
+Reapplying after an npm reinstall: copy mineflayer.js → node_modules/prismarine-viewer/lib/, and index.html and index.js → node_modules/prismarine-viewer/public/,
+then `sudo systemctl restart mc-bot`. Original files: mineflayer.js.orig / index.html.orig / index.js.orig-bundle.
 
-## 速度/漂浮修復（2026-12-13）
-- client 插值緩衝 450ms→180ms；第一人稱相機直接定位（不用 setFirstPersonCamera 的每幀 50ms tween 追趕，那是滯後滑行漂浮主因）。
-- 眼睛高度 1.62，加 view bobbing（步伐週期約 2.2 格、振幅 0.04、微 roll），window.__museStats() 可查 packet 數與套用速度。
-- 備份：index.js.bak-pre-speedfix、client-index.js.bak-pre-speedfix。只換靜態檔，未重啟 mc-bot。
+## Speed/floating fix (2026-12-13)
+- Client interpolation buffer 450ms → 180ms; the first-person camera is positioned directly (without setFirstPersonCamera's per-frame 50ms tween catch-up, which was the main cause of laggy gliding/floating).
+- Eye height 1.62, with view bobbing added (stride cycle about 2.2 blocks, amplitude 0.04, slight roll); window.__museStats() reports packet counts and applied speed.
+- Backups: index.js.bak-pre-speedfix, client-index.js.bak-pre-speedfix. Only static files were replaced; mc-bot was not restarted.
 
-## 視角原版一致性（2026-12-13）
-- FOV 75→70（原版預設），near plane 0.1→0.05；bundle 直接 patch PerspectiveCamera 參數並暴露 window.__museCam/__museCamInfo。
-- 疾跑 dynamic FOV：index.html 依座標速度估算，疾跑 FOV 70→77 平滑過渡。
-- 準星改原版式十字 + mix-blend-mode:difference 反色；手持物品模型右下角（手臂+物品圖示、揮動/切換動畫，第三人稱隱藏）；寬螢幕 HUD 放大 1.18 倍接近原版 GUI scale。
-- 備份：index.js.bak-pre-viewfix、index.html.bak-pre-viewfix、client-index.js.bak-pre-viewfix。只換靜態檔，未重啟 mc-bot。client-index.js 為對應原始碼（下次 webpack 重建時含 FOV 設定）。
+## Vanilla view consistency (2026-12-13)
+- FOV 75 → 70 (vanilla default), near plane 0.1 → 0.05; the bundle directly patches the PerspectiveCamera parameters and exposes window.__museCam/__museCamInfo.
+- Sprint dynamic FOV: index.html estimates speed from coordinates, smoothly transitioning sprint FOV 70 → 77.
+- Crosshair changed to the vanilla-style cross with mix-blend-mode:difference inversion; held-item model in the bottom-right corner (arm + item icon, swing/switch animation, hidden in third person); on wide screens the HUD is scaled up 1.18x to approach the vanilla GUI scale.
+- Backups: index.js.bak-pre-viewfix, index.html.bak-pre-viewfix, client-index.js.bak-pre-viewfix. Only static files were replaced; mc-bot was not restarted. client-index.js is the corresponding source (the FOV settings will be included in the next webpack rebuild).
 
-## 連線韌性（2026-12-13）
-- 問題：各 agent 頻繁重啟 mc-bot 部署，viewer 每次斷約 30 秒，頁面立刻跳紅色「連線中斷」，
-  且重連時 server 再送 version 觸發 setVersion→resetWorld，地形被清空重載。
-- index.html：中斷 4 秒寬限不顯示，之後琥珀色「重連中」橫幅含已中斷秒數/嘗試次數，保留最後畫面與 HUD；
-  hudSocket 明確指數退避無限重連（500ms→5s）；看門狗 status 逾 8 秒未更新判定假連線，
-  中斷期間輪詢 status.json，伺服器恢復即主動拉起 hud 與主 socket；分頁隱藏暫停不觸發橫幅。
-- bundle（patch-bundle.py 直接 patch minified bundle）：主 socket 同樣退避重連；
-  暴露 window.__museSocket；version 只第一次 setVersion+listen，重連保留地形、chunk 由既有 listener 覆寫，
-  並 dispatch muse-reconnected 事件。index.js 版本參數 bump 為 v=20261213k 破 immutable 快取。
-- 備份：index.html.bak-pre-reconnect、index.js.bak-pre-reconnect（public 與 viewer-patch 各一份）。
-  只換靜態檔，未重啟 mc-bot。注意：重連後遠處舊 chunk 不主動清除，bot 回到該處時 server 會送新 chunk 覆寫。
+## Connection resilience (2026-12-13)
+- Problem: agents frequently restarted mc-bot for deployments, disconnecting the viewer for about 30 seconds each time; the page immediately showed a red "connection lost" message,
+  and on reconnect the server sent version again, triggering setVersion → resetWorld, clearing and reloading the terrain.
+- index.html: a 4-second grace period with no display on disconnect, then an amber "reconnecting" banner showing seconds disconnected / attempt count, preserving the last frame and HUD;
+  hudSocket explicitly reconnects indefinitely with exponential backoff (500ms → 5s); a watchdog treats status not updated for over 8 seconds as a dead connection,
+  polls status.json during the outage, and proactively brings up the HUD and main socket once the server recovers; hiding the tab pauses without triggering the banner.
+- bundle (patch-bundle.py patches the minified bundle directly): the main socket likewise reconnects with backoff;
+  exposes window.__museSocket; version only calls setVersion+listen the first time, terrain is preserved on reconnect and chunks are overwritten by the existing listener,
+  and a muse-reconnected event is dispatched. The index.js version parameter is bumped to v=20261213k to break the immutable cache.
+- Backups: index.html.bak-pre-reconnect, index.js.bak-pre-reconnect (one copy each in public and viewer-patch).
+  Only static files were replaced; mc-bot was not restarted. Note: distant old chunks are not proactively cleared after reconnect; when the bot returns there, the server sends new chunks to overwrite them.
