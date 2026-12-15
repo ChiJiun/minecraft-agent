@@ -1,12 +1,50 @@
     <script>
-    // 雙模式：真實畫面（預設，原版客戶端串流）/ viewer 絲滑（每位觀眾各自切視角）
+    // 雙模式：Smooth 3D（觀眾裝置 WebGL 渲染）/ Lite video（伺服器端 Real HLS）。
+    // LITE_RENDER_FALLBACK_V1：無 WebGL/軟體渲染自動 Lite 且不載入 3D bundle；
+    // 手機/低階 lite 關 backdrop blur 與全屏 canvas filter；低 FPS 主動提示切換。
     (function () {
+      const caps = window.__duetRenderCaps || { webgl: true, lite: false, autoReal: false }
       const video = document.getElementById('real-video')
       const btn = document.createElement('button')
-      btn.id = 'mode-btn'; btn.textContent = '🎥 Real'
+      btn.id = 'mode-btn'; btn.textContent = '🖥 Smooth 3D'
+      btn.title = 'Switch rendering mode: Smooth 3D uses your device GPU; Lite video is server-rendered'
       btn.style.cssText = 'padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;margin-left:8px'
       const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
       let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+      let autoFallback = false
+      if (mode === 'viewer' && caps.autoReal) { mode = 'real'; autoFallback = true } // 不寫 cookie，換裝置/瀏覽器重新偵測
+      if (caps.lite) {
+        document.body.classList.add('duet-lite')
+        const liteStyle = document.createElement('style')
+        liteStyle.textContent = 'body.duet-lite *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}' +
+          'body.duet-lite canvas{filter:none!important}'
+        document.head.appendChild(liteStyle)
+      }
+      // --- Lite 提示條（自動切換說明 / 低 FPS 切換建議）---
+      const notice = document.createElement('div')
+      notice.id = 'lite-notice'
+      notice.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(150px,18vh);z-index:10060;display:none;width:min(560px,92vw);box-sizing:border-box;padding:10px 14px;border-radius:12px;background:rgba(10,16,20,.92);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:14px;line-height:1.45;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.45)'
+      document.body.appendChild(notice)
+      let noticeDismissed = false
+      function showNotice (html, actions) {
+        if (noticeDismissed) return
+        notice.innerHTML = html
+        for (const [label, fn] of actions || []) {
+          const b = document.createElement('button')
+          b.textContent = label
+          b.style.cssText = 'margin:8px 4px 0;padding:6px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.12);color:#fff;font-size:14px;cursor:pointer'
+          b.addEventListener('click', () => { notice.style.display = 'none'; fn && fn() })
+          notice.appendChild(document.createElement('br')); notice.appendChild(b)
+        }
+        notice.style.display = 'block'
+      }
+      function fallbackToReal (reason) {
+        if (mode === 'real') return
+        mode = 'real'; autoFallback = true
+        apply()
+        showNotice('🎥 <b>Lite video mode</b> — ' + reason + ', so the server-rendered video is shown instead of 3D.',
+          [['OK', () => { noticeDismissed = true }]])
+      }
       // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示。
       // REAL_BRIGHT_VIEW_V1：Real 是 <video>，CSS filter 本來就能增亮；舊版只等絲滑 fidelity
       // frame 寫 --duet-bright，Real/切換 Vanilla→Bright 時可能永遠停在 brightness(1)。
@@ -59,7 +97,7 @@
         if (!window.MediaSource && video.canPlayType('application/vnd.apple.mpegurl')) { video.src = src; video.play().catch(() => {}) }
         else if (window.Hls && window.Hls.isSupported()) {
           if (hls) hls.destroy()
-          hls = new window.Hls({ liveSyncDurationCount: 3, maxBufferLength: 10 })
+          hls = new window.Hls({ liveSyncDurationCount: 3, maxBufferLength: 10, capLevelToPlayerSize: true, backBufferLength: 0 })
           hls.loadSource(src); hls.attachMedia(video)
           hls.on(window.Hls.Events.ERROR, (e, d) => { if (d.fatal) setTimeout(startStream, 3000) })
           video.play().catch(() => {})
@@ -70,10 +108,33 @@
           document.head.appendChild(s)
         }
       }
+      // 3D bundle 只在真的要用 Smooth 時載入：Lite/Real 觀眾不付 WebGL 與下載成本。
+      let viewerLoaded = false
+      let viewerLoading = false
+      function loadViewer () {
+        if (viewerLoaded || viewerLoading) return
+        viewerLoading = true
+        const s = document.createElement('script')
+        s.src = 'index.js?v=20261215rf1'
+        s.onload = () => { viewerLoaded = true; viewerLoading = false }
+        s.onerror = () => { viewerLoading = false; fallbackToReal('the 3D viewer failed to load on this device') }
+        document.body.appendChild(s)
+      }
+      // WebGL context 被系統回收（手機記憶體壓力）或 bundle 內建構失敗 → 自動 Lite。
+      document.addEventListener('webglcontextlost', () => {
+        if (mode === 'viewer') fallbackToReal('the GPU context was lost on this device')
+      }, true)
+      window.addEventListener('error', e => {
+        if (mode === 'viewer' && !window.__duetTerrainReady && /webgl|context/i.test(String(e.message || ''))) {
+          fallbackToReal('this browser could not start WebGL')
+        }
+      })
       function apply () {
         const real = mode === 'real'
         video.style.display = real ? 'block' : 'none'
-        btn.textContent = real ? '🎥 Real' : '🖥 Smooth'
+        btn.textContent = real ? '🎥 Lite video' : '🖥 Smooth 3D'
+        const cv = document.querySelector('body > canvas')
+        if (cv) cv.style.display = real ? 'none' : ''
         // 真實模式用原版手部/準星，隱藏 viewer 疊加動畫；HUD/E背包/L成就保留
         for (const id of ['hand', 'crosshair', 'crack-overlay', 'vignette', 'hurt-flash']) {
           const el = document.getElementById(id); if (el) el.style.visibility = real ? 'hidden' : ''
@@ -90,9 +151,36 @@
         tvb.style.visibility = ''
         tvb.style.pointerEvents = real ? 'none' : ''
         gBtn.style.display = ''
-        if (real) { startStream(); updateRealBright() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src'); window.__duetBrightFactor = null }
+        if (real) { startStream(); updateRealBright() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src'); window.__duetBrightFactor = null; loadViewer() }
         window.__duetMode = mode
+        window.__duetRenderCaps = caps
       }
+      // 低 FPS 看門狗：地形就緒後量兩段 5 秒，持續 <18fps 才提示（不強制切換）。
+      let fpsWindows = 0
+      let fpsOffered = false
+      function fpsWatch () {
+        if (fpsOffered) return
+        let frames = 0
+        const t0 = performance.now()
+        function tick () {
+          if (mode !== 'viewer' || document.hidden) { fpsWindows = 0; setTimeout(fpsWatch, 5000); return }
+          frames++
+          if (performance.now() - t0 < 5000) { requestAnimationFrame(tick); return }
+          const fps = frames / ((performance.now() - t0) / 1000)
+          window.__duetFps = Math.round(fps)
+          fpsWindows = fps < 18 ? fpsWindows + 1 : 0
+          if (fpsWindows >= 2) {
+            fpsOffered = true
+            showNotice('🖥 Smooth 3D is running at about <b>' + Math.round(fps) + ' fps</b> on this device. Lite video is server-rendered and much lighter.',
+              [['Switch to Lite video', () => { mode = 'real'; document.cookie = 'duet_mode=real; path=/; max-age=31536000; SameSite=Lax'; apply() }],
+               ['Keep Smooth 3D', () => { noticeDismissed = true }]])
+            return
+          }
+          setTimeout(fpsWatch, 1000)
+        }
+        requestAnimationFrame(tick)
+      }
+      window.addEventListener('duet-terrain-ready', () => setTimeout(fpsWatch, 3000), { once: true })
       video.addEventListener('playing', () => {
         const l = document.getElementById('loading'); if (l && mode === 'real') l.style.display = 'none'
       })
@@ -102,6 +190,11 @@
         apply()
       })
       apply()
+      if (autoFallback) {
+        showNotice('🎥 <b>Lite video mode</b> — this browser has no usable GPU/WebGL' +
+          (caps.software ? ' (software rendering only)' : '') +
+          ', so the server-rendered video is shown instead of 3D. Phones with a GPU use Smooth 3D automatically.',
+          [['OK', () => { noticeDismissed = true }]])
+      }
     })()
     </script>
-    <script type="text/javascript" src="index.js?v=20261215rf1"></script>

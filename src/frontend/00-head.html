@@ -8,6 +8,44 @@
     <!-- 關鍵資源平行預載：原本 index.js 在 body 尾、worker.js/blocksStates 等 socket version 事件後才開始下載，
          串行等待是 loading 久的主因之一。blocksStates 必須 crossorigin=anonymous 才會與 viewer 的 XHR 共用同一份下載（實測）。 -->
     <link rel="preload" as="script" href="/socket.io/socket.io.js">
-    <link rel="preload" as="script" href="index.js?v=20261215rf1">
-    <link rel="preload" as="script" href="worker.js?v=rf1">
-    <link rel="preload" as="fetch" crossorigin="anonymous" href="blocksStates/1.21.4.json">
+    <script>
+    // LITE_RENDER_FALLBACK_V1：手機有內建 GPU 照常 WebGL 渲染；無 WebGL/軟體渲染
+    // (SwiftShader/llvmpipe) 不硬跑 3D，改走伺服器端 Real HLS 影片，且不預載
+    // index.js/worker/blocksStates（省約 3MB+CPU）。手機/低階裝置 lite：DPR 上限 1
+    // （bundle 原本 min(dpr,1.25)，高 DPR 手機等於多渲染 56% 像素）。
+    window.__duetRenderCaps = (function () {
+      try {
+        var c = document.createElement('canvas')
+        var gl = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl')
+        var renderer = ''
+        if (gl) {
+          var ext = gl.getExtension('WEBGL_debug_renderer_info')
+          if (ext) renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+          var lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext()
+        }
+        var software = /swiftshader|llvmpipe|software rasterizer|microsoft basic render/i.test(renderer)
+        var coarse = !!(window.matchMedia && matchMedia('(pointer:coarse)').matches)
+        var small = Math.min(screen.width || 9999, screen.height || 9999) <= 820
+        var mem = navigator.deviceMemory || 0
+        var cores = navigator.hardwareConcurrency || 0
+        var lite = (coarse && small) || (mem > 0 && mem <= 2) || (cores > 0 && cores <= 2)
+        var preferred = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+        var caps = { webgl: !!gl, software: software, renderer: renderer, lite: !!lite,
+          mobile: !!(coarse && small), preferredMode: preferred, autoReal: !gl || software }
+        if (lite && (window.devicePixelRatio || 1) > 1) {
+          try { Object.defineProperty(window, 'devicePixelRatio', { get: function () { return 1 }, configurable: true }) } catch (e) {}
+        }
+        if (preferred !== 'real' && !caps.autoReal) {
+          [['script', 'index.js?v=20261215rf1'], ['script', 'worker.js?v=rf1']].forEach(function (p) {
+            var l = document.createElement('link'); l.rel = 'preload'; l.as = p[0]; l.href = p[1]; document.head.appendChild(l)
+          })
+          var b = document.createElement('link'); b.rel = 'preload'; b.as = 'fetch'
+          b.crossOrigin = 'anonymous'; b.href = 'blocksStates/1.21.4.json'; document.head.appendChild(b)
+        }
+        return caps
+      } catch (e) {
+        return { webgl: false, software: false, renderer: '', lite: true, mobile: false,
+          preferredMode: 'viewer', autoReal: true, error: String(e) }
+      }
+    })()
+    </script>
