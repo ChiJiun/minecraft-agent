@@ -1,157 +1,156 @@
 # minecraft-agent
 
-一個以 [Mineflayer](https://github.com/PrismarineJS/mineflayer) 為底層、由 Muse 規劃層驅動（模型呼叫全換 Muse 自己，不接外部 LLM API，見 docs/muse-adapter.md）的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
+**Language / 語言:** **English** | [繁體中文](README.zh-TW.md)
 
-> 狀態：bot、viewer、直播前端、彈幕、cam、replay、scripts 與文件已完整搬入 repo；不含世界存檔、帳號憑證或主機資訊。完整複製操作見 [docs/vm-harness.md、docs/replication.md](docs/replication.md)，雙主機架構見 [docs/deployment-ssh.md](docs/deployment-ssh.md)，架構比較見 docs/comparison.md，Muse adapter 見 docs/muse-adapter.md。
+A Minecraft Java Edition survival agent built on [Mineflayer](https://github.com/PrismarineJS/mineflayer) and driven by a Muse planning layer (all model calls are replaced by Muse itself; no external LLM API — see `docs/muse-adapter.md`). It gathers, crafts, builds, fights, and explores on its own, aiming to beat the Ender Dragon first and then complete all advancements. It ships with a switchable first-/third-person prismarine-viewer livestream and a viewer-comment interface.
 
-## 架構
+> Status: the bot, viewer, livestream frontend, danmaku (viewer comments), cam, replay, scripts, and docs are all in this repo; no world saves, account credentials, or host information are included. For full replication steps see [docs/vm-harness.md and docs/replication.md](docs/replication.md), for the two-host architecture see [docs/deployment-ssh.md](docs/deployment-ssh.md), for architecture comparisons see `docs/comparison.md`, and for the Muse adapter see `docs/muse-adapter.md`.
+
+## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Planner["規劃層 (Muse adapter, 非即時)"]
-        P1[里程碑 / 目標樹規劃]
-        P2[失敗歸因與重規劃]
-        P3[經驗記憶檢索]
-        P4[觀眾留言審核與採納判斷]
+    subgraph Planner["Planning layer (Muse adapter, non-real-time)"]
+        P1[Milestone / goal-tree planning]
+        P2[Failure attribution and replanning]
+        P3[Experience-memory retrieval]
+        P4[Viewer-comment review and adoption]
     end
-    subgraph Runtime["執行層 (Node.js, 即時)"]
-        M[mainLoop 主迴圈]
-        Q[任務佇列 planQueue / adoptedQueue]
-        S[技能層 runSkill: 承諾 / 驗證 / 熔斷]
-        R[反射層: 戰鬥 / 水中 / 防繞圈]
-        MEM[(memory.json 經驗與里程碑)]
+    subgraph Runtime["Runtime layer (Node.js, real-time)"]
+        M[mainLoop]
+        Q[Task queues planQueue / adoptedQueue]
+        S[Skill layer runSkill: commitment / verification]
+        R[Reflex layer: combat / water / anti-circling]
+        MEM[(memory.json experience and milestones)]
     end
     subgraph Bot["Mineflayer Bot"]
         MF[mineflayer]
         PF[pathfinder]
         CB[collectblock]
         PVP[pvp / armor-manager / tool / hawkeye]
-        VW[prismarine-viewer 直播畫面]
+        VW[prismarine-viewer livestream]
     end
     MC[(Minecraft Server<br/>Paper 1.21.4)]
-    VIEW[觀眾留言]
+    VIEW[Viewer comments]
 
     VIEW --> P4 --> Q
     P1 --> Q
     P2 --> Q
     MEM --> P3 --> P1
     M --> Q --> S --> MF
-    R -.搶占.-> S
+    R -.preempts.-> S
     S --> MEM
     MF --> PF & CB & PVP & VW
     MF <--> MC
 ```
 
-設計原則：
+Design principles:
 
-- **規劃與執行分離**：Muse 只做非即時規劃與失敗歸因；即時生存（戰鬥、逃水、吃東西）由反射層與技能層在本地完成，不等待模型回應。
-- **任務承諾（task commitment）**：每個任務有最小執行時間、背包增量（delta）驗證、失敗熔斷與中斷後恢復，避免在目標之間反覆橫跳。
-- **確定性驗證優先**：成功與否由遊戲狀態（背包、位置、血量）判定，不由模型自評。
+- **Planning and execution are separate**: Muse only does non-real-time planning and failure attribution; real-time survival (combat, escaping water, eating) runs locally in the reflex and skill layers without waiting for a model response.
+- **Task commitment**: each task has a minimum commitment, inventory-delta verification, failure handling, and resume-after-interruption, so the bot does not thrash between goals.
+- **Deterministic verification first**: success is judged by game state (inventory, position, health), not by the model's self-assessment.
+- **No hard thresholds**: skills expose capabilities plus continuous cost/risk/opportunity information, and the agent weighs the situation and decides — night continue/shelter/sleep, combat, opportunistic gathering, and strategic death are all judgment calls, not binary gates.
 
-## 模組縫合表
+## Memory layers
 
-本專案站在成熟 Minecraft agent 研究與 Mineflayer 生態之上。授權判定詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **Knowledge base** (`knowledge.json`): how to play — human techniques retrieved by situation at skill start, plus executable checks scored continuously.
+- **Skill library**: the hands — roughly 46 skills plus Mindcraft modes/commands.
+- **Experience memory** (`memory.json`): what happened — task successes/failures, lessons, milestones.
+- **Information memory** (`info-memory.json`): what it has and where things are — inventory, equipment durability, anchors (home/bed/farm/chests), chest contents and freshness, resources/animals/dangers; updated event-driven whenever something changes.
+- Actual game memory never enters this repo; de-identified templates live in `examples/templates/` with a field guide in [docs/templates.md](docs/templates.md). Architecture notes: [docs/architecture-knowledge.md](docs/architecture-knowledge.md).
 
-| 來源 | 授權 | 採用方式 | 用在本專案的什麼 |
+## Stitched-together modules
+
+This project stands on mature Minecraft-agent research and the Mineflayer ecosystem. Licensing details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+| Source | License | How it is used | What it provides here |
 |---|---|---|---|
-| [Voyager](https://github.com/MineDojo/Voyager) | MIT | 移植 control primitives 概念與實作邏輯（保留 MIT 聲明） | `mineBlock` / `craftItem` / `smeltItem` / `exploreUntil` 等高階原語；skill library（成功程式碼存檔＋檢索）；automatic curriculum 與 self-verification critic 迴圈設計 |
-| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | 直接移植／改寫 skills 與 modes（保留 MIT 聲明） | skills/action 函式庫、modes 反射系統（self-preservation、unstuck、item-collecting）、memory bank、task/profile JSON 格式 |
-| [GITM](https://github.com/OpenGVLab/GITM) | 無授權（未釋出程式碼） | **clean-room**：只借鑑概念，自行實作 | 目標分解（Decomposer → Planner → Interface 三層）、成功動作序列摘要成 text memory |
-| [DEPS / MC-Planner](https://github.com/CraftJarvis/MC-Planner) | 無授權 | **clean-room**：只借鑑概念，自行實作 | 失敗歸因迴圈：Describe → Explain → Plan → Select |
-| [JARVIS-1](https://github.com/CraftJarvis/JARVIS-1) | 無授權 | **clean-room**：只借鑑概念，自行實作 | memory-augmented planning：成功經驗（場景＋計畫）存成可檢索記憶，規劃時 in-context 引用 |
-| [Plan4MC](https://github.com/PKU-RL/Plan4MC) | MIT | 參考 skill-graph 搜尋演算法（RL policy 不移植） | 科技樹式 skill dependency graph 規劃：依背包與前置條件遞迴找依賴，減少每步詢問 Muse |
-| Mineflayer 插件群 | MIT（見下） | npm 依賴，版本 pin 死 | pathfinder（尋路）、collectblock（收集）、tool（選工具）、armor-manager（自動穿裝）、pvp（戰鬥）、hawkeye（遠程瞄準）、prismarine-viewer（直播畫面） |
+| [Voyager](https://github.com/MineDojo/Voyager) | MIT | Control-primitive concepts and implementation logic adapted (MIT notice retained) | High-level primitives such as `mineBlock` / `craftItem` / `smeltItem` / `exploreUntil`; skill library (save and retrieve successful code); automatic curriculum and self-verification critic loop design |
+| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | Skills and modes ported/adapted directly (MIT notice retained) | Skills/action library, modes reflex system (self-preservation, unstuck, item-collecting), memory bank, task/profile JSON formats |
+| [GITM](https://github.com/OpenGVLab/GITM) | No license (code not released) | **Clean-room**: concepts only, implemented independently | Goal decomposition (Decomposer → Planner → Interface), summarizing successful action sequences into text memory |
+| [DEPS / MC-Planner](https://github.com/CraftJarvis/MC-Planner) | No license | **Clean-room**: concepts only, implemented independently | Failure-attribution loop: Describe → Explain → Plan → Select |
+| [JARVIS-1](https://github.com/CraftJarvis/JARVIS-1) | No license | **Clean-room**: concepts only, implemented independently | Memory-augmented planning: successful experiences (scene + plan) stored as retrievable memory and cited in-context while planning |
+| [Plan4MC](https://github.com/PKU-RL/Plan4MC) | MIT | Skill-graph search algorithm referenced (RL policy not ported) | Tech-tree-style skill dependency graph planning: recursively resolve dependencies from inventory and prerequisites, reducing per-step Muse queries |
+| Mineflayer plugins | MIT (see below) | npm dependencies, versions pinned | pathfinder (navigation), collectblock (gathering), tool (tool selection), armor-manager (auto-equip), pvp (combat), hawkeye (ranged aiming), prismarine-viewer (livestream) |
 
-注意：`mineflayer-auto-eat` 本體雖為 MIT，但其傳遞依賴含 GPL-3.0 套件，因此**本專案不使用 auto-eat**，進食邏輯自行實作。
+Note: `mineflayer-auto-eat` itself is MIT, but its transitive dependencies include GPL-3.0 packages, so **this project does not use auto-eat**; eating logic is implemented independently.
 
-## 安裝
+## Install
 
-需求：
+Requirements:
 
-- Node.js ≥ 18（建議 20 LTS）
-- 一台你有權連線的 Minecraft Java Edition 伺服器（開發與測試基準：Paper 1.21.4）
-- 一個合法的 Minecraft 帳號（見下方「帳號說明」）
+- Node.js ≥ 18 (20 LTS recommended)
+- A Minecraft Java Edition server you are allowed to connect to (development/test baseline: Paper 1.21.4)
+- A legitimate Minecraft account (see "Account notes" below)
 
 ```bash
 git clone https://github.com/ChiJiun/minecraft-agent.git
 cd minecraft-agent
 npm install
-cp .env.example .env   # 填入你自己的設定，.env 不要提交到 git
+cp .env.example .env   # fill in your own settings; never commit .env
 npm start
 ```
 
-## 目錄
+## Layout
 
 ```
 minecraft-agent/
-├── README.md               # 本文件
-├── ARCHITECTURE.md         # 架構細節：主迴圈、任務承諾、反射層、記憶格式
-├── THIRD_PARTY_NOTICES.md  # 第三方授權聲明與 clean-room 說明
+├── README.md               # this file (English, default)
+├── README.zh-TW.md         # Traditional Chinese README
+├── ARCHITECTURE.md         # architecture details: main loop, task commitment, reflexes, memory formats
+├── THIRD_PARTY_NOTICES.md  # third-party license notices and clean-room notes
 ├── LICENSE                 # MIT
-├── package.json            # 依賴版本 pin 死，避免舊插件被新版 mineflayer 弄壞
-├── .env.example            # 環境變數範本（只有變數名，沒有值）
+├── package.json            # pinned dependency versions so old plugins are not broken by new mineflayer
+├── .env.example            # environment variable template (names only, no values)
 ├── .gitignore
-├── src/bot/                # Mineflayer bot 本體、技能、反射、vision
-├── src/viewer/             # 直播入口 front.js + prismarine-viewer patch
-├── src/frontend/           # 直播前端模組 + build/deploy
-├── src/danmaku/            # 彈幕 FIFO、回覆、採納觸發（Muse 主機）
-├── src/cam/                # 真實客戶端旁觀串流（可選）
-├── src/replay/             # 渲染資料錄製與離線重渲染
-├── scripts/                # deploy-guard、health-check、connect-proxy
-├── data/                   # knowledge/rules 等知識資料
-├── deploy/systemd/         # 服務範例（placeholder）
-├── tests/                  # 測試
-├── docs/                   # 架構、複製操作、部署、比較、覆蓋矩陣
-└── examples/               # 範例設定與任務格式
+├── src/bot/                # Mineflayer bot, skills, reflexes, vision
+├── src/viewer/             # livestream entry front.js + prismarine-viewer patches
+├── src/frontend/           # livestream frontend modules + build/deploy
+├── src/danmaku/            # viewer-comment FIFO, replies, adoption triggers (Muse host)
+├── src/cam/                # real-client spectator stream (optional)
+├── src/replay/             # render-data recording and offline re-rendering
+├── scripts/                # deploy-guard, health-check, connect-proxy
+├── data/                   # knowledge/rules data
+├── deploy/systemd/         # service examples (placeholders)
+├── tests/                  # tests
+├── docs/                   # architecture, replication, deployment, comparisons, coverage matrix
+└── examples/               # example configs, task formats, and de-identified memory templates
 ```
 
-## 安全邊界
+## Safety boundaries
 
-- **憑證不進 repo**：token、密碼、session、伺服器位址一律放在 `.env` 或本機設定檔，並由 `.gitignore` 排除。提交前請檢查 `git status` 與 diff。
-- **觀眾輸入視為不可信**：留言只能進入「建議佇列」，經審核與白名單任務對照後才可能被採納；留言永遠不能直接執行程式碼、改設定或取得憑證。Muse 寫程式（coder sandbox）功能預設關閉或受白名單與沙箱限制。
-- **不連未授權伺服器**：只連你自己擁有或明確允許 bot 的伺服器；遵守伺服器規則，不用於作弊、 griefing 或繞過封鎖。
-- **直播隱私**：直播畫面與狀態快照不應露出帳號 email、伺服器位址、座標以外的私人資訊或任何憑證。
-- **資源上限**：公開直播時應設同時觀看人數與單連線流量上限，避免出口頻寬被打爆。
+- **No credentials in the repo**: tokens, passwords, sessions, and server addresses live in `.env` or local config files excluded by `.gitignore`. Check `git status` and the diff before committing.
+- **Viewer input is untrusted**: comments only enter a suggestion queue and may be adopted after review against a whitelist of tasks; comments can never execute code directly, change settings, or obtain credentials. Muse-written code (`newAction` / coder sandbox) runs sandboxed, and danmaku/chat cannot trigger it directly.
+- **No unauthorized servers**: only connect to servers you own or that explicitly allow bots; follow server rules — no cheating, griefing, or ban evasion.
+- **Livestream privacy**: the stream and state snapshots must not expose account email, server addresses, private information beyond coordinates, or any credentials.
+- **Resource caps**: public livestreams should cap simultaneous viewers and per-connection bandwidth so outbound traffic cannot blow up the host VM.
 
-## Mojang / Microsoft 正版帳號說明
+## Mojang / Microsoft account notes
 
-- 本專案**不販售、不共享、不繞過** Minecraft 帳號驗證。連線 online-mode 伺服器需要你自己的合法 Minecraft Java Edition 帳號（Microsoft 帳號登入），請至 [minecraft.net](https://www.minecraft.net/) 購買正版。
-- 登入流程使用 Mineflayer / prismarine-auth 的標準 Microsoft OAuth 流程；憑證快取只存在你的本機（已列入 `.gitignore`），不要把快取目錄分享給任何人——那等同於你的帳號登入權。
-- 若只在本機或自架的 offline-mode 伺服器測試，可使用離線使用者名稱，不需要正版帳號；但請勿把 offline-mode 伺服器公開到網際網路。
-- Minecraft 是 Mojang Studios / Microsoft 的商標；本專案與 Mojang、Microsoft 無隸屬關係，也未獲其背書。
+- This project does **not** sell, share, or bypass Minecraft account verification. Connecting to an online-mode server requires your own legitimate Minecraft Java Edition account (Microsoft sign-in); buy the game at [minecraft.net](https://www.minecraft.net/).
+- Sign-in uses the standard Microsoft OAuth flow from Mineflayer / prismarine-auth; the credential cache stays on your machine (gitignored). Never share that cache directory — it is equivalent to your account login.
+- For local or self-hosted offline-mode testing you may use an offline username without a paid account, but do not expose an offline-mode server to the public internet.
+- Minecraft is a trademark of Mojang Studios / Microsoft; this project is not affiliated with or endorsed by Mojang or Microsoft.
 
-## 分支與參與整合
+## Branches and contributing
 
-- `main`：**外部專案整合版**，以 Mindcraft 為主體，模型呼叫換成 Muse，再疊加必要流程。
-- `self-built`：**自建完整版**，保存完整自建技能、知識／記憶、planner、審計、彈幕、viewer 與部署文件，作為搬移來源與對照。
+- `main`: **external-project integration build**, with Mindcraft as the body, model calls replaced by Muse, plus the necessary custom flows.
+- `self-built`: **complete self-built version**, preserving the full self-built skills, knowledge/memory, planner, audits, danmaku, viewer, and deployment docs as a migration source and reference.
 
-想參與整合先看 [CONTRIBUTING.md](CONTRIBUTING.md) 與 [ROADMAP.md](ROADMAP.md)；自建版內容地圖見 [docs/self-built.md](docs/self-built.md)；把 repo 連結交給 Muse 複製部署的提示見 [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md)。
+To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md); the self-built content map is in [docs/self-built.md](docs/self-built.md); a prompt for handing this repo to Muse to replicate the deployment is in [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md).
 
-## 授權
+## License
 
-本專案原創程式碼以 [MIT License](LICENSE) 釋出。第三方元件的授權與保留聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Original code in this project is released under the [MIT License](LICENSE). Third-party components and retained notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Mindcraft 主體化
+## Mindcraft as the body
 
-以 [Mindcraft](https://github.com/mindcraft-bots/mindcraft)（MIT）為主體
-（`src/mindcraft/`：Agent、ActionManager、modes、SelfPrompter、MemoryBank、
-commands、skills），模型呼叫換成 Muse 檔案佇列 provider
-（`src/mindcraft/src/models/muse.js`），不接外部 LLM API，newAction 經 sandbox 執行，彈幕/聊天不能直接觸發；見 docs/prompt-injection.md。
-直播 HUD、副手、彈幕 FIFO、回放、流量保護、食物/夜間/任務承諾等獨有功能
-以 overlay 疊加，覆蓋清單見 [docs/coverage-checklist.md](docs/coverage-checklist.md)。
-啟動：`npm run start:mindcraft`。
+[Mindcraft](https://github.com/mindcraft-bots/mindcraft) (MIT) is the main body (`src/mindcraft/`: Agent, ActionManager, modes, SelfPrompter, MemoryBank, commands, skills), with model calls replaced by a Muse file-queue provider (`src/mindcraft/src/models/muse.js`) and no external LLM API. `newAction` runs through a sandbox and cannot be triggered directly by danmaku/chat; see `docs/prompt-injection.md`. Unique features — livestream HUD, offhand slot, danmaku FIFO, replay, traffic protection, food/night/task-commitment discipline — are integrated into Mindcraft's native intent arbitration rather than competing parallel loops; the coverage checklist is in [docs/coverage-checklist.md](docs/coverage-checklist.md). Start with `npm run start:mindcraft`.
 
-## 現況（2026-12-15）
+## Current status (2026-12-15)
 
-- **線上 executor 是自建版**（`src/bot/`），不是 Mindcraft。Mindcraft 整合版在 repo `main`
-  已含 **ARBITER_V1**（單一執行仲裁）與 ActionManager `resumeAction` 的
-  **apply-null** 自激 idle loop 修復及回歸測試，但多次線上切換曾凍結
-  （heartbeat stale、watchdog 回滾），**尚未通過跨夜 soak，未切換上線**；
-  切換前必須先過壓測 + 連續 3 夜 soak 並保留一鍵回滾，不要未驗證就切。
-- **食物危機未解**：熟食儲備曾長期 0（隨身目標 8 + 箱子 16），collectFood 成功率低；
-  這是主線推進的瓶頸，修復方向是就近獵食/釣魚/烹煮閉環 + 增量驗證，不要長距離遠征找食物。
-- **直播 loading**：誠實 loading（地形 mesh 真就緒才消失、平行 preload、背包圖示名稱 fallback）
-  加上 LOADING_CACHE_V1（`blocksStates/<版本>.json` immutable 長快取、worker.js SWR、
-  sw.js v2 cache-first 重資產、front.js gzip 預壓 + ETag）。冷載入仍受 worker.js
-  （約 63MB、含多版本資料，壓縮後約 1.8MB）與 blocksStates（12MB JSON）解析成本限制；
-  若經 Cloudflare，`.json` 預設不進 CDN 快取，需另設 Cache Rule 才會 HIT（需站長授權）。
+- **The live executor is the Mindcraft integration build**: self-built survival rules have been translated into Mindcraft's native intent arbitration (single execution slot, reflex priorities, protected water-escape, etc.) instead of a parallel overlay grabbing control; the self-built version remains on the `self-built` branch for reference. Architecture freezes are largely resolved, but long cross-night stability and survival progress are still under continuous audit and repair — "does not freeze" is not the same as "plays well."
+- **Memory layers**: knowledge base (situation-retrieved techniques and executable checks), skill library, experience memory, and event-driven information memory, as described above.
+- **Decision style**: reflexes for instant survival, continuous local scoring/tradeoffs in the bot (no hard thresholds), and a Muse planner queuing tasks on a minutes timescale. Viewer comments are answered first (FIFO); sensible non-cheat suggestions may be adopted, and architecture-level suggestions are queued for asynchronous repair.
+- **Food and progression are still the bottleneck**: cooked-food reserves are unstable and advancement progress is slow. Current focus is the food loop, a home/bed/chest living circle, and iron equipment — not a claim of having beaten the game.
+- **Livestream**: switchable first/third person, goal card (mainline / current / subgoal), always-visible offhand slot, air bubbles, and danmaku interaction; simultaneous viewers are capped to protect the host VM's outbound bandwidth.
