@@ -2628,7 +2628,7 @@ async function digPathDetour (goal, label) {
 async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
   if (__digPathBusy || label === '逃跑' || typeof goal?.x !== 'number') return gotoOnce(goal, ms, label, toolNames)
   memory.metrics.gotoAttempts = (memory.metrics.gotoAttempts || 0) + 1
-  if (await gotoOnce(goal, ms, label, toolNames)) { memory.metrics.gotoSuccess = (memory.metrics.gotoSuccess || 0) + 1; if (!__oppBusy && !/逃跑|順路/.test(label)) await opportunisticCollect('移動後:' + label).catch(() => {}); return true } // OPPORTUNISTIC_COLLECT_V1 移動到達順手採集
+  if (await gotoOnce(goal, ms, label, toolNames)) { memory.metrics.gotoSuccess = (memory.metrics.gotoSuccess || 0) + 1; if (!__oppBusy && !digInnerActive && !/逃跑|順路/.test(label)) await opportunisticCollect('移動後:' + label).catch(() => {}); return true } // OPPORTUNISTIC_COLLECT_V1 移動到達順手採集; audit2055挖掘中goto不順路採集防自等死鎖
   const p = bot.entity?.position; if (!p || bot.health <= 0) return false
   const dist = Math.hypot(goal.x - p.x, goal.z - p.z)
   const h = nearestHostile(16)
@@ -2968,8 +2968,10 @@ function digBlock (block, toolNames = [], opts = {}) {
   if (singleDriverBlock('dig')) return false // INTENT_V1
   if (!block || block.name === 'air') return Promise.resolve(false)
   const key = block.position.toString()
-  if (activeDigKey === key && activeDigPromise) { log('[挖掘去重] 同一目標已在挖，不重複下令', key); return activeDigPromise }
+  // audit2055 P0死亡#81:digBlockInner內gotoNear成功->goto順路採集挖同一oak_log(17,76,849),
+  // 同key去重回傳activeDigPromise等自己=死鎖11分鐘整天乾等,夜間苦力怕炸死;重入檢查必須在去重之前
   if (digInnerActive) { log('[挖掘重入拒絕]', key, '進行中=', activeDigKey, '避免digChain自等死鎖'); return Promise.resolve(false) }
+  if (activeDigKey === key && activeDigPromise) { log('[挖掘去重] 同一目標已在挖，不重複下令', key); return activeDigPromise }
   const run = async () => { digInnerActive = true; try { return await digBlockInner(block, toolNames, opts) } finally { digInnerActive = false } }
   const p = digChain.then(run, run)
   digChain = p.catch(() => {})
@@ -2997,8 +2999,32 @@ function waterDigLockDecision (i = {}) { // 純函式供模擬測試
   return { reaim, jump, onTarget, progress }
 }
 
+// AIM_CLEAR_V1 (2026-12-15 使用者:準星被擋要瞄準好不然先挖掉)
+// 根因:舊版只試4個瞄準點且逐一轉頭驗證,清障判準用腳到擋路格角點距離<=4.4,
+// 高處樹葉(y+4)腳距>4.4被排除,birch/oak_log被leaves擋連3次未對準直接失敗;
+// 且只看最後一個瞄準點的準星,擋路類型限葉/軟方塊/礦前石。
+// 修復:raycast模擬27點瞄準格先找看得到目標的瞄準點(不轉頭試錯),找不到就依
+// 眼睛到擋路格中心距離(挖掘reach 4.5)選擋最多瞄準點的擋路格先挖掉,適用所有目標;
+// 貴重/功能方塊(箱/床/工作站/TNT/基岩/流體)不挖,改換站位;腳下支撐格不挖。
+function aimGridOffsets () {
+  const pts = []
+  for (const y of [0.85, 0.5, 0.15]) for (const x of [0.5, 0.15, 0.85]) for (const z of [0.5, 0.15, 0.85]) pts.push([x, y, z])
+  return pts
+}
+function aimClearDecision (i = {}) { // 純函式供模擬測試
+  const hits = i.hits || []; const maxClears = i.maxClears ?? 6; const clears = i.clears ?? 0
+  const targetEyeDist = i.targetEyeDist ?? 99
+  const never = /^(bedrock|water|lava|tnt|spawner|chest|trapped_chest|ender_chest|barrel|furnace|blast_furnace|smoker|crafting_table|enchanting_table|anvil|chipped_anvil|damaged_anvil|brewing_stand|beacon|respawn_anchor|.*_shulker_box|.*_bed)$/
+  const soft = h => /_leaves$/.test(h.name) || ['grass_block', 'dirt', 'coarse_dirt', 'rooted_dirt', 'sand', 'red_sand', 'gravel', 'clay', 'snow_block', 'moss_block', 'mud', 'cobweb', 'vine'].includes(h.name)
+  const cand = hits.filter(h => h && !h.isTarget && !h.underFeet && !h.failed && !never.test(h.name) && h.eyeDist <= 4.5 && h.eyeDist < targetEyeDist)
+  if (!cand.length) return { action: hits.some(h => h && !h.isTarget && !h.underFeet && !never.test(h.name) && h.eyeDist > 4.5 && h.eyeDist < targetEyeDist) ? 'moveCloser' : 'reposition' }
+  if (clears >= maxClears) return { action: 'reposition', reason: 'clear-cap' }
+  cand.sort((a, b) => (soft(b) - soft(a)) || ((b.blocks || 0) - (a.blocks || 0)) || (a.eyeDist - b.eyeDist))
+  return { action: 'clear', hit: cand[0] }
+}
+
 async function digBlockInner (block, toolNames = [], opts = {}) {
-  digBlockInner._clears = 0
+  digBlockInner._clears = 0; digBlockInner._clearFailed = new Set() // AIM_CLEAR_V1
   let targetPos = block.position.clone()
   const maxAttempts = opts.keepJump ? 6 : 3 // WATER_DIG_LOCK_V1:水中浮沉中斷同目標續挖次數放寬(氧氣中止仍保命)
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -3035,35 +3061,60 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
         return bot.world.raycast(eyePos, dir.normalize(), 5)
       } catch { return null }
     }
-    // 瞄準點依序試：中心、朝向自己那面下緣、朝向自己那面上緣（側壁下格常被上格擋中心）
-    const toBot = bot.entity.position.clone().subtract(targetPos.offset(0.5, 0, 0.5))
-    const aimPoints = [targetPos.offset(0.5, 0.85, 0.5), targetPos.offset(0.5, 0.5, 0.5),
-      targetPos.offset(0.5 + Math.sign(toBot.x) * 0.5, 0.75, 0.5 + Math.sign(toBot.z) * 0.5),
-      targetPos.offset(0.5 + Math.sign(toBot.x) * 0.5, 0.25, 0.5 + Math.sign(toBot.z) * 0.5)] // 審計2155:先瞄上緣避免準星落到樹幹前草方塊(-23,80,907連9次)
+    // AIM_CLEAR_V1:raycast模擬27點瞄準格,先找看得到目標的瞄準點再轉頭(瞄準好),
+    // 全部被擋就選擋最多瞄準點的擋路格先挖掉(先挖掉),眼距判準修正高處樹葉清不到
+    const eyePos = bot.entity.position.offset(0, 1.62, 0)
+    const simHit = aim => { try { const dir = aim.clone().subtract(eyePos); return bot.world.raycast(eyePos, dir.normalize(), 5) } catch { return null } }
     let cursor = null
     let lockedAim = targetPos.offset(0.5, 0.5, 0.5) // WATER_DIG_LOCK_V1:鎖定成功瞄準點,浮沉時持續重瞄此點
-    for (const aim of aimPoints) {
-      await lookAtSmooth(aim)
-      cursor = cursorBlock()
-      if (cursor && cursor.position.equals(targetPos)) { lockedAim = aim; break }
-      // 平滑轉頭未到位(移動中/量化誤差)時強制精確 lookAt 再驗一次
-      busyLooking = true
-      try { await bot.lookAt(aim) } catch {}
-      busyLooking = false
-      await sleep(80)
-      cursor = cursorBlock()
-      if (cursor && cursor.position.equals(targetPos)) { lockedAim = aim; break }
+    let simAim = null
+    const occluders = new Map()
+    for (const [ox, oy, oz] of aimGridOffsets()) {
+      const aim = targetPos.offset(ox, oy, oz)
+      const hit = simHit(aim)
+      if (hit && hit.position.equals(targetPos)) { simAim = aim; break }
+      if (hit) { const k = hit.position.toString(); const e = occluders.get(k) || { block: hit, blocks: 0 }; e.blocks++; occluders.set(k, e) }
     }
-    // 審計2225:擋路樹葉先挖清視線;審計2255:mineStone stone(-2,66,826)被grass_block(-3,67,825)擋準星連3輪x3次未對準21s失敗,craftChain連帶0s失敗熔斷。推廣至軟方塊擋路先清(上限3次,不挖腳下支撐格,不可遞迴digBlock會死鎖)
-    const SOFT_OCCLUDERS = ['grass_block', 'dirt', 'coarse_dirt', 'rooted_dirt', 'sand', 'red_sand', 'gravel', 'clay', 'snow_block', 'moss_block', 'mud']
-    const underFeet = cursor && cursor.position.x === Math.floor(bot.entity.position.x) && cursor.position.z === Math.floor(bot.entity.position.z) && cursor.position.y === Math.floor(bot.entity.position.y) - 1
-    // 審計0155:擋路物判準改「在 bot 與目標之間」而非距目標<=2(17:57 oak_log 被 2.45 格外 oak_leaves 擋連3次未對準);
-    // 煤礦被 stone 擋(17:44 coal_ore 準星 stone 連3次 mineCoal 34s失敗)時挖掉擋路石本身也有產出,一併清障
-    const occluderClearable = cursor && (cursor.name.endsWith('_leaves') || SOFT_OCCLUDERS.includes(cursor.name) || (fresh.name.endsWith('_ore') && ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(cursor.name)))
-    if (cursor && !cursor.position.equals(targetPos) && occluderClearable && cursor.position.distanceTo(bot.entity.position) < targetPos.distanceTo(bot.entity.position) && cursor.position.distanceTo(bot.entity.position) <= 4.4 && !underFeet && (digBlockInner._clears = (digBlockInner._clears || 0) + 1) <= 3) {
-      log('[挖掘清障]', fresh.name, targetPos.toString(), '先挖擋路', cursor.name, cursor.position.toString())
-      try { await equipToolForBlock(cursor, opts); busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
-      await sleep(400); attempt--; continue
+    if (simAim) {
+      lockedAim = simAim
+      await lookAtSmooth(lockedAim)
+      cursor = cursorBlock()
+      if (!cursor || !cursor.position.equals(targetPos)) { // 平滑轉頭未到位時強制精確 lookAt 再驗一次
+        busyLooking = true
+        try { await bot.lookAt(lockedAim) } catch {}
+        busyLooking = false
+        await sleep(80)
+        cursor = cursorBlock()
+      }
+      if (cursor && cursor.position.equals(targetPos) && !(lockedAim.x % 1 === 0.5 && lockedAim.z % 1 === 0.5)) log('[挖掘瞄準]', fresh.name, targetPos.toString(), '換瞄準點避開遮擋 aim=', lockedAim.toString())
+    } else {
+      const targetEyeDist = eyePos.distanceTo(targetPos.offset(0.5, 0.5, 0.5))
+      const hits = [...occluders.values()].map(({ block: b, blocks }) => ({
+        name: b.name, pos: b.position, block: b, blocks,
+        eyeDist: eyePos.distanceTo(b.position.offset(0.5, 0.5, 0.5)),
+        underFeet: b.position.x === Math.floor(bot.entity.position.x) && b.position.z === Math.floor(bot.entity.position.z) && b.position.y === Math.floor(bot.entity.position.y) - 1,
+        failed: digBlockInner._clearFailed.has(b.position.toString())
+      }))
+      const dec = aimClearDecision({ hits, clears: digBlockInner._clears || 0, targetEyeDist })
+      if (dec.action === 'clear') {
+        const occ = dec.hit.block
+        digBlockInner._clears = (digBlockInner._clears || 0) + 1
+        log('[挖掘清障]', fresh.name, targetPos.toString(), '先挖擋路', occ.name, occ.position.toString(), `擋${dec.hit.blocks}瞄準點 眼距${dec.hit.eyeDist.toFixed(1)} 第${digBlockInner._clears}次`)
+        let occAim = occ.position.offset(0.5, 0.5, 0.5) // 清障本身也先模擬找看得到的瞄準點,不對中心空瞄
+        for (const [ox, oy, oz] of aimGridOffsets()) { const a = occ.position.offset(ox, oy, oz); const h = simHit(a); if (h && h.position.equals(occ.position)) { occAim = a; break } }
+        let cleared = false
+        try {
+          const td = await equipToolForBlock(occ, opts)
+          if (!td.ok) throw new Error('無收穫工具不挖擋路貴重方塊')
+          busyLooking = true; await bot.lookAt(occAim); await withTimeout(bot.dig(occ, true, 'raycast'), 8000, '清障'); cleared = true
+        } catch (e) { log('[挖掘清障失敗]', e.message, occ.name, occ.position.toString(), '標記此格,換其他擋路格/站位'); digBlockInner._clearFailed.add(occ.position.toString()) } finally { busyLooking = false }
+        await sleep(400)
+        const afterOcc = bot.blockAt(occ.position)
+        if (cleared && afterOcc && afterOcc.name !== 'air' && afterOcc.name !== 'cave_air' && afterOcc.name !== 'water') { log('[挖掘清障未消失]', occ.name, occ.position.toString(), '伺服器仍為', afterOcc.name, '標記換站位'); digBlockInner._clearFailed.add(occ.position.toString()) }
+        attempt--; continue // 清完(或標記失敗格)重新模擬瞄準,不消耗挖掘attempt
+      }
+      if (dec.action === 'moveCloser' && attempt < maxAttempts) { log('[挖掘清障太遠]', fresh.name, targetPos.toString(), '擋路物超出挖掘距離,先靠近再清'); await gotoNear(targetPos, 1, 10000, toolNames); continue }
+      cursor = hits.slice().sort((a, b) => (b.blocks || 0) - (a.blocks || 0))[0]?.block || null
     }
     // 審計2125:準星落在相鄰同類方塊(樹幹/石牆y+1,13:21 birch_log連18次、13:28 stone)就改挖準星那格,不空轉失敗
     if (cursor && !cursor.position.equals(targetPos) && cursor.name === fresh.name && cursor.position.distanceTo(targetPos) <= 1.01) {
@@ -3201,7 +3252,36 @@ const OPP_ORES = { coal_ore: 50, deepslate_coal_ore: 50, iron_ore: 70, deepslate
   gold_ore: 85, deepslate_gold_ore: 85, redstone_ore: 80, deepslate_redstone_ore: 80, lapis_ore: 75, deepslate_lapis_ore: 75,
   diamond_ore: 100, deepslate_diamond_ore: 100, emerald_ore: 95, deepslate_emerald_ore: 95,
   nether_gold_ore: 70, nether_quartz_ore: 65, ancient_debris: 100 }
-const OPP_CROPS = { wheat: 7, carrots: 7, potatoes: 7, beetroots: 3 }
+const OPP_CROPS = { wheat: 7, carrots: 7, potatoes: 7, beetroots: 3, cocoa: 2, nether_wart: 3 }
+// SALVAGE_V2 (2026-12-15 使用者:路上有什麼都可以物盡其用):工作台/熔爐/箱子/床/火把/工作站/
+// 廢棄結構物資不再只記錄,agent 依身上庫存、是否自家基地、內容物、晝夜判斷回收/使用/記錄。
+const OPP_BEDS = ['white_bed','orange_bed','magenta_bed','light_blue_bed','yellow_bed','lime_bed','pink_bed','gray_bed','light_gray_bed','cyan_bed','purple_bed','blue_bed','brown_bed','green_bed','red_bed','black_bed']
+const OPP_SALVAGE = { crafting_table: 55, furnace: 60, blast_furnace: 85, smoker: 80, chest: 65, barrel: 60,
+  torch: 30, wall_torch: 30, soul_torch: 38, soul_wall_torch: 38, lantern: 55, soul_lantern: 62,
+  anvil: 90, chipped_anvil: 75, damaged_anvil: 60, enchanting_table: 95, brewing_stand: 80, cauldron: 55,
+  hopper: 85, dispenser: 60, dropper: 55, piston: 60, sticky_piston: 70, observer: 75, bookshelf: 65,
+  grindstone: 55, smithing_table: 70, stonecutter: 60, cartography_table: 50, fletching_table: 50,
+  loom: 50, lectern: 55, composter: 40, bell: 70, iron_block: 90, gold_block: 90, emerald_block: 95,
+  diamond_block: 100, copper_block: 55, coal_block: 60, redstone_block: 75, lapis_block: 70,
+  glowstone: 55, sea_lantern: 60, shroomlight: 50, bone_block: 45, target: 45, respawn_anchor: 80 }
+for (const b of OPP_BEDS) OPP_SALVAGE[b] = 75
+function salvageDecision (i = {}) { // 純函式:回收/使用/記錄由 agent 權衡,不是有就拆
+  const name = i.name || ''; const carry = i.carry ?? 0
+  const base = { value: OPP_SALVAGE[name] ?? 40, need: 1, action: 'recycle', reason: '' }
+  if (i.ownAnchor) return { ...base, action: 'record', need: 0.1, reason: '自家基地/床/箱錨點,保留使用不拆' }
+  if (name === 'chest' || name === 'barrel') return { ...base, action: 'loot', need: i.freeSlots <= 2 ? 0.7 : 1.2, reason: '先開箱取物資,空箱再判斷回收' }
+  if (name.endsWith('_bed')) {
+    if (i.hasBed) return { ...base, action: 'record', need: 0.2, reason: '已有床/重生點,記錄位置備用' }
+    return { ...base, action: i.isNight ? 'use' : 'recycle', need: 1.3, reason: i.isNight ? '夜間無床,先睡設重生點' : '白天無床,挖起帶身上' }
+  }
+  if (/torch|lantern/.test(name)) {
+    if (i.nearBase) return { ...base, action: 'record', need: 0.1, reason: '基地照明保留' }
+    return { ...base, need: carry < 16 ? 1.2 : carry < 32 ? 0.5 : 0.1, reason: `火把庫存${carry}` }
+  }
+  if (name === 'crafting_table') return { ...base, need: carry === 0 ? 1.3 : 0.35, reason: carry === 0 ? '身上無工作台,回收帶走' : '身上已有工作台,多餘的順手帶走不留路上' }
+  if (/furnace|smoker/.test(name)) return { ...base, need: carry === 0 ? 1.25 : 0.3, reason: carry === 0 ? '身上無熔爐類,回收帶走' : '已有熔爐類,備用價值低' }
+  return { ...base, need: carry === 0 ? 1.1 : 0.35, reason: carry === 0 ? '身上沒有,回收物盡其用' : '已有同類,備用價值低' }
+}
 function opportunisticDecision (i = {}) { // 純函式:價值-繞路-風險評分,agent 判斷不設硬門檻
   const value = i.value ?? 0; const dist = i.dist ?? 999
   const detour = Math.max(0, dist - 3) // 3格內幾乎零繞路
@@ -3222,8 +3302,40 @@ function recordPlaceMemory (kind, what, pos) {
     saveMemory()
   } catch {}
 }
+async function salvageLootContainer (pt, name) { // SALVAGE_V2:路邊箱子/木桶先取物資,空了才回收箱體
+  const block = bot.blockAt(pt); if (!block || block.name !== name) return false
+  if (bot.entity.position.distanceTo(pt) > 4) await gotoNear(pt, 2, 12000)
+  if (bot.entity.position.distanceTo(pt) > 5) return false
+  let took = 0; let emptyAfter = false
+  try {
+    await lookAtSmooth(pt.offset(0.5, 0.5, 0.5))
+    const chest = await withTimeout(bot.openContainer(bot.blockAt(pt)), 10000, '開路邊箱子')
+    const items = chest.containerItems().slice()
+    log('[順路回收] 開箱', name, pt.toString(), '內容', items.map(i => i.name + 'x' + i.count).join(',') || '(空)')
+    // 食物/工具/貴重優先,其餘有空位也物盡其用;背包滿就留著不硬塞
+    const prio = n => /cooked_|bread|baked_|_sword|_pickaxe|_axe|shield|iron_|gold_|diamond|emerald|ender|totem|arrow|torch|coal|bed/.test(n) ? 0 : 1
+    items.sort((a, b) => prio(a.name) - prio(b.name))
+    for (const ci of items) {
+      if (freeSlots() <= 1 && prio(ci.name) > 0) continue
+      const before = count(ci.name)
+      try { await chest.withdraw(ci.type, null, ci.count) } catch {}
+      const got = count(ci.name) - before
+      if (got > 0) { took += got; log('[順路回收] 取出', ci.name, 'x' + got) }
+      await sleep(80)
+    }
+    emptyAfter = chest.containerItems().length === 0
+    recordPlaceMemory('salvage', name + (emptyAfter ? ':empty' : ':loot'), pt)
+    try { chest.close() } catch {}
+  } catch (e) { log('[順路回收] 開箱失敗', name, e.message); return false }
+  if (emptyAfter && count(name) === 0) { // 空箱回收帶走,之後存物資不用再合
+    const ok = await digBlock(bot.blockAt(pt), ['iron_axe','stone_axe','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe'])
+    if (ok) { await collectDrops(8); log('[順路回收] 空箱回收帶走', name, count(name)) }
+    return ok || took > 0
+  }
+  return took > 0
+}
 async function opportunisticCollect (context = '') {
-  if (__oppBusy || !bot.entity || bot.health <= 0 || !started) return false
+  if (__oppBusy || digInnerActive || !bot.entity || bot.health <= 0 || !started) return false // audit2055:挖掘進行中順路採集會挖同一目標自等死鎖
   if (Date.now() - __oppLastAt < 20000) return false
   if (globalThis.__inCombatReflex || globalThis.__inWaterReflex || reflexBusy || digInBusy) return false
   if (['fleeOrFight','escapeWater','nightShelter','sealShelter','sleep','strategyDeath','dragonFight','digIn'].includes(currentSkill)) return false
@@ -3942,9 +4054,10 @@ async function gatherLogs (target = 10) {
     if (isInPitNow()) { log('[砍樹坑內] 掉坑先脫困再砍樹', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
     const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString())) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
     if (!pts.length) { log('[找不到樹] 定向換區找樹'); await explore(32, null, 'relocate', true); fails++; continue }
-    // 優先低處的樹幹
-    pts.sort((a, b) => (a.distanceTo(bot.entity.position) + Math.max(0, a.y - bot.entity.position.y) * 2) -
-                       (b.distanceTo(bot.entity.position) + Math.max(0, b.y - bot.entity.position.y) * 2))
+    // 優先低處的樹幹; audit2055:dy+4樹冠oak_log(17,76,849)被樹葉擋Block not in view,
+    // 近距高處原木壓過可達樹幹致整天卡同一棵;dy>2先降一級,只剩高處才挖高處
+    const _logScore = p => (p.y - bot.entity.position.y > 2 ? 100 : 0) + p.distanceTo(bot.entity.position) + Math.max(0, p.y - bot.entity.position.y) * 3
+    pts.sort((a, b) => _logScore(a) - _logScore(b))
     const block = bot.blockAt(pts[0])
     const beforeLogs = countAny(LOGS)
     const ok = await digBlock(block, ['stone_axe', 'wooden_axe'])
