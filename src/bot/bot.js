@@ -2575,8 +2575,8 @@ async function lookAtSmooth (target) {
       const dpitch = pitch - bot.entity.pitch
       if (Math.abs(dyaw) < 0.02 && Math.abs(dpitch) < 0.02) break
       const step = 0.28
-      await bot.look(bot.entity.yaw + Math.max(-step, Math.min(step, dyaw)),
-                     bot.entity.pitch + Math.max(-step, Math.min(step, dpitch)), false)
+      await withTimeout(bot.look(bot.entity.yaw + Math.max(-step, Math.min(step, dyaw)),
+                     bot.entity.pitch + Math.max(-step, Math.min(step, dpitch)), false), 900, 'lookSmooth') // STUCK_FIX_V1: bot.look promise可永不resolve(樹冠/物理卡),無逾時整條digChain死鎖
       await sleep(50)
     }
   } catch {} finally { if (__lookSeq === __myLook) busyLooking = false }
@@ -2770,7 +2770,7 @@ async function equipBest (names) {
     const it = item(n)
     if (it) {
       const moving = !!(bot.pathfinder && bot.pathfinder.isMoving())
-      try { await bot.equip(it, 'hand') } catch {}
+      try { await withTimeout(bot.equip(it, 'hand'), 3000, 'equip') } catch {} // STUCK_FIX_V1
       if (moving) log('[並行切物品] 移動中切換', n, posStr()) // 不停 pathfinder/方向鍵
       return n
     }
@@ -2854,7 +2854,10 @@ function digBlock (block, toolNames = [], opts = {}) {
   if (!block || block.name === 'air') return Promise.resolve(false)
   const key = block.position.toString()
   if (activeDigKey === key && activeDigPromise) { log('[挖掘去重] 同一目標已在挖，不重複下令', key); return activeDigPromise }
-  const run = () => digBlockInner(block, toolNames, opts)
+  const run = async () => { // STUCK_FIX_V1: digChain watchdog,inner任一await掛住>75s放棄換目標,不再整隻停住
+    try { return await withTimeout(digBlockInner(block, toolNames, opts), 75000, 'digBlock ' + block.name) }
+    catch (e) { if (/逾時/.test(e.message)) { log('[挖掘watchdog] 75s未完成放棄', block.name, key, 'stopDigging換目標'); try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {}; busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } throw e }
+  }
   const p = digChain.then(run, run)
   digChain = p.catch(() => {})
   activeDigKey = key; activeDigPromise = p
@@ -2877,7 +2880,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     }
     // 審計2255:short_grass等非實心植物raycast穿透到下方dirt,準星永遠不等於目標,collectSeeds同一株連失敗15s/次。非實心直接看著挖,不做準星驗證/清障
     if (fresh.boundingBox !== 'block') {
-      try { await equipToolForBlock(fresh, opts); busyLooking = true; await bot.lookAt(targetPos.offset(0.5, 0.4, 0.5)); await withTimeout(bot.dig(fresh), 8000, '挖植物') } catch (e) { log('[挖掘植物失敗]', fresh.name, targetPos.toString(), e.message); return false } finally { busyLooking = false }
+      try { await equipToolForBlock(fresh, opts); busyLooking = true; await withTimeout(bot.lookAt(targetPos.offset(0.5, 0.4, 0.5)), 900, 'lookAtPlant'); await withTimeout(bot.dig(fresh), 8000, '挖植物') } catch (e) { log('[挖掘植物失敗]', fresh.name, targetPos.toString(), e.message); return false } finally { busyLooking = false }
       await sleep(300)
       const afterP = bot.blockAt(targetPos)
       if (!afterP || afterP.name === 'air' || afterP.name === 'cave_air') { log('[挖掘]', fresh.name, 'at', targetPos.toString()); return true }
@@ -2911,7 +2914,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
       if (cursor && cursor.position.equals(targetPos)) break
       // 平滑轉頭未到位(移動中/量化誤差)時強制精確 lookAt 再驗一次
       busyLooking = true
-      try { await bot.lookAt(aim) } catch {}
+      try { await withTimeout(bot.lookAt(aim), 900, 'lookAtAim') } catch {} // STUCK_FIX_V1
       busyLooking = false
       await sleep(80)
       cursor = cursorBlock()
@@ -2925,7 +2928,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const occluderClearable = cursor && (cursor.name.endsWith('_leaves') || SOFT_OCCLUDERS.includes(cursor.name) || (fresh.name.endsWith('_ore') && ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(cursor.name)))
     if (cursor && !cursor.position.equals(targetPos) && occluderClearable && cursor.position.distanceTo(bot.entity.position) < targetPos.distanceTo(bot.entity.position) && cursor.position.distanceTo(bot.entity.position) <= 4.4 && !underFeet && (digBlockInner._clears = (digBlockInner._clears || 0) + 1) <= 3) {
       log('[挖掘清障]', fresh.name, targetPos.toString(), '先挖擋路', cursor.name, cursor.position.toString())
-      try { await equipToolForBlock(cursor, opts); busyLooking = true; await bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
+      try { await equipToolForBlock(cursor, opts); busyLooking = true; await withTimeout(bot.lookAt(cursor.position.offset(0.5, 0.5, 0.5)), 900, 'lookAtOccluder'); await withTimeout(bot.dig(cursor, true, 'raycast'), 8000, '清障') } catch (e) { log('[挖掘清障失敗]', e.message, cursor.name, cursor.position.toString(), '換目標不原地重試同一擋路格'); return false } finally { busyLooking = false } // audit2055 P2:mineCoal清障stone(25,66,852)Block not in view連環重試70s零煤,清障失敗直接換目標/站位由上層重選
       await sleep(400); attempt--; continue
     }
     // 審計2125:準星落在相鄰同類方塊(樹幹/石牆y+1,13:21 birch_log連18次、13:28 stone)就改挖準星那格,不空轉失敗
