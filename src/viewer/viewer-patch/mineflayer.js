@@ -29,7 +29,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
     if (bot.inventory) for (const i of bot.inventory.items()) inv[i.name] = (inv[i.name] || 0) + i.count
     const p = bot.entity ? bot.entity.position : { x: 0, y: 0, z: 0 }
     return {
-      health: bot.health, food: bot.food, oxygen: bot.oxygenLevel,
+      health: bot.health, food: bot.food, oxygen: bot.oxygenLevel, inWater: (() => { try { const b = bot.blockAt(bot.entity.position.offset(0, 1.62, 0)); return !!b && (b.name === 'water' || b.name === 'bubble_column') } catch { return false } })(),
       xpLevel: bot.experience ? bot.experience.level : 0,
       xpProgress: bot.experience ? bot.experience.progress : 0,
       pos: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) },

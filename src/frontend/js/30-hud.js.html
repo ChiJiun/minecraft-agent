@@ -69,11 +69,11 @@
         if (airEl) {
           const oxy = oxygen == null ? 20 : Math.max(0, Math.min(20, oxygen))
           if (inWater || oxy < 20) {
-            airEl.style.display = 'flex'; airEl.innerHTML = ''
+            airEl.style.display = 'flex'; airEl.innerHTML = ''; document.body.classList.add('air-visible')
             const full = Math.floor(oxy / 2)
             for (let i = 0; i < full; i++) { const img = document.createElement('img'); img.src = TEX + 'gui/sprites/hud/air.png'; airEl.appendChild(img) }
             if (oxy % 2 === 1) { const img = document.createElement('img'); img.src = TEX + 'gui/sprites/hud/air_bursting.png'; airEl.appendChild(img) }
-          } else { airEl.style.display = 'none'; airEl.innerHTML = '' }
+          } else { airEl.style.display = 'none'; airEl.innerHTML = ''; document.body.classList.remove('air-visible') }
         }
       }
       let lastHeldName = null; let lastOffhandName = null

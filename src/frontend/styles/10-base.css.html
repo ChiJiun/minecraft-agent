@@ -25,9 +25,12 @@
       @keyframes duet-bow { from { transform: translate(0,0) rotate(0); } to { transform: translate(-10vw,-8vh) rotate(-14deg); } }
       @media (min-width: 1100px) { #bottom-hud { transform: translateX(-50%) scale(1.18); transform-origin: bottom center; } }
       #bottom-hud { bottom: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
-      #vitals { display: flex; justify-content: space-between; width: 448px; max-width: 92vw; margin: 0 auto 2px; }
+      #vitals { display: flex; justify-content: space-between; width: 448px; max-width: 92vw; margin: 0 auto 2px; position: relative; }
       #hearts, #food { display: flex; gap: 1px; }
       #hearts img, #food img { width: 20px; height: 20px; image-rendering: pixelated; }
+      /* 氧氣泡泡（原版位置：飢餓條上方靠右，水中才顯示） */
+      #air { position: absolute; right: 0; bottom: 22px; display: flex; gap: 1px; }
+      #air img { width: 20px; height: 20px; image-rendering: pixelated; }
       #xp-wrap { width: 448px; max-width: 92vw; height: 6px; margin: 2px auto; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.35); border-radius: 3px; position: relative; }
       #xp-bar { height: 100%; width: 0%; background: #7ee83a; border-radius: 3px; transition: width .4s; }
       #xp-level { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); color: #7ee83a; font-weight: bold; font-size: 15px; }
@@ -71,6 +74,7 @@
       @media (max-width: 560px) {
         .slot { width: 34px; height: 34px; } .slot img { width: 27px; height: 27px; }
         #vitals, #xp-wrap { width: 330px; } #hearts img, #food img { width: 15px; height: 15px; }
+        #air { bottom: 17px; } #air img { width: 15px; height: 15px; }
         #view-switch { top: 8px; left: 8px; }
         #toggle-view-btn { padding: 6px 10px; font-size: 13px; }
         #view-mode-label { margin-left: 4px; padding: 5px 7px; font-size: 12px; }

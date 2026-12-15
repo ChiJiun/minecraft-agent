@@ -17,6 +17,9 @@
 #dm-bar button.off{opacity:.55}
 #dm-msg{position:fixed;left:50%;transform:translateX(-50%);bottom:140px;z-index:10003;color:#ffd76a;font-size:13px;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}
 @media(max-width:640px){#dm-layer{inset:150px 0 auto 0;height:32vh}.dm-item{font-size:15px}#dm-bar{bottom:112px}#dm-name{width:64px}#dm-msg{bottom:148px}}
+/* 氧氣泡泡顯示時留言欄上移避開泡泡列 */
+#dm-bar{transition:bottom .2s}body.air-visible #dm-bar{bottom:128px}body.air-visible #dm-msg{bottom:164px}
+@media(max-width:640px){body.air-visible #dm-bar{bottom:132px}body.air-visible #dm-msg{bottom:168px}}
 </style>
 <div id="dm-layer"></div><div id="dm-msg"></div>
 <div id="dm-bar">
