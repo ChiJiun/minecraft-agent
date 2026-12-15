@@ -361,7 +361,7 @@ function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; 
 // migrate persisted Chinese labels/reasons in memory.json to English on startup.
 // New goal/log/reason strings are English at the source; this covers history.
 ;(function migrateMemoryToEnglish () {
-  const phrases = [['未達完成增量','below completion increment'],['無增量','no increment'],['耗時','elapsed '],['回地面冶煉鐵','return to surface to smelt iron'],['水中自救上岸','water self-rescue to shore'],['策略死亡重置:換滿血滿飽食(非意外死亡)','strategy death reset: full health/food (not an accidental death)'],['收集小麥種子','collect wheat seeds'],['狩獵','hunt '],['取得食物','for food'],['砍樹','chop wood'],['熔斷啟動','circuit breaker started'],['連續失敗','consecutive failures'],['冷卻','cooldown '],['換備案','switch to fallback'],['原因:','reason:'],['挖路','dig path'],['失敗啟動穿越策略','failed, starting traversal strategy'],['前往','heading to'],['目標距','target distance '],['狩獵放棄','hunt abandoned'],['爬升過高','climbed too high'],['自身','own '],['起始','start '],['封閉庇護所','sealed shelter'],['盔甲穿戴+快捷欄配置+堆疊整理+箱子存取','armor equip + hotbar layout + stack organizing + chest access'],['原木','logs'],['工具與工作台','tools and crafting table'],['鵝卵石','cobblestone'],['熟食身上8+箱子16(狩獵/釣魚/採集/農耕/畜牧/烹飪/存箱)','cooked food carry 8 + chest 16 (hunt/fish/gather/farm/ranch/cook/store)'],['安全過夜','safe night'],['新地形資訊','new terrain info'],['床與重生點','bed and respawn point'],['石工具與床','Stone tools and bed'],['食物自給農場','Food self-sufficiency farm'],['樺木森林樹屋基地','Birch forest treehouse base'],['燈塔瞭望塔','Lighthouse/watchtower'],['礦坑與鐵裝','Mine shaft and iron gear'],['附魔與村民交易','Enchanting and villager trading'],['自動化農場','Automated farm'],['地獄探險','Nether exploration'],['終界龍','Ender Dragon'],['博物館','Museum'],['(空)','(empty)'],['空手','empty-handed'],['熟食不足','not enough cooked food'],['夜晚封閉等待天亮','sealed in at night, waiting for dawn'],['距天亮約','about '],['分鐘',' minutes to dawn'],['失敗','failed'],['成功','success'],['政策取消','policy cancelled']]
+  const phrases = [['未達完成增量','below completion increment'],['無增量','no increment'],['耗時','elapsed '],['回地面冶煉鐵','return to surface to smelt iron'],['水中自救上岸','water self-rescue to shore'],['策略死亡重置:換滿血滿飽食(非意外死亡)','strategy death reset: full health/food (not an accidental death)'],['收集小麥種子','collect wheat seeds'],['狩獵','hunt '],['取得食物','for food'],['砍樹','chop wood'],['熔斷啟動','circuit breaker started'],['連續失敗','consecutive failures'],['冷卻','cooldown '],['換備案','switch to fallback'],['原因:','reason:'],['挖路','dig path'],['失敗啟動穿越策略','failed, starting traversal strategy'],['前往','heading to'],['目標距','target distance '],['狩獵放棄','hunt abandoned'],['爬升過高','climbed too high'],['自身','own '],['起始','start '],['封閉庇護所','sealed shelter'],['盔甲穿戴+快捷欄配置+堆疊整理+箱子存取','armor equip + hotbar layout + stack organizing + chest access'],['原木','logs'],['工具與工作台','tools and crafting table'],['鵝卵石','cobblestone'],['熟食身上8+箱子16(狩獵/釣魚/採集/農耕/畜牧/烹飪/存箱)','cooked food carry 8 + chest 16 (hunt/fish/gather/farm/ranch/cook/store)'],['安全過夜','safe night'],['新地形資訊','new terrain info'],['床與重生點','bed and respawn point'],['石工具與床','Stone tools and bed'],['食物自給農場','Food self-sufficiency farm'],['樺木森林樹屋基地','Birch forest treehouse base'],['燈塔瞭望塔','Lighthouse/watchtower'],['礦坑與鐵裝','Mine shaft and iron gear'],['附魔與村民交易','Enchanting and villager trading'],['自動化農場','Automated farm'],['地獄探險','Nether exploration'],['終界龍','Ender Dragon'],['博物館','Museum'],['(空)','(empty)'],['空手','empty-handed'],['熟食不足','not enough cooked food'],['夜晚封閉等待天亮','sealed in at night, waiting for dawn'],['距天亮約','about '],['分鐘',' minutes to dawn'],['失敗','failed'],['成功','success'],['死亡重生中,依新狀態重新規劃','dead, respawning; replanning from new state'],['座標跳變','coordinate jump '],['格',' blocks'],['整理背包（盔甲/快捷欄/堆疊/箱子）','organize inventory (armor/hotbar/stacks/chest)'],['[夜間] 挖洞封閉','[night] dig in and seal'],['放棄','abandoned'],['已存箱','stored in chest'],['待取回','awaiting retrieval'],['政策取消','policy cancelled']]
   const walk = (v) => {
     if (typeof v === 'string') { let s = v; for (const [zh, en] of phrases) s = s.split(zh).join(en); return s }
     if (Array.isArray(v)) return v.map(walk)
@@ -629,7 +629,7 @@ function buildInfoMemory (now = Date.now()) {
       const pos = bot.entity.position
       const ents = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity).map(e => ({ name: e.name || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] })).sort((a, b) => a.dist - b.dist)
       nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null }
-      tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [] }
+      tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, skill: typeof currentSkill !== 'undefined' ? currentSkill : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [], commit: (typeof taskCommit !== 'undefined' && taskCommit) ? { id: taskCommit.id || null, label: taskCommit.label || null, attempt: taskCommit.attempt || null } : null } // INFO_CACHE_V1
       food = typeof foodReserve === 'function' ? foodReserve() : null
       for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
     }
@@ -647,11 +647,13 @@ function buildInfoMemory (now = Date.now()) {
     water: list(pl.water, 30 * 86400000),
     animals: list(mergeLists(pl.animals, pl.herds), 3600000),
     villages: list(mergeLists(pl.villages, pl.village), 30 * 86400000),
+    beds: list(pl.beds, 30 * 86400000),
+    containers: list(pl.containers, 30 * 86400000),
     dangers: list(mergeLists(pl.dangers, pl.danger), 86400000),
     unreachable: list(pl.unreachable, 900000),
     stock: { chestContents: (typeof allChestContents === 'function' ? allChestContents() : memory.chestContents) || null, chestAt: memory.chestAt || null, chestKnownContents: chests.filter(c => c.contents).length, chestTotal: chests.length },
     counts: {} }
-  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, structuresTotal: _out.structures.length }
+  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length } // INFO_CACHE_V1
   return _out
 }
 function syncInfoMemory (force = false) {
@@ -724,11 +726,19 @@ try {
   bot.on('death', () => touchInfoMemory('death', true))
   bot.on('respawn', () => touchInfoMemory('respawn', true))
   bot.on('message', m => { try { const t = m.toString(); if (/advancement|進度|成就/.test(t)) { _advAt = 0; touchInfoMemory('advancement', true) } } catch {} })
-  const _interestingBlock = /chest|barrel|bed|furnace|smoker|crafting_table|enchanting_table|anvil|brewing_stand|grindstone|smithing_table|stonecutter|cartography_table|fletching_table|loom|lectern|composter|cauldron|bell|_ore|spawner|wheat|carrots|potatoes|beetroots|sugar_cane|melon|pumpkin|hay_block|cocoa|bamboo|bee_nest|beehive|water|lava|mossy_|chiseled_|cracked_|prismarine|sea_lantern|end_portal|nether_portal|respawn_anchor|beacon|conduit|lodestone/
-  bot.on('blockUpdate', (oldB, newB) => { try { const n = (newB && newB.name) || (oldB && oldB.name) || ''; if (_interestingBlock.test(n)) touchInfoMemory('block:' + n) } catch {} })
+  // INFO_EVENT_MUTATION_V1 (2026-12-15 user: info memory must add/remove/update with actions;
+  // breaking a chest/table/bed etc. removes it, placing a new one adds it, immediately)
+  bot.on('blockUpdate', (oldB, newB) => { try {
+    const pt = (newB && newB.position) || (oldB && oldB.position); if (!pt) return
+    const oldName = oldB && oldB.name; const newName = newB && newB.name
+    if (typeof infoBlockCategory !== 'function') return
+    if (!infoBlockCategory(oldName) && !infoBlockCategory(newName)) return
+    if (typeof applyInfoBlockMutation === 'function') applyInfoBlockMutation(oldName, newName, pt)
+    touchInfoMemory('block-mutation:' + (oldName || '?') + '->' + (newName || '?'), true)
+  } catch {} })
   const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || e.name === 'villager') } catch { return false } }
-  bot.on('entitySpawn', e => { if (_nearEnt(e)) touchInfoMemory('entity:' + e.name) })
-  bot.on('entityGone', e => { if (_nearEnt(e)) touchInfoMemory('entity-gone:' + e.name) })
+  bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : 'animals'), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
+  bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
 function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
 
@@ -860,6 +870,11 @@ function ironReady () { return true } // NO_THRESHOLD:挖鐵資格門刪除
 // 缺口:開箱只寫單一 memory.chestContents,places.chests 內容不更新(5箱3箱未知),
 // chestCount 只算單箱(其他箱熟食/煤/火把全當0),findBaseChest 只去最近認領箱不依內容選箱。
 // 修:每箱內容逐箱記錄+合併所有來源+庫存跨箱加總+依需求內容/距離/新鮮度評分選取回箱。
+// INFO_CACHE_V1 (2026-12-15 user: everything that should be written goes into info memory; it is the cache/temp store)
+// Local-only info-backfill.json (never in repo) merges historically leaked chest contents
+// recovered from logs, with old timestamps so any newer real opening wins.
+let _infoBackfill = null; let _infoBackfillMtime = 0
+function infoBackfill () { try { const f = path.join(__dirname, 'info-backfill.json'); const mt = fs.statSync(f).mtimeMs; if (!_infoBackfill || mt !== _infoBackfillMtime) { _infoBackfill = JSON.parse(fs.readFileSync(f, 'utf8')); _infoBackfillMtime = mt } } catch { if (!_infoBackfill) _infoBackfill = {} } return _infoBackfill } // INFO_CACHE_V1 reload on change
 function chestEntriesMerged () {
   const map = new Map()
   const add = (pos, contents, at, extra = {}) => {
@@ -876,12 +891,13 @@ function chestEntriesMerged () {
   const rc = memory.respawnChest || (memory.places && memory.places.respawnChest)
   if (rc) add(rc, memory.respawnChestContents || null, memory.respawnChestAt, { respawnChest: true })
   const sd = memory.strategyDeath
-  if (sd && sd.deposited && !sd.retrievedAt && sd.contents) {
+  if (sd && sd.deposited && sd.contents) { // INFO_CACHE_V1: keep as stale cache even after retrieval; newer openings win by timestamp
     const targets = (Array.isArray(sd.chests) && sd.chests.length ? sd.chests : (sd.chest ? [sd.chest] : []))
     if (targets.length === 1) add(targets[0], sd.contents, sd.at, { strategyDeposit: true })
     else targets.forEach(t => add(t, null, sd.at, { strategyDeposit: true }))
   }
-  return [...map.values()]
+  for (const c of ((typeof infoBackfill === 'function' ? infoBackfill() : {}).chests || [])) add(c, c.contents || null, c.contentsAt || c.seenAt, { backfill: true })
+  return [...map.values()].filter(c => !c.removedAt)
 }
 function allChestContents () {
   const out = {}
@@ -900,9 +916,21 @@ function recordChestContents (pos, contents) {
   }
   let e = memory.places.chests.find(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)
   if (!e) { e = { x: pos.x, y: pos.y, z: pos.z }; memory.places.chests.push(e) }
-  e.contents = contents || {}; e.contentsAt = now; e.seenAt = now; e.stale = false
+  e.contents = contents || {}; e.contentsAt = now; e.seenAt = now; e.stale = false; delete e.removedAt
   memory.chest = { x: pos.x, y: pos.y, z: pos.z }; memory.chestContents = contents || {}; memory.chestAt = new Date(now).toISOString()
   saveMemory(); try { touchInfoMemory('chest-contents') } catch {}
+}
+function recordChestSeen (pos) { // INFO_CACHE_V1: seeing a chest caches its position even before opening
+  if (!pos || !Number.isFinite(pos.x)) return
+  memory.places = memory.places || {}; memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
+  let e = memory.places.chests.find(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)
+  if (!e) { e = { x: pos.x, y: pos.y, z: pos.z }; memory.places.chests.push(e) }
+  e.seenAt = Date.now(); e.stale = false; delete e.removedAt
+  try { touchInfoMemory('chest-seen') } catch {}
+}
+function recordChestRemoved (pos) { // INFO_CACHE_V1: emptied+reclaimed chest must not stay as phantom stock
+  const e = ((memory.places && memory.places.chests) || []).find(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)
+  if (e) { e.contents = {}; e.contentsAt = Date.now(); e.removedAt = Date.now(); e.stale = true; saveMemory(); try { touchInfoMemory('chest-removed', true) } catch {} }
 }
 function chestRetrieveDecision (chests, needs, fromPos) {
   const scored = (chests || []).map(c => {
@@ -3864,18 +3892,139 @@ function recordPlaceMemory (kind, what, pos) {
     saveMemory(); try { touchInfoMemory('place:' + kind + ':' + what) } catch {} // INFO_EVENT_V1 資源/動物/危險發現即更新
   } catch {}
 }
+
+// INFO_EVENT_MUTATION_V1: event-driven add/remove/update of basic cached facts.
+// blockUpdate covers placing/breaking by the bot or anyone in loaded chunks:
+// old interesting block -> removed from every place list + anchors cleared;
+// new interesting block -> recorded in its category (+ chest seen) at once.
+function infoBlockCategory (name) {
+  if (!name || name === 'air' || name === 'cave_air' || name === 'void_air') return null
+  if (/^(chest|trapped_chest|barrel|ender_chest|hopper|dispenser|dropper)$/.test(name) || /shulker_box$/.test(name)) return 'containers'
+  if (/_bed$/.test(name)) return 'beds'
+  if (/^(crafting_table|furnace|blast_furnace|smoker|enchanting_table|anvil|chipped_anvil|damaged_anvil|brewing_stand|grindstone|smithing_table|stonecutter|cartography_table|fletching_table|loom|lectern|composter|cauldron|water_cauldron|lava_cauldron|powder_snow_cauldron|bell)$/.test(name)) return 'workstations'
+  if (/^(wheat|carrots|potatoes|beetroots|sweet_berry_bush|sugar_cane|melon|pumpkin|hay_block|cocoa|bamboo|kelp|kelp_plant|nether_wart|glow_berries|cave_vines|cave_vines_plant)$/.test(name)) return 'crops'
+  if (name === 'water' || name === 'lava') return 'water'
+  if (/_ore$/.test(name) || /_log$/.test(name) || /^(sand|red_sand|clay|gravel|obsidian|crying_obsidian|farmland|torch|wall_torch|soul_torch|soul_wall_torch|lantern|soul_lantern|ladder|bee_nest|beehive|amethyst_cluster|budding_amethyst|glowstone|magma_block|soul_sand|soul_soil|basalt|blackstone|end_stone|purpur_block|chorus_plant|chorus_flower|netherite_block|diamond_block|iron_block|gold_block|emerald_block|coal_block|redstone_block|lapis_block|copper_block)$/.test(name) || /_door$/.test(name)) return 'resources'
+  if (/^(spawner|mossy_cobblestone|mossy_stone_bricks|chiseled_stone_bricks|cracked_stone_bricks|infested_stone_bricks|prismarine|prismarine_bricks|dark_prismarine|sea_lantern|end_portal_frame|nether_portal|respawn_anchor|beacon|conduit|lodestone|dragon_egg|sculk_shrieker|sculk_catalyst|reinforced_deepslate|chiseled_sandstone|cut_sandstone|smooth_sandstone|chiseled_red_sandstone|terracotta|cobweb|rail|powered_rail|detector_rail|activator_rail)$/.test(name) || /glazed_terracotta$/.test(name)) return 'structures'
+  return null
+}
+function _infoPosEq (a, x, y, z) { return !!a && Math.floor(a.x) === x && Math.floor(a.y) === y && Math.floor(a.z) === z }
+function forgetPlaceMemory (name, pos) {
+  let removed = 0
+  try {
+    const x = Math.floor(pos.x); const y = Math.floor(pos.y); const z = Math.floor(pos.z)
+    memory.places = memory.places || {}
+    for (const [kind, list] of Object.entries(memory.places)) {
+      if (!Array.isArray(list)) continue
+      const before = list.length
+      memory.places[kind] = list.filter(e => {
+        if (!e) return false
+        const ex = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const ey = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : null); const ez = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null)
+        const samePos = Math.floor(ex) === x && Math.floor(ey) === y && Math.floor(ez) === z
+        const sameName = !name || e.name === name || e.what === name || (typeof e.what === 'string' && e.what.startsWith(name + ':'))
+        return !(samePos && sameName)
+      })
+      removed += before - memory.places[kind].length
+    }
+    // anchors pointing at the removed block must not stay as phantom facts
+    if (/^(chest|trapped_chest|barrel)$/.test(name || '')) {
+      if (typeof recordChestRemoved === 'function') recordChestRemoved({ x, y, z })
+      if (_infoPosEq(memory.chest, x, y, z)) { memory.chest = null; memory.chestContents = null; memory.chestAt = null }
+      if (_infoPosEq(memory.respawnChest, x, y, z)) { memory.respawnChest = null; memory.respawnChestContents = null; memory.respawnChestAt = null }
+      if (_infoPosEq(memory.places.respawnChest, x, y, z)) memory.places.respawnChest = null
+      const sd = memory.strategyDeath
+      if (sd && _infoPosEq(sd.chest, x, y, z)) { sd.chest = null; sd.contents = null }
+    }
+    if (/_bed$/.test(name || '')) {
+      if (_infoPosEq(memory.bed, x, y, z)) memory.bed = null
+      if (_infoPosEq(memory.places.bed, x, y, z)) memory.places.bed = null
+    }
+    if (name === 'crafting_table') {
+      if (_infoPosEq(memory.tableHome, x, y, z)) delete memory.tableHome
+      if (_infoPosEq(memory.tempCraftingTable, x, y, z)) delete memory.tempCraftingTable
+    }
+    if (name === 'farmland' && _infoPosEq(memory.farm, x, y, z)) memory.farm = null
+    if (removed) { saveMemory(); try { touchInfoMemory('place-removed:' + name, true) } catch {} }
+  } catch {}
+  return removed
+}
+function forgetPlaceMemoryNear (name, pos, radius = 3) {
+  let removed = 0
+  try {
+    memory.places = memory.places || {}
+    for (const kind of ['animals', 'herds', 'dangers', 'danger', 'villages', 'village']) {
+      const list = memory.places[kind]; if (!Array.isArray(list)) continue
+      const before = list.length
+      memory.places[kind] = list.filter(e => {
+        if (!e || (e.name !== name && e.what !== name)) return true
+        const ex = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const ey = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const ez = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null)
+        return Math.hypot(ex - pos.x, ey - pos.y, ez - pos.z) > radius
+      })
+      removed += before - memory.places[kind].length
+    }
+    if (removed) { saveMemory(); try { touchInfoMemory('entity-removed:' + name, true) } catch {} }
+  } catch {}
+  return removed
+}
+function applyInfoBlockMutation (oldName, newName, pos) {
+  const result = { removed: 0, added: null }
+  try {
+    if (oldName && oldName !== newName && infoBlockCategory(oldName)) result.removed = forgetPlaceMemory(oldName, pos)
+    const cat = infoBlockCategory(newName)
+    if (cat && newName !== oldName) {
+      recordPlaceMemory(cat, newName, pos)
+      if (newName === 'lava') recordPlaceMemory('dangers', 'lava', pos)
+      if (/^(chest|trapped_chest|barrel)$/.test(newName) && typeof recordChestSeen === 'function') recordChestSeen({ x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) })
+      result.added = cat + ':' + newName
+    } else if (cat && newName === oldName) {
+      recordPlaceMemory(cat, newName, pos) // state change (crop growth, furnace lit): refresh freshness
+      result.added = cat + ':' + newName
+    }
+  } catch {}
+  return result
+}
+function pruneInfoPlacesNearby () {
+  // INFO_EVENT_MUTATION_V1: scan-time correction for changes blockUpdate missed
+  // (chunk reload, explosion, other player): nearby cached block facts that no
+  // longer match the world are removed; far/unloaded facts are left untouched.
+  let removed = 0
+  try {
+    if (!bot.entity) return 0
+    const p = bot.entity.position
+    for (const kind of ['workstations', 'containers', 'beds', 'resources', 'gathered', 'crops', 'water', 'structures', 'salvage']) {
+      const list = (memory.places || {})[kind]; if (!Array.isArray(list)) continue
+      for (const e of [...list]) {
+        const name = e && (e.name || e.what); if (!name || !infoBlockCategory(name)) continue
+        const ex = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const ey = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const ez = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null)
+        if (!Number.isFinite(+ex) || Math.hypot(ex - p.x, ey - p.y, ez - p.z) > 32) continue
+        const b = bot.blockAt({ x: Math.floor(ex), y: Math.floor(ey), z: Math.floor(ez) })
+        if (b && b.name !== name) removed += forgetPlaceMemory(name, { x: ex, y: ey, z: ez })
+      }
+    }
+    for (const c of [...(((memory.places || {}).chests) || [])]) {
+      if (!c || c.removedAt || Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) > 32) continue
+      const b = bot.blockAt({ x: c.x, y: c.y, z: c.z })
+      if (b && !/^(chest|trapped_chest|barrel)$/.test(b.name)) { if (typeof recordChestRemoved === 'function') recordChestRemoved(c); removed += forgetPlaceMemory(null, c) + 1 }
+    }
+  } catch {}
+  return removed
+}
 // INFO_RESOURCES_V1 (2026-12-15 使用者:資訊記憶會包含工作台熔爐附魔台村莊神殿遺跡等各種資源?)
 // 定期掃描半徑32:工作站/結構線索/礦物/作物/水源/動物/村民,動態寫入 memory.places -> info-memory.json。
 // 結構是線索推定(苔石/雕紋磚/海晶石/刷怪籠/傳送門/村民+鐘床工作站群聚),不是伺服器結構清單,agent 依新鮮度判斷。
 const INFO_WORKSTATIONS = ['crafting_table','furnace','blast_furnace','smoker','enchanting_table','anvil','chipped_anvil','damaged_anvil','brewing_stand','grindstone','smithing_table','stonecutter','cartography_table','fletching_table','loom','lectern','composter','cauldron','bell']
 const INFO_STRUCTURE_HINTS = ['spawner','mossy_cobblestone','mossy_stone_bricks','chiseled_stone_bricks','cracked_stone_bricks','infested_stone_bricks','prismarine','prismarine_bricks','dark_prismarine','sea_lantern','end_portal_frame','nether_portal','respawn_anchor','beacon','conduit','lodestone','dragon_egg','sculk_shrieker','sculk_catalyst','reinforced_deepslate','chiseled_sandstone','cut_sandstone','smooth_sandstone','chiseled_red_sandstone','terracotta','glazed_terracotta','cobweb','rail','powered_rail','detector_rail','activator_rail']
+const INFO_CONTAINERS = ['chest','trapped_chest','barrel','ender_chest','shulker_box','white_shulker_box','orange_shulker_box','magenta_shulker_box','light_blue_shulker_box','yellow_shulker_box','lime_shulker_box','pink_shulker_box','gray_shulker_box','light_gray_shulker_box','cyan_shulker_box','purple_shulker_box','blue_shulker_box','brown_shulker_box','green_shulker_box','red_shulker_box','black_shulker_box','hopper','dispenser','dropper']
+const INFO_BEDS = ['white_bed','orange_bed','magenta_bed','light_blue_bed','yellow_bed','lime_bed','pink_bed','gray_bed','light_gray_bed','cyan_bed','purple_bed','blue_bed','brown_bed','green_bed','red_bed','black_bed']
+const INFO_RESOURCE_BLOCKS = ['oak_log','birch_log','spruce_log','jungle_log','acacia_log','dark_oak_log','mangrove_log','cherry_log','sand','red_sand','clay','gravel','obsidian','crying_obsidian','farmland','torch','wall_torch','lantern','soul_lantern','ladder','oak_door','iron_door','netherite_block','diamond_block','iron_block','gold_block','emerald_block','coal_block','redstone_block','lapis_block','copper_block','amethyst_cluster','budding_amethyst','glowstone','magma_block','soul_sand','soul_soil','basalt','blackstone','end_stone','purpur_block','chorus_plant','chorus_flower']
 const INFO_CROPS_SCAN = ['wheat','carrots','potatoes','beetroots','sweet_berry_bush','sugar_cane','melon','pumpkin','hay_block','cocoa','bamboo','kelp','nether_wart','glow_berries']
 let _infoScanAt = 0
 function scanInfoResources () {
   try {
     if (!bot.entity || bot.health <= 0 || Date.now() - _infoScanAt < 20000) return
     _infoScanAt = Date.now()
-    const names = [...INFO_WORKSTATIONS, ...INFO_STRUCTURE_HINTS, ...INFO_CROPS_SCAN, ...Object.keys(OPP_ORES), 'water', 'lava', 'bee_nest', 'beehive']
+    try { pruneInfoPlacesNearby() } catch {} // INFO_EVENT_MUTATION_V1
+    const names = [...INFO_WORKSTATIONS, ...INFO_STRUCTURE_HINTS, ...INFO_CROPS_SCAN, ...INFO_CONTAINERS, ...INFO_BEDS, ...INFO_RESOURCE_BLOCKS, ...Object.keys(OPP_ORES), 'water', 'lava', 'bee_nest', 'beehive'] // INFO_CACHE_V1
     const ids = names.map(n => bot.registry.blocksByName[n] && bot.registry.blocksByName[n].id).filter(v => v != null)
     const pts = bot.findBlocks({ matching: ids, maxDistance: 32, count: 160 }) || []
     const perName = {}
@@ -3884,7 +4033,10 @@ function scanInfoResources () {
       const b = bot.blockAt(pt); if (!b) continue
       perName[b.name] = (perName[b.name] || 0) + 1
       if (perName[b.name] > 4 && !INFO_WORKSTATIONS.includes(b.name)) continue // 同類只記最近幾點,避免水/作物洗版
-      if (INFO_WORKSTATIONS.includes(b.name)) { recordPlaceMemory('workstations', b.name, pt); if (['bell','lectern','composter','fletching_table','cartography_table','grindstone'].includes(b.name)) { villageSignals++; villagePt = pt } }
+      if (INFO_CONTAINERS.includes(b.name)) { recordPlaceMemory('containers', b.name, pt); if (['chest','trapped_chest','barrel'].includes(b.name) && typeof recordChestSeen === 'function') recordChestSeen(pt) }
+      else if (INFO_BEDS.includes(b.name)) recordPlaceMemory('beds', b.name, pt)
+      else if (INFO_RESOURCE_BLOCKS.includes(b.name)) recordPlaceMemory('resources', b.name, pt)
+      else if (INFO_WORKSTATIONS.includes(b.name)) { recordPlaceMemory('workstations', b.name, pt); if (['bell','lectern','composter','fletching_table','cartography_table','grindstone'].includes(b.name)) { villageSignals++; villagePt = pt } }
       else if (INFO_STRUCTURE_HINTS.includes(b.name)) recordPlaceMemory('structures', b.name, pt)
       else if (INFO_CROPS_SCAN.includes(b.name)) recordPlaceMemory('crops', b.name, pt)
       else if (b.name === 'water' || b.name === 'lava') { recordPlaceMemory('water', b.name, pt); if (b.name === 'lava') recordPlaceMemory('dangers', 'lava', pt) }
@@ -3897,6 +4049,8 @@ function scanInfoResources () {
       if (ANIMALS.includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
       else if (e.name === 'villager') { recordPlaceMemory('villages', 'villager', e.position); villageSignals += 2; villagePt = e.position }
       else if (e.name === 'iron_golem' || e.name === 'wandering_trader') recordPlaceMemory('structures', e.name, e.position)
+      else if (typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)) recordPlaceMemory('dangers', e.name, e.position) // INFO_CACHE_V1 hostile sightings are danger cache
+      else if (['wolf','cat','horse','donkey','mule','llama','fox','bee','turtle','axolotl','frog','goat','panda','polar_bear','dolphin','squid','glow_squid','bat','parrot','ocelot'].includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
     }
     if (villageSignals >= 3 && villagePt) recordPlaceMemory('villages', 'village-signal', villagePt)
   } catch {}
@@ -3924,12 +4078,13 @@ async function salvageLootContainer (pt, name) { // SALVAGE_V2:路邊箱子/木�
       await sleep(80)
     }
     emptyAfter = chest.containerItems().length === 0
+    try { const ci2 = chest.containerItems(); recordChestContents(pt, Object.fromEntries([...new Set(ci2.map(i => i.name))].map(n => [n, ci2.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)]))) } catch {} // INFO_CACHE_V1 roadside chest contents were the leak
     recordPlaceMemory('salvage', name + (emptyAfter ? ':empty' : ':loot'), pt)
     try { chest.close() } catch {}
   } catch (e) { log('[opportunistic recovery] failed to open chest', name, e.message); return false }
   if (emptyAfter && count(name) === 0) { // 空箱回收帶走,之後存物資不用再合
     const ok = await digBlock(bot.blockAt(pt), ['iron_axe','stone_axe','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe'])
-    if (ok) { await collectDrops(8); log('[opportunistic recovery] recovering empty chest to take along', name, count(name)) }
+    if (ok) { recordChestRemoved(pt); await collectDrops(8); log('[opportunistic recovery] recovering empty chest to take along', name, count(name)) } // INFO_CACHE_V1
     return ok || took > 0
   }
   return took > 0
