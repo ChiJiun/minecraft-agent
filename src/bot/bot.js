@@ -435,7 +435,7 @@ let _memBakAt = 0
 let _saveMemTimer = null
 function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;原子 tmp+rename
   if (_saveMemTimer) return
-  _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow() }, 500)
+  _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow(); try { syncInfoMemory() } catch {} }, 500) // INFO_MEMORY_V1
 }
 function _saveMemoryNow () {
   // ATOMIC_WRITE_V1: one write in flight, latest content wins, unique tmp per write (two saves used to share MEMORY_FILE.tmp-pid)
@@ -443,6 +443,76 @@ function _saveMemoryNow () {
     if (!err && Date.now() - _memBakAt > 60000) { _memBakAt = Date.now(); fs.copyFile(MEMORY_FILE, MEMORY_FILE + '.bak', () => {}) }
   } })
 }
+// INFO_MEMORY_V1 (2026-12-15 使用者:除了遊戲經驗記憶,多一個資訊記憶檔案專門寫資源/座標,動態更新)
+// memory.json=經驗(任務成敗/教訓/技能);info-memory.json=資訊(座標/箱子內容/資源點/動物/村莊/庫存),
+// 由 memory.places+錨點欄位動態衍生,saveMemory 時節流同步,原子寫入+.bak,失效標記/過期清理。
+// planner 引用:state.infoMemory 摘要 + situation-brief 已知資訊行;agent 引用:infoMemory() 查詢。
+const INFO_FILE = path.join(__dirname, 'info-memory.json')
+let _infoMem = null; let _infoMemAt = 0; let _infoBakAt = 0
+try { _infoMem = JSON.parse(fs.readFileSync(INFO_FILE, 'utf8')) } catch { try { _infoMem = JSON.parse(fs.readFileSync(INFO_FILE + '.bak', 'utf8')) } catch {} }
+function _infoAnchor (v) { return v && Number.isFinite(+v.x) ? { x: Math.round(+v.x), y: Math.round(+v.y ?? 0), z: Math.round(+v.z), seenAt: v.seenAt || null, stale: !!v.stale, source: v.source || null } : null }
+function buildInfoMemory (now = Date.now()) {
+  const pl = memory.places || {}
+  const anchors = {}
+  for (const [k, v] of Object.entries({ home: pl.home || memory.base, base: memory.base, starterBase: memory.starterBase && memory.starterBase.site, bed: pl.bed || memory.bed, farm: pl.farm || memory.farm, animalPen: pl.animalPen || memory.animalPen, village: pl.village || memory.village, mineEntrance: pl.mineEntrance || memory.mineEntrance, shelter: pl.shelter || memory.shelter, spawn: pl.spawn, respawn: pl.respawn || memory.lastRespawnPos, death: pl.death || memory.lastDeath, respawnChest: pl.respawnChest || memory.respawnChest, tableHome: memory.tableHome, chest: memory.chest })) { const a = _infoAnchor(v); if (a) anchors[k] = a }
+  const chests = []
+  const seenChest = new Set()
+  for (const c of [...(Array.isArray(pl.chests) ? pl.chests : []), ...(memory.chest ? [{ ...memory.chest, contents: memory.chestContents || null, seenAt: memory.chestAt ? Date.parse(memory.chestAt) : null }] : [])]) {
+    const a = _infoAnchor(c); if (!a) continue; const key = a.x + ',' + a.y + ',' + a.z; if (seenChest.has(key)) continue; seenChest.add(key)
+    const contents = c.contents || null
+    chests.push({ ...a, contents, contentsStale: !contents || !a.seenAt || now - a.seenAt > 86400000 })
+  }
+  const list = (arr, ttl) => (Array.isArray(arr) ? arr : []).filter(e => e && Number.isFinite(+e.x)).map(e => ({ kind: e.kind || e.name || e.what || null, name: e.name || e.kind || null, x: Math.round(+e.x), y: Math.round(+e.y ?? 0), z: Math.round(+e.z), count: e.count ?? null, seenAt: e.seenAt || e.at || null, stale: !!e.stale || (!!e.seenAt && now - e.seenAt > ttl) })).filter(e => !e.seenAt || now - e.seenAt <= ttl * 2).slice(0, 200)
+  // INFO_MEMORY_V2:知道自己有什麼/東西在哪/各種遊戲資訊,隨遊戲動態調整
+  let self = null; let inventory = {}; let equipment = {}; let progress = null; let world = null
+  try {
+    if (typeof bot !== 'undefined' && bot.entity) {
+      const pos = bot.entity.position
+      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null }
+      for (const i of inv()) inventory[i.name] = (inventory[i.name] || 0) + i.count
+      const slot = idx => { const i = bot.inventory.slots[idx]; return i ? { name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null } : null }
+      equipment = { head: slot(5), torso: slot(6), legs: slot(7), feet: slot(8), mainHand: slot(bot.inventory.selectedItem ? 36 + bot.quickBarSlot : 36), offHand: slot(45), tools: inv().filter(i => /_(pickaxe|axe|sword|shovel|hoe)$/.test(i.name) || i.name === 'shield' || i.name === 'bow').map(i => ({ name: i.name, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null })) }
+      world = { day: bot.time ? Math.floor(bot.time.age / 24000) + 1 : null, timeOfDay: bot.time ? bot.time.timeOfDay : null, isNight: typeof isNight === 'function' ? isNight() : null, raining: !!bot.isRaining, thunder: !!bot.thunderState, biome: (() => { try { const b = bot.blockAt(pos); return b && b.biome ? (b.biome.name || null) : null } catch { return null } })() }
+    }
+    const adv = typeof readAdvancements === 'function' ? readAdvancements() : null
+    progress = { advancements: adv ? { done: adv.doneCount, total: adv.total } : null, deaths: memory.metrics ? memory.metrics.deaths || 0 : 0, strategyDeaths: memory.metrics ? memory.metrics.strategyDeaths || 0 : 0, starterBase: memory.starterBase ? { stage: memory.starterBase.stage || null, done: !!memory.starterBase.done, checklist: memory.starterBase.checklist || null } : null, milestones: { bed: !!memory.bed, farm: !!memory.farm, animalPen: !!memory.animalPen } }
+  } catch {}
+  // INFO_MEMORY_V3 schema 設計(我自行分類):self自己狀態/inventory背包/equipment裝備耐久/progress進度成就/
+  // world時間天氣生物群系/anchors地點錨點/chests箱子內容/resources資源點/animals動物群/villages村莊/
+  // dangers危險點/unreachable不可達/stock庫存總量/nearby周邊即時/tasks當前任務/food食物儲備
+  let nearby = null; let tasks = null; let food = null
+  try {
+    if (typeof bot !== 'undefined' && bot.entity) {
+      const pos = bot.entity.position
+      const ents = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity).map(e => ({ name: e.name || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] })).sort((a, b) => a.dist - b.dist)
+      nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null }
+      tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [] }
+      food = typeof foodReserve === 'function' ? foodReserve() : null
+      for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
+    }
+  } catch {}
+  return { version: 3, kind: 'info-memory', updatedAt: new Date(now).toISOString(),
+    _schema: { self: '位置/血量/飽食/氧氣/經驗/手持/維度/目標', inventory: '背包物品總量', equipment: '盔甲主副手工具耐久', progress: '成就/死亡/基地階段/里程碑', world: '天數/時間/晝夜/天氣/生物群系', anchors: '家基地床農場礦洞庇護重生死亡箱子座標+距離', chests: '箱子座標內容新鮮度', resources: '礦物樹木作物等資源點(7天失效)', animals: '動物群位置(1小時失效)', villages: '村莊位置', dangers: '危險點(1天失效)', unreachable: '不可達點(15分鐘失效)', stock: '箱子庫存總量', nearby: '周邊敵對動物方塊即時快照', tasks: '當前目標與佇列', food: '食物儲備' },
+    nearby, tasks, food,
+    note: '資訊記憶:自己有什麼(背包/裝備耐久)、東西在哪(錨點/箱子內容/資源動物危險)、進度成就、位置、時間天氣,動態更新;經驗記憶在 memory.json。stale=可能失效,引用前 agent 自行判斷。',
+    self, inventory, equipment, progress, world,
+    anchors, chests,
+    resources: list(pl.resources, 7 * 86400000),
+    animals: list(pl.animals, 3600000),
+    villages: list(pl.villages, 30 * 86400000),
+    dangers: list(pl.dangers, 86400000),
+    unreachable: list(pl.unreachable, 900000),
+    stock: { chestContents: memory.chestContents || null, chestAt: memory.chestAt || null },
+    counts: { anchors: Object.keys(anchors).length, chests: chests.length, resources: list(pl.resources, 7 * 86400000).length, animals: list(pl.animals, 3600000).length } }
+}
+function syncInfoMemory (force = false) {
+  const now = Date.now(); if (!force && now - _infoMemAt < 5000) return _infoMem
+  _infoMemAt = now
+  try { _infoMem = buildInfoMemory(now); writeAtomic(INFO_FILE, () => JSON.stringify(_infoMem, null, 2), { onDone: err => { if (!err && now - _infoBakAt > 60000) { _infoBakAt = now; fs.copyFile(INFO_FILE, INFO_FILE + '.bak', () => {}) } } }) } catch {}
+  return _infoMem
+}
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); return { updatedAt: i.updatedAt, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')) } }
+
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
 function readDeathsFloor () { try { const d = JSON.parse(fs.readFileSync(DEATHS_FLOOR_FILE, 'utf8')); return typeof d.deaths === 'number' ? d.deaths : 0 } catch { return 0 } }
@@ -2302,7 +2372,7 @@ const WORLD_QUERIES = {
 }
 function runWorldQueries () { const out = {}; for (const [k, fn] of Object.entries(WORLD_QUERIES)) { try { out[k] = fn() } catch (e) { out[k] = { error: String(e.message || e) } } } return out }
 let _snapshotBusy = false, _snapshotLastAt = 0
-function writeStateSnapshot () {
+function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMORY_V2 隨狀態快照動態更新
   const _snapT0 = Date.now()
   if (_snapshotBusy || _snapT0 - _snapshotLastAt < 4000) return // NO_BLOCK_V1 throttle: events+interval stacked snapshots
   _snapshotBusy = true; _snapshotLastAt = _snapT0
@@ -2321,7 +2391,7 @@ function writeStateSnapshot () {
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -2342,7 +2412,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, deathCost: deathCost(), nightTradeoff: nightTradeoff(), boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, stateChange: memory.lastStateChange || null, respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), reserveStock: (typeof reserveStock === 'function' ? reserveStock() : null), places: memory.places || null, // BOLD_PROGRESS_V1 STATE_CHANGE_RESET_V1 RESPAWN_CHEST_V1 RESERVE_STOCK_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, deathCost: deathCost(), nightTradeoff: nightTradeoff(), boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, stateChange: memory.lastStateChange || null, respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), reserveStock: (typeof reserveStock === 'function' ? reserveStock() : null), places: memory.places || null, infoMemory: (typeof infoMemorySummary === 'function' ? infoMemorySummary() : null), // INFO_MEMORY_V1 BOLD_PROGRESS_V1 STATE_CHANGE_RESET_V1 RESPAWN_CHEST_V1 RESERVE_STOCK_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
