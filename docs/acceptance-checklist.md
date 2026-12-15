@@ -5,7 +5,7 @@
 ## Fresh clone
 
 - [ ] `git clone https://github.com/ChiJiun/minecraft-agent.git` 成功，分支定位正確：`main` 外部整合版、`self-built` 自建完整版。
-- [ ] `bash scripts/bootstrap-check.sh --test` 通過。
+- [ ] `bash scripts/bootstrap-check.sh --test` 通過（Muse 主機不需 Java；遊戲 VM 用 `BOOTSTRAP_ROLE=game bash scripts/bootstrap-check.sh --test` 強制檢查 Java ≥21）。
 - [ ] `.env` 由 `.env.example` 建立，值是自己的設定；repo diff 無 token、密碼、session、世界存檔或真實主機資訊。
 - [ ] Node.js、Java、Paper 1.21.4 與依賴版本符合文件；外部程式碼授權已讀 `THIRD_PARTY_NOTICES.md`。
 
