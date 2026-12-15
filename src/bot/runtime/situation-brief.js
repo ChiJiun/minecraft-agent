@@ -11,7 +11,7 @@
 // text is never copied into it, so it cannot carry prompt injection.
 'use strict'
 
-function fmtPos (p) { return p ? `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}` : '?' }
+function fmtPos (p) { const a = Array.isArray(p) ? p : p ? [p.x, p.y, p.z] : null; return a && a.every(v => Number.isFinite(+v)) ? a.map(v => Math.round(+v)).join(',') : '?' } // PLACES_MEMORY_V1 fix NaN
 function safe (s, n = 60) { return String(s ?? '').replace(/[\r\n<>`]/g, ' ').slice(0, n) }
 
 // input: {

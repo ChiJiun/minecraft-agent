@@ -433,6 +433,31 @@ function awarenessFacts (task) { // live facts for rulebook + feasibility (undef
 }
 let _memBakAt = 0
 let _saveMemTimer = null
+
+// PLACES_MEMORY_V1: unified place memory synced from legacy fields + nearby scan; state.places + brief.
+const _places = require('./runtime/places')
+function syncPlaces () {
+  try {
+    if (!memory.places || memory.places.version !== 'PLACES_MEMORY_V1') memory.places = { ..._places.empty(), ...(memory.places || {}) }
+    const pl = memory.places; const now = Date.now()
+    const legacy = [['home', memory.base || (memory.starterBase && memory.starterBase.site)], ['bed', memory.bed], ['farm', memory.farm], ['animalPen', memory.animalPen], ['village', memory.village], ['shelter', memory.shelter], ['spawn', memory.lastRespawnPos], ['mineEntrance', memory.mineEntrance]]
+    for (const [k, v] of legacy) if (v && (!pl[k] || _places.dist(pl[k], v) > 2)) _places.record(pl, k, v, {}, now)
+    if (memory.chest) _places.record(pl, 'chest', memory.chest, { contents: memory.chestContents || null, contentsAt: memory.chestAt ? Date.parse(memory.chestAt) : null }, now)
+    if (memory.lastDeath && memory.lastDeath.pos) _places.record(pl, 'death', memory.lastDeath.pos, { goal: memory.lastDeath.goal || null }, Date.parse(memory.lastDeath.at) || now)
+    if (bot.entity && now - (globalThis.__placesScanAt || 0) > 30000) {
+      globalThis.__placesScanAt = now
+      const nb = nearbyBlocksCached()
+      for (const [name, kind] of [['chest', 'chest'], ['iron_ore', 'resource'], ['coal_ore', 'resource']]) for (const pos of (nb[name] || [])) _places.record(pl, kind, pos, kind === 'resource' ? { name } : {}, now)
+      try { for (const b of bot.findBlocks({ matching: b => b && (b.name.endsWith('_bed') || b.name === 'farmland'), maxDistance: 24, count: 4 })) _places.record(pl, b.name === 'farmland' ? 'farm' : 'bed', b, {}, now) } catch {}
+      if (bot.entity.position.y < 55 && !pl.mineEntrance) _places.record(pl, 'mineEntrance', bot.entity.position, { note: 'underground-entry' }, now)
+      _places.validate(pl, bot.entity.position, (x, y, z) => bot.blockAt(new Vec3(x, y, z)), now)
+      _places.prune(pl, now); saveMemory()
+    }
+    return pl
+  } catch (e) { log('[地點記憶] 同步失敗', e.message); return memory.places || null }
+}
+function placesSummary () { const pl = syncPlaces(); return pl ? { places: pl, lines: _places.summary(pl, bot.entity && bot.entity.position), nearestHome: _places.nearest(pl, ['home', 'bed'], bot.entity && bot.entity.position) || _places.nearest(pl, ['shelter'], bot.entity && bot.entity.position), nearestChest: _places.nearest(pl, ['chests'], bot.entity && bot.entity.position) } : null }
+
 function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;原子 tmp+rename
   if (_saveMemTimer) return
   _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow() }, 500)
@@ -2036,7 +2061,7 @@ function writeStateSnapshot () {
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _b = _awSnap.brief; writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _pl = placesSummary(); const _b = _awSnap.brief + (_pl ? '已知地點:\n' + _pl.lines.map(l => '- ' + l).join('\n') + '\n' : ''); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -2057,7 +2082,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, places: placesSummary(), nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -2097,7 +2122,7 @@ const PLAN_TASKS = {
   collectSeeds: n => { const b0 = count('wheat_seeds'); return runSkill('collectSeeds', () => collectSeeds(Math.min(16, Math.max(12, n || 12))), () => count('wheat_seeds') > b0) },
   buildNetherPortal: () => runSkill('buildNetherPortal', () => buildNetherPortalFrame(), () => count('obsidian') < 10),
   unstuck: () => runSkill('unstuck', () => unstuckMove(), () => bot.entity.position.y >= 62),
-  returnBase: () => runSkill('returnBase', async () => { const t = memory.base || memory.bed; if (!t) return false; return gotoNear(new Vec3(t.x, t.y, t.z), 3, 90000) }, () => { const t = memory.base || memory.bed; return !!t && bot.entity.position.distanceTo(new Vec3(t.x, t.y, t.z)) < 6 }),
+  returnBase: () => runSkill('returnBase', async () => { const t = (placesSummary() || {}).nearestHome || memory.base || memory.bed; if (!t) return false; log('[地點記憶] 回家導航', t.kind || 'home', t.x, t.y, t.z, '距', t.dist); return gotoNear(new Vec3(t.x, t.y, t.z), 3, 90000) }, () => { const t = (placesSummary() || {}).nearestHome || memory.base || memory.bed; return !!t && bot.entity.position.distanceTo(new Vec3(t.x, t.y, t.z)) < 6 }), // PLACES_MEMORY_V1
   pillarUp: n => runSkill('pillarUp', () => pillarUp(Math.min(12, Math.max(1, n || 6))), () => true),
   bridgeSneak: n => runSkill('bridgeSneak', () => bridgeSneak(Math.min(16, Math.max(1, n || 6))), () => true),
   scanVillage: () => runSkill('scanVillage', async () => scanVillage(), () => !!memory.village),
@@ -6794,7 +6819,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[死亡重置] 任務失敗計數與熔斷已清,重生後可立即 recovery')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } stateLog('respawn') }) // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; syncPlaces(); saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } stateLog('respawn') }) // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return
