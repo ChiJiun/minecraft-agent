@@ -569,3 +569,25 @@ importedAt=2026-12-14；bot 啟動時讀取，下次重啟同步 memory seed，
 - **分段施工**：下層牆+門→上層牆→屋頂→火把家具，段落可中斷記錄；未封頂夜晚殼內封洞，無床夜晚殼內冶煉/挖礦，幻翼不進屋頂下。
 - **狼保鑣**：骨頭每根1/3馴服帶6-10根，不打野狼（整群敵對）；馴服40HP咬4傷、追骷髏不打苦力怕；腐肉餵狼回血不中毒，坐下守基地，下礦不帶；骨頭食物未穩先骨粉小麥。
 來源：http://minecraftuz.mezes.uz/guides/mob-proof-base 、https://www.crazyarcade.online/guides/minecraft-first-safe-base 、http://guides.9minecraft.net/basics/how-to-build-gate/ 、https://minecraft.pl/en/guides/how-to-tame-animals 、https://gamertagmythras.com/blog/minecraft/minecraft-taming-breeding-guide
+
+## 暗處先煤火把與圓石目標稽核（2026-12-15 11:58 攻略搜尋）
+對照現況：白天 tod約8046 但地下 localDark blockLight=0、hp20 food20、石斧石鎬無劍、泥土17/木棍13/原木1/木板2/樹苗3/熔爐1、無火把無熟食無床、佇列 mineStone 目標14、煤礦(28,59-60,896)附近、鐵礦Y46深處、庇護33格、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 49類472條→50類483條（新增 darkCoalTorchFirst 類，importedAt=2026-12-15-guide1158，備份 knowledge.json.bak-guide-20261215-1158；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **暗處錯序**：光照0白天照樣刷怪，mineStone 批次排在挖煤做火把前是錯序；先光源再批量。
+- **煤先挖**：煤團0-37塊、下層露天50%移除，露天3塊牆後跟挖；湊4煤=16火把，2x2背包可做，木棍13充足。
+- **圓石目標稽核**：石劍2圓石、熔爐已有不重做（省8）、石鏟1可選，目標2-5不是14；craftChain 先查已有成品。
+- **草擋視線**：先清 grass_block（鏟最快、鎬斧無加速）再挖石，不對同目標重試。
+- **熔爐應急光源**：冶煉中發光13，放熔爐燒原木→木炭同時照明+產火把材料；離開鎬回收。
+- **螢光莓備援**：繁茂洞穴藤蔓結莓發光14、右鍵採莓2飽食、採過變暗、骨粉催莓、杜鵑樹標記，不專程。
+- **甘蔗紙鏈**：水邊順路採、緊鄰水源種、收上2留底、Java骨粉無效；3甘蔗=3紙→書/地圖/製圖台，排火把食物後。
+來源：https://Minecraft.wiki/w/Coal_Ore?oldid=3778954 、https://minecraft.wiki/w/Smelter 、https://Minecraft.wiki/w/Glow_Berries?oldid=3776754 、https://minescoop.com/guides/crafting/how-to-make-paper/ 、http://minespecs.com/blog/essential-crafting-recipes/
+
+## 樹冠坡地探索與種子期望值（2026-12-15 12:58 攻略搜尋）
+對照現況：白天 tod約6546、hp20 food20、石劍石鎬、泥土5/木棍7/木板7/原木1、無熟食無火把無床、種子0、農場121格外、附近48格無羊、探索 goto 連敗困樹冠、落地後誤判封閉挖土、成就8/105。
+已寫入 遊戲 VM knowledge.json humanTechniques 50類483條→51類494條（新增 canopySlopeSeedRoute 類，importedAt=2026-12-15-guide1258，備份 knowledge.json.bak-guide-20261215-1258；不為知識更新重啟，下次重啟同步 seed）＋ planner-loop.md 計數同步。
+- **地表誤判封閉**：skyLight=15 已落地還觸發 escapeIfEnclosed 挖土是錯判；頭頂樹葉遮擋≠封閉，skyLight>0 直接走，脫困挖掘只用於 skyLight=0 四面實心。
+- **跳高1.2522格**只爬1格高差，2格陡升/柵欄1.5格跳不過；路線每步≤1格，>1 繞斜坡或墊泥土。疾跑跳平地最遠約5格，bot 保守跨≤3格，無熟食儲備探索用走路。
+- **樹冠不是路線**：樹葉實心可站但樹冠 goto 地面必假成功；沿樹幹逐格下降落差≤3，落地才排任務。坡地 waypoint 高差≤4、距離16–24格，全方向陡代表山脊沿等高線橫移。
+- **種子期望值**：短草/高草/蕨各12.5%掉1麥種，期望8株1顆、湊4顆打32株；剪刀剪草不掉種子、放方塊壓草不掉、骨粉變高草仍只擲一次不增產。沿路順掃不專程，成熟小麥平均回2.57種子自給。
+- **同路合併**：農場121格外熟食0不回程空跑；找羊/覓食/種子選同一未探索草原方向直線推進沿途全掃，不三任務各選方向輪流失敗。木板7+原木1=11板剛好盾6+床3+剩2，無鐵無羊毛不先合成保留彈性。
+來源：https://minecraft.wiki/w/Wheat_Seeds 、https://Minecraft.wiki/w/Jump 、https://minecraft.wiki/w/Double_tallgrass
