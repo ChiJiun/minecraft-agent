@@ -27,6 +27,12 @@ export class ActionManager {
     // the queue (but never preempts a running reflex). Returns a promise
     // resolving with the action result.
     enqueue(actionLabel, actionFn, { timeout, priority = 'normal', minMs = 0, dedupe = true } = {}) {
+        // ARBITER_V1 apply-null root cause: agent idle handler calls
+        // resumeAction() with no fn; resume_func is null initially/after
+        // cancelResume, so null was enqueued and ALS run(store, null) threw
+        // "Function.prototype.apply was called on null", catch emitted idle,
+        // self-exciting loop. Reject non-functions at the gate.
+        if (typeof actionFn !== 'function') return Promise.resolve({ success: false, message: 'no action function', interrupted: true, timedout: false });
         // EXEC_SINGLE_V3: nested call inside the running action runs inline
         // (queueing it behind itself deadlocked); every external caller --
         // modes, commands, plan, adopted, autopilot, coder -- shares one
@@ -86,7 +92,9 @@ export class ActionManager {
     }
 
     async resumeAction(actionFn, timeout) { // NO_BLOCK_V2: was signature-shifted + bypassed queue
-        return this.enqueue(this.resume_name || 'resume', actionFn || this.resume_func, { timeout });
+        const fn = actionFn || this.resume_func;
+        if (typeof fn !== 'function') return { success: false, message: 'nothing to resume', interrupted: true, timedout: false }; // ARBITER_V1
+        return this.enqueue(this.resume_name || 'resume', fn, { timeout });
     }
 
     async runAction(actionLabel, actionFn, { timeout, resume = false, minMs = 0 } = {}) { this._minMs = minMs;
