@@ -8,6 +8,6 @@
     <!-- 關鍵資源平行預載：原本 index.js 在 body 尾、worker.js/blocksStates 等 socket version 事件後才開始下載，
          串行等待是 loading 久的主因之一。blocksStates 必須 crossorigin=anonymous 才會與 viewer 的 XHR 共用同一份下載（實測）。 -->
     <link rel="preload" as="script" href="/socket.io/socket.io.js">
-    <link rel="preload" as="script" href="index.js?v=20261213k">
-    <link rel="preload" as="script" href="worker.js">
+    <link rel="preload" as="script" href="index.js?v=20261215rf1">
+    <link rel="preload" as="script" href="worker.js?v=rf1">
     <link rel="preload" as="fetch" crossorigin="anonymous" href="blocksStates/1.21.4.json">

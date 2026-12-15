@@ -5,7 +5,7 @@
 // v3 (RENDER_FIDELITY_V1)：worker.js 換成原版光照版。worker.js 在這裡 cache-first 且不背景重抓，
 // 不換 CACHE 名稱的話已快取舊 worker 的觀眾永遠拿不到新版；換名稱後 activate 會清掉 v2。
 const CACHE = 'muse-mc-shell-v3'
-const SHELL = ['/', '/index.js?v=20261213k', '/socket.io/socket.io.js']
+const SHELL = ['/', '/index.js?v=20261215rf1', '/socket.io/socket.io.js']
 // 路徑含版本或由 front.js 給長快取的重資產：cache-first，背景 revalidate 更新
 const HEAVY = [/^\/worker\.js$/, /^\/blocksStates\/[\w.]+\.json$/, /^\/textures\//, /\.png$/]
 self.addEventListener('install', e => {
