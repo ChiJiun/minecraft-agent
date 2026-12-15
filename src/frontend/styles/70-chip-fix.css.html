@@ -17,6 +17,7 @@ body:has(#inv-overlay.open,#adv-overlay.open) #bright-label,
 body:has(#inv-overlay.open,#adv-overlay.open) #stat-chip,
 body:has(#inv-overlay.open,#adv-overlay.open) #token-banner,
 body:has(#inv-overlay.open,#adv-overlay.open) #goal-bar,
+body:has(#inv-overlay.open,#adv-overlay.open) #conn-banner,
 body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!important}
 @media(max-width:1100px){
   /* 視角標籤與置中標題相疊，窄寬隱藏（視角鈕本身已表意） */
@@ -84,6 +85,11 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
   .goal-meta .goal-cell b{font-size:11.5px}
   #token-banner{top:196px!important}
 }
+/* CONN_BANNER_NO_OVERLAP_V1：斷線提示備援位置排在資訊卡/token 橫幅下方（JS 會再依實際底邊微調），
+   不與資訊箱重疊；手機寬度內換行置中不溢出。 */
+#conn-banner{top:178px!important;max-width:94vw;white-space:normal!important;text-align:center;box-sizing:border-box;z-index:10005}
+@media(max-width:1100px){#conn-banner{top:238px!important}}
+@media(max-width:640px){#conn-banner{top:234px!important;font-size:13px!important;padding:7px 12px!important}}
 </style>
 </body>
 </html>

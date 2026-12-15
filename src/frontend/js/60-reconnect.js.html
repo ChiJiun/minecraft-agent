@@ -25,11 +25,21 @@
         if (!outageSince || window.__duetPaused) { banner.style.display = 'none'; return }
         const secs = Math.round((Date.now() - outageSince) / 1000)
         if (secs < 4) { banner.style.display = 'none'; return } // 寬限期：短斷不打擾
+        // CONN_BANNER_NO_OVERLAP_V1：資訊卡（目標列）高度隨內容/遊戲時間換行變動，
+        // 舊固定 top 落在卡片範圍內與資訊箱重疊。改依資訊卡（及 token 橫幅若顯示）
+        // 實際底邊動態定位，永遠排在其下方 8px，桌面/手機皆不重疊。
+        let anchorBottom = 0
+        for (const id of ['goal-bar', 'token-banner']) {
+          const el = document.getElementById(id)
+          if (el && getComputedStyle(el).display !== 'none') anchorBottom = Math.max(anchorBottom, el.getBoundingClientRect().bottom)
+        }
+        if (anchorBottom > 0) banner.style.setProperty('top', Math.round(anchorBottom + 8) + 'px', 'important')
         banner.style.display = 'block'
         banner.textContent = secs < 60
           ? '🔄 更新中，自動重連…（已 ' + secs + ' 秒，畫面保留中）'
           : '🔄 更新中，自動重連…（已 ' + secs + ' 秒，第 ' + reconnectAttempts + ' 次嘗試，不需重新整理）'
       }
+      window.addEventListener('resize', () => { if (outageSince) updateBanner() }) // 轉向/縮放後重排斷線提示位置
       function markOutage () {
         if (!outageSince) outageSince = Date.now()
         if (!bannerTimer) bannerTimer = setInterval(updateBanner, 1000)
