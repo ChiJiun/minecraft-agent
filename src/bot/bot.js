@@ -2047,6 +2047,21 @@ function isInWaterNow () { return waterState() !== 'dry' } // 氧氣是結果不
 let waterReflexBusy = false
 function eyeInWater () { try { const e = bot.blockAt(bot.entity.position.offset(0, 1.62, 0)); return WATER_BLOCKS.includes(e?.name) } catch { return false } }
 function physicallyInWater () { return waterState() !== 'dry' }
+// WATER_PREEMPT_V1 (2026-12-15 drowned): escapeWater intent queued at priority 98
+// but gatherWood->explore->goto->digPath swallowed every interrupt as a plain
+// goto failure and retried new directions for ~25s until oxygen hit 0. The
+// running skill must unwind immediately so the lifesaving intent can dispatch.
+function waterEmergency () {
+  try { return !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && physicallyInWater() && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16) } catch { return false }
+}
+function throwIfWaterEmergency (where = '') {
+  if (!waterEmergency()) return false
+  globalThis.__waterReflex = true; globalThis.__policyCancel = true
+  try { bot.pathfinder.setGoal(null) } catch {}
+  try { bot.stopDigging() } catch {}
+  log('[water preempt] aborting', currentSkill || 'task', where, 'oxygen=', bot.oxygenLevel, posStr(), 'yielding slot to escapeWater')
+  throw new Error('WATER_REFLEX_INTERRUPT')
+}
 function shallowGrounded () { // 遲滯:淺水站穩+氧氣滿+鄰格有乾站立面才算上岸,防水中台階誤判上岸又走回深水
   if (waterState() !== 'shallow' || !bot.entity.onGround || (bot.oxygenLevel ?? 20) < 18) return false
   const f = bot.entity.position.floored()
@@ -2980,6 +2995,7 @@ async function withTimeout (promise, ms, label) {
 
 let __gotoSeq = 0, __gotoActive = null // EXEC_SERIAL_V2: pathfinder goto single-flight, concurrent goto = sync A* thrash
 async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
+  if (label !== 'flee') throwIfWaterEmergency('goto:' + label) // WATER_PREEMPT_V1
   if (singleDriverBlock('goto:' + label)) return false // INTENT_V1
   if (!bot.entity || bot.health <= 0) return false // audit1455:死亡不啟動goto
   if (bot.vehicle) await dismountIfRiding('Dismount boat before goto:' + label) // 審計0655:船上pathfinder假成功/原地不動
@@ -2998,7 +3014,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
   __gotoActive = { seq: __myGoto, label }
   try {
     bot.pathfinder.tickTimeout = label === 'flee' ? 12 : 5 // NO_BLOCK_V2 A* sync budget cut // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
-    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
+    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== 'flee' && waterEmergency()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('WATER_REFLEX_INTERRUPT')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
     // 移動中預先選工具：到達即可直接動作，不停下來換手
@@ -3065,6 +3081,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
     return true
   } catch (e) {
     if (__gotoActive && __gotoActive.seq === __myGoto) __gotoActive = null
+    if (/WATER_REFLEX_INTERRUPT/.test(e.message)) throw e // WATER_PREEMPT_V1: never swallow as goto failure/retry
     if (/GOTO_PREEMPTED/.test(e.message)) { log('[goto serialization] Old goto preempted and ended', label); return false }
     bot.pathfinder.setGoal(null)
     if (bot.health <= 0 || /DEATH_INTERRUPT/.test(e.message)) { try { bot.clearControlStates() } catch {}; log('[goto death abort]', label, 'Not counted as failure, do not continue fleeing'); return false } // audit1455
@@ -3086,7 +3103,7 @@ function digPathDecision (i = {}) { // NO_THRESHOLD:挖路門刪除,風險只供
   if ((i.oxygen ?? 20) < 18 || i.inWater) risks.push('Low oxygen/in water')
   if ((i.hostileDist ?? 999) <= 10) risks.push('hostile close')
   if (i.mustShelter) risks.push('Night spawns')
-  return { eligible: !i.reflexBusy, reason: risks.join(';') || 'ok', risks }
+  return { eligible: !i.reflexBusy && !i.inWater && (i.oxygen ?? 20) >= 18, reason: risks.join(';') || 'ok', risks } // WATER_PREEMPT_V1: dig-path in water burned all oxygen
 }
 function digBlockSafety (name, adjNames = [], aboveName = null, hasPickaxe = false, digMs = 0) {
   if (['bedrock', 'lava', 'water', 'flowing_lava', 'flowing_water'].includes(name)) return 'Not diggable' + name
@@ -3230,6 +3247,7 @@ async function digPathDetour (goal, label) {
   return false
 }
 async function goto (goal, ms = 45000, label = 'move', toolNames = null) {
+  if (label !== 'flee') throwIfWaterEmergency('goto-wrapper:' + label) // WATER_PREEMPT_V1
   if (__digPathBusy || label === 'flee' || typeof goal?.x !== 'number') return gotoOnce(goal, ms, label, toolNames)
   memory.metrics.gotoAttempts = (memory.metrics.gotoAttempts || 0) + 1
   if (await gotoOnce(goal, ms, label, toolNames)) { memory.metrics.gotoSuccess = (memory.metrics.gotoSuccess || 0) + 1; if (!__oppBusy && !digInnerActive && !/逃跑|順路/.test(label)) await opportunisticCollect('After moving:' + label).catch(() => {}); return true } // OPPORTUNISTIC_COLLECT_V1 移動到達順手採集; audit2055挖掘中goto不順路採集防自等死鎖
@@ -3252,7 +3270,7 @@ async function goto (goal, ms = 45000, label = 'move', toolNames = null) {
         else if (strat === 'bridgePillar') progressed = await digPathBridgePillar(goal)
         else if (strat === 'dig') progressed = await digPathTunnel(goal)
         else if (strat === 'detour') progressed = await digPathDetour(goal, label)
-      } catch (e) { log('[path digging] Strategy exception', strat, e.message) }
+      } catch (e) { if (/WATER_REFLEX_INTERRUPT/.test(e.message)) throw e; log('[path digging] Strategy exception', strat, e.message) } // WATER_PREEMPT_V1
       log('[dig path] strategy', strat, 'Progress=', progressed, posStr())
       // STUCK_2053:策略無進展且位置未動時重試原goto必再逾時25-30s,四策略串連凍結2分+;無進展直接換策略不重試
       if (!progressed) { delete gotoFailures[label]; continue }
@@ -3326,8 +3344,15 @@ setInterval(() => {
     if (!waterReflexBusy && currentSkill !== 'escapeWater') {
       globalThis.__waterReflex = true
       if (inSingleSlot()) { try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {} }
-      log('[water self-rescue] Low oxygen reflex triggered oxygen=', oxygen, 'current=', currentSkill || 'none', posStr())
-      runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater() || shallowGrounded()).catch(e => log('[water self-rescue] reflex error', e.message)) // audit2025死亡#80淺岸verify一致
+      // WATER_PREEMPT_V1: enqueue once per episode (was every 250ms, log flood
+      // + deduped intents while the running skill kept retrying goto)
+      if (!globalThis.__waterEscapeQueued) {
+        globalThis.__waterEscapeQueued = true
+        log('[water self-rescue] Low oxygen reflex triggered oxygen=', oxygen, 'current=', currentSkill || 'none', posStr())
+        runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater() || shallowGrounded())
+          .catch(e => log('[water self-rescue] reflex error', e.message))
+          .finally(() => { globalThis.__waterEscapeQueued = false })
+      }
     }
   } else if (bot.controlState.jump && !bot.pathfinder.isMoving() && !waterReflexBusy && !globalThis.__eatingInWater && !physicallyInWater()) bot.setControlState('jump', false) // PARALLEL:上浮進食/水中漂浮不搶 jump
 }, 250)
@@ -5046,7 +5071,10 @@ async function gatherLogs (target = 10) {
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
   while (countAny(LOGS) + countAny(PLANKS) / 4 < target && fails < 5 && outdoorWorkOk()) {
     if (isInPitNow()) { log('[chop tree in pit] fell in pit, escape first then chop tree', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
-    const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString())) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
+    // AUDIT2355:escapeWater 成功上岸(3,800)黑名單15分只有 explore 擋,gatherWood 5秒後
+    // 又選黑名單水岸邊的樹走回水裡,低氧反射連環觸發。砍樹目標避開黑名單水岸16格。
+    const _sb2 = memory.shoreBlacklist
+    const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString()) && !(_sb2 && _sb2.until > Date.now() && Math.hypot(p.x-_sb2.x, p.z-_sb2.z) < 16 && p.distanceTo(bot.entity.position) > 8)) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
     if (!pts.length) { log('[tree not found] Move directionally to new area to find trees'); await explore(32, null, 'relocate', true); fails++; continue }
     // 優先低處的樹幹; audit2055:dy+4樹冠oak_log(17,76,849)被樹葉擋Block not in view,
     // 近距高處原木壓過可達樹幹致整天卡同一棵;dy>2先降一級,只剩高處才挖高處
@@ -5247,14 +5275,20 @@ function respawnRetrieveDecision (s = {}) {
   const opts = []
   if (s.deathPos && (s.deathValue||0) > 0) {
     const dist = s.deathDist ?? 999, minsLeft = s.deathMinsLeft ?? 0
-    const etaMin = dist / 220 // 約疾跑+地形折扣 格/分
-    const arriveP = minsLeft <= 0 ? 0 : Math.max(0, Math.min(0.95, (minsLeft - etaMin) / Math.max(1, minsLeft) + 0.35))
+    // AUDIT2325 死亡#91後撿屍:夜間94格回水中死亡點 arriveP 被 +0.35 灌到0.95、eta 用220格/分
+    // 無視夜間地形/goto成功率,效用20.22 選夜闖沉屍水域,46s goto全失敗空手而回。
+    // 連續資訊修正:速度依晝夜/水中死亡點折扣,到達機率乘夜間與水中成功折扣,不設二元門檻。
+    const speed = (s.night ? 70 : 120) * (s.deathInWater ? 0.6 : 1)
+    const etaMin = dist / speed
+    const arriveP = minsLeft <= 0 ? 0 : Math.max(0, Math.min(0.9, (minsLeft - etaMin) / Math.max(1, minsLeft))) * (s.night ? 0.55 : 0.85) * (s.deathInWater ? 0.5 : 1)
     const risk = (s.night?6:0) + Math.max(0, 16-(s.hostileDist??999))*0.8 + (s.deathInWater?8:0) + Math.max(0, Math.abs(s.deathDy||0)-8)*0.3
     opts.push({ action:'death_drops', pos:s.deathPos, dist:Math.round(dist), value:+(s.deathValue).toFixed(1), arriveP:+arriveP.toFixed(2), utility:+(s.deathValue*arriveP - dist*0.06 - risk).toFixed(2), reason:'Drop value'+(+s.deathValue).toFixed(1)+' distance'+Math.round(dist)+' remaining'+minsLeft.toFixed(1)+'points arrival probability'+arriveP.toFixed(2)+' risk'+risk.toFixed(1) })
   }
   if (s.chestPos && (s.chestUseful||0) > 0) {
     const dist = s.chestDist ?? 999
-    const risk = (s.night && dist>24 ? 5:0) + Math.max(0, 12-(s.hostileDist??999))*0.6
+    // AUDIT2355 死亡#94/#95:夜間47格取箱 risk 記0.0(二元 dist>24 門+night旗標不穩),
+    // 空手夜闖被殭屍/骷髏連殺。風險改連續:夜間基礎+隨距離暴露時間線性增加。
+    const risk = (s.night ? 2 + dist*0.12 : 0) + Math.max(0, 12-(s.hostileDist??999))*0.6
     opts.push({ action:'chest', pos:s.chestPos, dist:Math.round(dist), value:+(s.chestUseful).toFixed(1), utility:+(s.chestUseful*0.9 - dist*0.06 - risk).toFixed(2), reason:'Value of needed items in chest'+(+s.chestUseful).toFixed(1)+' distance'+Math.round(dist)+' risk'+risk.toFixed(1) })
   }
   opts.sort((a,b)=>b.utility-a.utility)
@@ -5329,9 +5363,18 @@ function respawnRetrieveInfo () {
       const d=chestRetrieveDecision(chestEntriesMerged(),needs,bot.entity.position); if(d.best) chestBest=d.best
     } catch {}
     const h=nearestHostile(32)
-    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy,
+    // AUDIT2325:deathInWater 從未傳入(風險+8永遠不生效);night 用 mustShelter 在重生點
+    // 刷怪夜也可能 false。改傳死亡點水體資訊與刷怪黑暗本身,供效用連續權衡。
+    let deathInWater=false
+    try { if (ld?.pos) { const db=bot.blockAt(new Vec3(Math.floor(ld.pos.x),Math.floor(ld.pos.y),Math.floor(ld.pos.z))); deathInWater = db ? ['water','seagrass','tall_seagrass','kelp','kelp_plant'].includes(db.name) : ld.pos.y<=62.5 } } catch { deathInWater = !!(ld?.pos && ld.pos.y<=62.5) }
+    const nr=nightRisk()
+    // AUDIT2355:nr.surfaceSpawn 在重生點(地下/陰影)刷怪夜也回 false,15:46Z tod14938
+    // 取箱決策 night=false risk0.0 夜闖47格死亡。刷怪黑暗以 tod 刷怪窗本身為準。
+    const tod=bot.time?.timeOfDay ?? nr.tod ?? 0
+    const spawnDark = tod>=13188 && tod<=22812
+    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy, deathInWater,
       chestPos:chestBest?{x:chestBest.x,y:chestBest.y,z:chestBest.z}:null, chestUseful:chestBest?chestBest.useful:0, chestDist:chestBest?chestBest.dist:999,
-      night:!!nightRisk().mustShelter, hostileDist:h?bot.entity.position.distanceTo(h.position):999 })
+      night:!!(spawnDark || nr.surfaceSpawn || nr.level==='spawn' || nr.level==='hostile'), hostileDist:h?bot.entity.position.distanceTo(h.position):999 })
   } catch(e){ return {action:'rebuild',best:null,options:[],reason:'evaluation failed'+e.message} }
 }
 
@@ -6094,6 +6137,7 @@ function foodPlainsAngle () { // SURVIVAL_B_V2:森林/丘陵48格零動物,換�
   } catch { return null }
 }
 async function explore (dist = 24, preferAng = null, purpose = 'relocate', toolsExempt = false) {
+  throwIfWaterEmergency('explore') // WATER_PREEMPT_V1: never start/continue exploring while drowning
   { const _g = exploreGate(purpose, 'explore()', toolsExempt); log('[explore] NO_THRESHOLD', purpose, 'distance', dist, 'risk:', _g.risks.join(';') || 'none') }
   // NO_THRESHOLD:探索夜間/回程限距門刪除
   // NO_THRESHOLD:低血探索門刪除
@@ -6157,6 +6201,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
     const fx = bot.entity.position.x + Math.cos(angUse) * distUse; const fz = bot.entity.position.z + Math.sin(angUse) * distUse
     let guard = 0
     while (guard++ < 6) {
+      throwIfWaterEmergency('explore-segment') // WATER_PREEMPT_V1
       const dx = fx - bot.entity.position.x; const dz = fz - bot.entity.position.z; const rem = Math.hypot(dx, dz)
       if (rem <= 4) break
       const seg = Math.min(16, rem); const wx = Math.floor(bot.entity.position.x + dx / rem * seg); const wz = Math.floor(bot.entity.position.z + dz / rem * seg)
