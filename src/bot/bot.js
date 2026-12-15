@@ -56,8 +56,8 @@ const sleep = async ms => {
     if (globalThis.__deathAt && currentSkill && globalThis.__deathAt > currentSkillAt && Date.now() - globalThis.__deathAt < 120000) { globalThis.__policyCancel = true; throw new Error('DEATH_INTERRUPT') } // 審計0225死亡#15:死亡後舊mineCoal繼續跑67s空背包探索挖煤,舊任務必須中止
     if (currentSkill && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃
     if (currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
-    try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
-    if (globalThis.__circleInterrupt) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
+    try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
+    if (globalThis.__circleInterrupt && !globalThis.__strategyRetrieveBusy) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
     let _rb=false; try { _rb = reflexBusy } catch {} if (urgentInterrupt && (urgentInterrupt.direct ? DIRECT_INTERRUPTIBLE_TASKS : LOW_PRIORITY_TASKS).has(currentSkill) && !_rb) {
       globalThis.__policyCancel = true
       throw new Error('URGENT_PLAN_INTERRUPT:' + urgentInterrupt.planId)
@@ -621,15 +621,19 @@ function strategyStoreDecision (s = {}) {
   const hostileDist = s.hostileDist == null ? 999 : s.hostileDist
   const risk = (hp <= 4 ? 14 : hp <= 8 ? 7 : 0) + (hostileDist <= 8 ? 12 : hostileDist <= 16 ? 5 : 0) + (s.night ? 5 : 0)
   const travelCost = chestDist >= 999 ? 999 : chestDist * 0.45 + risk * Math.min(1, chestDist / 40)
-  const placeCost = s.canPlaceChest ? 5 + Math.max(0, Math.min(30, (s.retrieveDist == null ? 60 : s.retrieveDist) * 0.12)) : 999
+  // STRATEGY_STORE_CAPACITY_V3 (2026-12-15 使用者:看箱子大小與重要程度,不只放最重要的;
+  // 箱子只要8木材就能做,有需要的物資不用重新收集) 保留價值含重收集時間成本,
+  // 就近做箱便宜時連中低價值建材/材料也全存;跳過只限存箱成本高(遠箱+做不了箱+危險)。
+  const preserved = value * 1.6 // 重收集時間:原木/煤/石材/種子重採比價值數字貴
+  const placeCost = s.canPlaceChest ? 2.5 + Math.max(0, Math.min(30, (s.retrieveDist == null ? 60 : s.retrieveDist) * 0.12)) : 999
   const utilities = {
-    store_nearest: +(value - travelCost).toFixed(2),
-    place_chest: +(value - placeCost).toFixed(2),
-    skip_low: +(-value).toFixed(2),
+    store_nearest: +(preserved - travelCost).toFixed(2),
+    place_chest: +(preserved - placeCost).toFixed(2),
+    skip_low: 0,
     abort_no_store: -3
   }
   let action
-  if ((((s.valuableCount || 0) === 0 && value < 12) || value < 3) && chestDist > 10) action = 'skip_low' // 泥土圓石木棍級(無工具/食物/貴重):不為存箱拖時間冒險
+  if ((((s.valuableCount || 0) === 0 && value < 12) || value < 3) && chestDist > 10 && !s.canPlaceChest) action = 'skip_low' // 泥土圓石木棍級且存箱成本高:不拖時間冒險;做得了箱就全存
   else {
     const opts = [['store_nearest', utilities.store_nearest], ['place_chest', utilities.place_chest], ['abort_no_store', utilities.abort_no_store]]
     if (value < 8) opts.push(['skip_low', utilities.skip_low]) // 中低價值 agent 可權衡放棄;貴重套裝不准跳過存箱
@@ -639,6 +643,47 @@ function strategyStoreDecision (s = {}) {
     ' 可就近放箱=' + !!s.canPlaceChest + ' hp=' + hp + ' 敵距=' + (hostileDist >= 999 ? '無' : Math.round(hostileDist)) +
     ' 效用存箱' + utilities.store_nearest + '/放箱' + utilities.place_chest + '/跳過' + utilities.skip_low + '/中止' + utilities.abort_no_store
   return { action, value: +value.toFixed(2), utilities, reason }
+}
+// STRATEGY_STORE_CAPACITY_V3 純函式:依重要程度排序+箱容量規劃(可測)
+// 重要程度=單位價值(deathCostDecision)+重製素材加成;容量足夠全存,
+// 不夠先存最重要的,溢出量決定要擴幾箱(雙箱+27格/新箱27格,8木板一箱)。
+function strategyItemImportance (name) {
+  let v = deathCostDecision([{ name, count: 1 }]).itemValue
+  if (/_seeds$/.test(name) || ['wheat', 'sugar_cane', 'bone_meal', 'string', 'flint', 'leather', 'feather'].includes(name)) v += 0.5 // 種源/合成素材重收集貴
+  if (name.endsWith('_log') || name.endsWith('_planks') || ['stick', 'torch', 'coal', 'charcoal', 'cobblestone', 'dirt'].includes(name)) v += 0.3 // 建材/燃料/墊高料日常消耗
+  if (['crafting_table', 'furnace', 'chest', 'bucket', 'shield'].includes(name)) v += 1 // 工作站/保命件
+  return +v.toFixed(2)
+}
+function strategyStackSize (name, item) {
+  if (item && item.stackSize) return item.stackSize
+  if (/(sword|axe|pickaxe|shovel|hoe|helmet|chestplate|leggings|boots|bow|crossbow|shield|bucket|bed|boat|fishing_rod|shears|flint_and_steel|elytra|totem)/.test(name)) return 1
+  if (['egg', 'snowball', 'ender_pearl', 'sign'].some(k => name.includes(k))) return 16
+  return 64
+}
+function strategyStorePlan (items = [], chestFreeSlots = 27, chestContents = []) {
+  // chestContents: 箱內現有 [{name,count}] 可堆疊合併吸收,不佔新格
+  const mergeRoom = {}
+  for (const c of chestContents || []) mergeRoom[c.name] = (mergeRoom[c.name] || 0) + Math.max(0, strategyStackSize(c.name, c) - c.count)
+  const sorted = [...items].map(it => ({ name: it.name, count: it.count, type: it.type,
+    importance: strategyItemImportance(it.name), stackSize: strategyStackSize(it.name, it) }))
+    .sort((a, b) => b.importance - a.importance || b.count * b.importance - a.count * a.importance)
+  let free = Math.max(0, chestFreeSlots); const store = []; const overflow = []
+  for (const it of sorted) {
+    let remaining = it.count
+    const merged = Math.min(remaining, mergeRoom[it.name] || 0); remaining -= merged; mergeRoom[it.name] = (mergeRoom[it.name] || 0) - merged
+    const slotsNeeded = Math.ceil(remaining / it.stackSize)
+    if (slotsNeeded <= free) { free -= slotsNeeded; store.push({ ...it, slots: slotsNeeded }) }
+    else if (free > 0) { // 部分存入:先塞滿這箱,剩的溢出等擴箱
+      const canStore = merged + free * it.stackSize
+      store.push({ ...it, count: canStore, slots: free, partial: true })
+      overflow.push({ ...it, count: it.count - canStore, slots: Math.ceil((it.count - canStore) / it.stackSize) }); free = 0
+    } else overflow.push({ ...it, slots: slotsNeeded })
+  }
+  const overflowSlots = overflow.reduce((a, i) => a + i.slots, 0)
+  return { sorted, store, overflow, overflowSlots, freeSlotsLeft: free,
+    extraChestsNeeded: Math.ceil(overflowSlots / 27),
+    overflowValue: +overflow.reduce((a, i) => a + deathCostDecision([{ name: i.name, count: i.count }]).itemValue, 0).toFixed(2),
+    storeAll: overflow.length === 0 }
 }
 function breadPlan (wheat, cookedTotal) { // 3小麥=1麵包;熟食<4保命不留飼料,達4後留4小麥繁殖;麵包優先補8+16缺口
   const keepWheat = 0 // NO_THRESHOLD
@@ -5910,7 +5955,7 @@ async function fleeOrFight () {
   if (sheltered && !hClose) { const hv2 = nearestHostile(8); if (hv2) { if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[庇護貼近] 敵對', hv2.name, bot.entity.position.distanceTo(hv2.position).toFixed(1), '格,封牆不空等'); await placeBarrierToward(hv2); await sealShelter(); await sleep(1000); return true } return false } // audit0355死亡#58:封閉內敵2格回false不封牆被殭屍貼身打死
   if (sheltered && hClose) { log('[庇護被突破]', hClose.name, '貼身，轉入戰鬥/逃跑'); sheltered = false }
   // 審計0835:封閉庇護內敵對貼身(00:33 zombie0.4格5怪)之字逃跑移動0格連環重試至死;先往下挖一格脫離同格再封頂,挖不了才走原逃跑
-  if (solidSides >= 3 && hClose) {
+  if (solidSides >= 3 && hClose && bot.entity.position.distanceTo(hClose.position) > 2.5) { // audit2125死亡87:敵1.8格封閉內往下挖grass 5s hp19->0;貼身不慢挖,落入下方衝刺/墊高
     const belowB = bot.blockAt(pp.offset(0, -1, 0)); const underB = bot.blockAt(pp.offset(0, -2, 0))
     const softBelow = belowB && belowB.boundingBox === 'block' && !['bedrock', 'lava', 'water'].includes(belowB.name) && !belowB.name.endsWith('_leaves') && underB && underB.boundingBox === 'block' && !['lava', 'water'].includes(underB.name) && (!['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(belowB.name) || inv().some(i => i.name.endsWith('_pickaxe')))
     if (softBelow) { log('[庇護被突破] 封閉內往下挖脫離', belowB.name, posStr()); if (await digBlock(belowB, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'stone_axe'])) { await sleep(500); try { await collectDrops(4) } catch {}; await sealShelter(); return true } }
@@ -7550,59 +7595,112 @@ function knownChestPositions () { // STRATEGY_DEATH_STORE_V2 最近箱優先:重
   add(memory.chest)
   return out.sort((a, b) => bot.entity.position.distanceTo(new Vec3(a.x, a.y, a.z)) - bot.entity.position.distanceTo(new Vec3(b.x, b.y, b.z)))
 }
-async function placeStrategyChest () { // 就近放箱存物資,不低血夜行遠箱;座標記錄供重生取回
-  if (!has('chest') && countAny(PLANKS) >= 8) { try { const tb = await ensureTable(); if (tb) await craft('chest', 1, tb) } catch {} }
-  if (!has('chest') && countAny(LOGS) >= 2) { try { await ensureBasics() } catch {} }
-  if (!has('chest')) return null
+async function craftChestItem () { // STRATEGY_STORE_CAPACITY_V3 箱子只要8木板:原木先轉木板(含工作台4板)再合箱
+  if (has('chest')) return true
+  const needPlanks = has('crafting_table') ? 8 : 12 // 無隨身台:4板合台+8板合箱(附近有台ensureTable會用)
+  let guard = 0
+  while (countAny(PLANKS) < needPlanks && countAny(LOGS) > 0 && guard++ < 8) {
+    const li = inv().find(i => LOGS.includes(i.name)); if (!li) break
+    if (!await craft(li.name.replace('_log', '_planks'), 1)) break
+  }
+  if (countAny(PLANKS) < 8) return false
+  try { const tb = await ensureTable(); if (tb) await craft('chest', 1, tb) } catch {}
+  return has('chest')
+}
+function recordStrategyChest (pos) {
+  memory.places = memory.places || {}; memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
+  if (!memory.places.chests.some(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)) memory.places.chests.push({ ...pos, seenAt: Date.now(), stale: false, strategyDeposit: true })
+}
+async function placeStrategyChest (adjacentTo = null) { // 就近放箱;adjacentTo=既有箱時優先貼旁邊成雙箱(容量27->54)
+  if (!await craftChestItem()) return null
+  const spots = []
+  if (adjacentTo) { const a = adjacentTo.position || adjacentTo; for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) spots.push(new Vec3(a.x + dx, a.y, a.z + dz)) }
   const p = bot.entity.position.floored()
-  for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[2,0,0],[-2,0,0],[0,0,2],[0,0,-2],[1,-1,0],[0,-1,1]]) {
-    const t = p.offset(dx, dy, dz)
+  for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[2,0,0],[-2,0,0],[0,0,2],[0,0,-2],[1,-1,0],[0,-1,1]]) spots.push(p.offset(dx, dy, dz))
+  for (const t of spots) {
+    const at = bot.blockAt(t); if (at && at.boundingBox === 'block') continue
     if (await placeAt(t, 'chest')) {
-      const pos = { x: t.x, y: t.y, z: t.z }
-      memory.places = memory.places || {}; memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
-      if (!memory.places.chests.some(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)) memory.places.chests.push({ ...pos, seenAt: Date.now(), stale: false, strategyDeposit: true })
-      saveMemory(); log('[策略死亡先存] 就近放置物資箱', JSON.stringify(pos)); return bot.blockAt(t)
+      const pos = { x: t.x, y: t.y, z: t.z }; recordStrategyChest(pos); saveMemory()
+      const isDouble = adjacentTo && Math.abs(t.x - (adjacentTo.position || adjacentTo).x) + Math.abs(t.z - (adjacentTo.position || adjacentTo).z) === 1 && t.y === (adjacentTo.position || adjacentTo).y
+      log('[策略死亡先存]', isDouble ? '貼既有箱擴成雙箱(容量54格)' : '就近放置物資箱', JSON.stringify(pos)); return bot.blockAt(t)
     }
   }
   return null
 }
-async function depositAllValuables (storeDec) { // 存全部貴重/工具/食物/種子,只留16墊高方塊自殺用;驗證身上貴重歸零
+async function depositAllValuables (storeDec) { // STRATEGY_STORE_CAPACITY_V3 依重要程度排序存箱:容量足夠全存(只留16墊高料),不夠擴雙箱/就近做新箱(8木板),擴不了才留最不重要並依殘留價值決定中止
+  // 裝備欄先卸下一起排序存
+  for (const slot of [5, 6, 7, 8, 45]) { const it = bot.inventory.slots[slot]; if (it) { try { await bot.unequip(slot === 45 ? 'off-hand' : ['head','torso','legs','feet'][slot - 5]) } catch {} } }
+  // 保留16墊高料(圓石優先,不足補泥土),其餘全是待存物資
+  const keepOf = {}
+  { let keep = 16; for (const n of ['cobblestone', 'dirt']) { const k = Math.min(keep, count(n)); keepOf[n] = k; keep -= k } }
+  const toStoreItems = () => { const keepLeft = { ...keepOf }; return inv().map(it => { const k = Math.min(keepLeft[it.name] || 0, it.count); keepLeft[it.name] = (keepLeft[it.name] || 0) - k; return { ...it, count: it.count - k } }).filter(it => it.count > 0) }
+  // 待存格數>20先預留擴箱材料(8木板/2原木不先存掉),存完無溢出再補存
+  let reserveChestMat = toStoreItems().length > 20 && !has('chest')
+  const depositChests = []
   let chestBlock = null
   if (storeDec && storeDec.action === 'place_chest') chestBlock = await placeStrategyChest()
   if (!chestBlock) {
-    const near = knownChestPositions()[0]
-    if (near) {
+    for (const near of knownChestPositions()) {
       const pos = new Vec3(near.x, near.y, near.z)
       if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, 90000)
       const b = bot.blockAt(pos)
-      if (b && ['chest', 'trapped_chest', 'barrel'].includes(b.name)) chestBlock = b
-      else log('[策略死亡先存] 最近記錄箱不存在/未載入', JSON.stringify(near))
+      if (b && ['chest', 'trapped_chest', 'barrel'].includes(b.name)) { chestBlock = b; break }
+      log('[策略死亡先存] 記錄箱不存在/未載入,換下一個', JSON.stringify(near))
     }
   }
   if (!chestBlock) chestBlock = await findBaseChest()
+  if (!chestBlock) chestBlock = await placeStrategyChest() // 遠箱不可達就就近做箱,不冒險夜行
   if (!chestBlock) return false
-  globalThis.__strategyDepositChest = { x: chestBlock.position.x, y: chestBlock.position.y, z: chestBlock.position.z }
-  setGoal('策略死亡先存物資:存入箱子(' + chestBlock.position.x + ',' + chestBlock.position.y + ',' + chestBlock.position.z + ')驗證後才重置')
-  if (bot.entity.position.distanceTo(chestBlock.position) > 4) await gotoNear(chestBlock.position, 2, 30000)
-  if (bot.entity.position.distanceTo(chestBlock.position) > 5) return false
-  await lookAtSmooth(chestBlock.position.offset(0.5, 0.5, 0.5))
-  const chest = await withTimeout(bot.openContainer(chestBlock), 10000, '策略死亡開箱')
-  let keepBlocks = 16
-  for (const it of [...inv()]) {
-    let move = it.count
-    if (['cobblestone', 'dirt'].includes(it.name) && keepBlocks > 0) { const keep = Math.min(keepBlocks, it.count); move -= keep; keepBlocks -= keep }
-    if (move <= 0) continue
-    try { await chest.deposit(it.type, null, move); log('[策略死亡存箱]', it.name, 'x' + move) } catch (e) { log('[策略死亡存箱失敗]', it.name, e.message) }
-    await sleep(80)
+  const contentsAgg = {}
+  for (let round = 0; round < 4; round++) {
+    const cpos = { x: chestBlock.position.x, y: chestBlock.position.y, z: chestBlock.position.z }
+    if (!depositChests.some(c => c.x === cpos.x && c.y === cpos.y && c.z === cpos.z)) depositChests.push(cpos)
+    recordStrategyChest(cpos)
+    setGoal('策略死亡先存物資:依重要程度存入箱子(' + cpos.x + ',' + cpos.y + ',' + cpos.z + ')驗證後才重置')
+    if (bot.entity.position.distanceTo(chestBlock.position) > 4) await gotoNear(chestBlock.position, 2, 30000)
+    if (bot.entity.position.distanceTo(chestBlock.position) > 5) return false
+    await lookAtSmooth(chestBlock.position.offset(0.5, 0.5, 0.5))
+    const chest = await withTimeout(bot.openContainer(chestBlock), 10000, '策略死亡開箱')
+    const cap = chest.inventoryStart || 27 // 單箱27/雙箱54
+    const freeSlots = chest.slots.slice(0, cap).filter(x => !x).length
+    let items = toStoreItems()
+    if (reserveChestMat) { // 預留擴箱材料先不存:8木板或2原木
+      let heldPlanks = 0, heldLogs = 0
+      items = items.map(it => { let c = it.count
+        if (PLANKS.includes(it.name) && heldPlanks < 8) { const h = Math.min(8 - heldPlanks, c); heldPlanks += h; c -= h }
+        else if (LOGS.includes(it.name) && heldPlanks < 8 && heldLogs < 2) { const h = Math.min(2 - heldLogs, c); heldLogs += h; c -= h }
+        return { ...it, count: c } }).filter(it => it.count > 0)
+    }
+    const plan = strategyStorePlan(items, freeSlots, chest.containerItems())
+    log('[策略死亡存箱規劃] 箱容量', cap, '空格', freeSlots, '待存', items.length, '種 排序存', plan.store.length, '種 溢出', plan.overflow.length, '種/' + plan.overflowSlots + '格 需擴箱', plan.extraChestsNeeded, plan.storeAll ? '(容量足夠全存)' : '(先存最重要的:' + plan.store.slice(0, 5).map(i => i.name).join(',') + ')')
+    for (const it of plan.store) {
+      try { await chest.deposit(it.type, null, it.count); contentsAgg[it.name] = (contentsAgg[it.name] || 0) + it.count; log('[策略死亡存箱]', it.name, 'x' + it.count, '重要度', it.importance) }
+      catch (e) { log('[策略死亡存箱失敗]', it.name, e.message) }
+      await sleep(60)
+    }
+    try { const ci = chest.containerItems(); memory.chestContents = Object.fromEntries([...new Set(ci.map(i => i.name))].map(n => [n, ci.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)])); memory.chestAt = new Date().toISOString() } catch {}
+    try { chest.close() } catch {}
+    const remaining = toStoreItems()
+    if (!remaining.length) break
+    if (reserveChestMat && plan.storeAll) { reserveChestMat = false; continue } // 無溢出:預留材料也補存進同箱
+    // 溢出:擴箱。先貼既有箱成雙箱,不行就近新箱;材料不足(8木板)就停
+    log('[策略死亡擴箱] 溢出剩', remaining.map(i => i.name + 'x' + i.count).join(','), '嘗試擴雙箱/做新箱(8木板)')
+    reserveChestMat = false
+    const expanded = await placeStrategyChest(chestBlock)
+    if (!expanded) { log('[策略死亡擴箱失敗] 無材料/無位置擴箱,殘留最不重要物資'); break }
+    chestBlock = expanded
   }
-  // 裝備欄(盔甲/副手)也存:先卸到背包再存
-  for (const slot of [5, 6, 7, 8, 45]) { const it = bot.inventory.slots[slot]; if (it) { try { await bot.unequip(slot === 45 ? 'off-hand' : ['head','torso','legs','feet'][slot - 5]) } catch {} } }
-  for (const it of [...inv()]) { if (['cobblestone', 'dirt'].includes(it.name)) continue; try { await chest.deposit(it.type, null, it.count) } catch {} await sleep(80) }
-  try { const ci = chest.containerItems(); memory.chestContents = Object.fromEntries([...new Set(ci.map(i => i.name))].map(n => [n, ci.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)])); memory.chestAt = new Date().toISOString(); globalThis.__strategyDepositContents = memory.chestContents } catch {}
-  try { chest.close() } catch {}
-  const valuableLeft = inv().filter(i => deathCostDecision([i]).itemValue >= 1) // STRATEGY_DEATH_STORE_V2 工具/食物/煤/羊毛殘留都算未存完,泥土圓石墊高料不擋
-  log('[策略死亡存箱完成] 身上剩', invStr(), '貴重殘留', valuableLeft.map(i => i.name).join(',') || '無')
-  return valuableLeft.length === 0
+  globalThis.__strategyDepositChests = depositChests
+  globalThis.__strategyDepositChest = depositChests[0]
+  globalThis.__strategyDepositContents = contentsAgg
+  saveMemory()
+  const remaining = toStoreItems()
+  const remValue = deathCostDecision(remaining).itemValue
+  const remImportant = remaining.filter(i => strategyItemImportance(i.name) >= 1.2)
+  log('[策略死亡存箱完成] 存入箱', JSON.stringify(depositChests), '內容', JSON.stringify(contentsAgg), '身上剩', invStr(), '殘留價值', remValue, '重要殘留', remImportant.map(i => i.name).join(',') || '無')
+  if (remImportant.length || remValue >= 8) { log('[策略死亡中止] 重要物資未存完(容量不足且擴不了箱),不自殺'); return false }
+  if (remaining.length) log('[策略死亡] 僅最不重要物資未存(擴箱成本高於價值),agent判斷可重置:', remaining.map(i => i.name + 'x' + i.count).join(','))
+  return true
 }
 async function strategyDeathReset () {
   const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(snap)
@@ -7628,7 +7726,7 @@ async function strategyDeathReset () {
   } else log('[策略死亡] 背包低價值,不存箱直接重置', invStr(), storeDec.reason)
   const recheck = strategyDeathDecision({ ...strategyDeathSnapshot(), cooked: 0, chestCooked: 0, rawEdible: 0, nearQuickFood: false })
   log('[策略死亡複檢] NO_THRESHOLD 不擋,風險資訊:', (recheck.risks || []).join(';') || '無')
-  memory.strategyDeath = { pending: true, deposited, at: new Date().toISOString(), lastAtMs: Date.now(), chest: deposited ? (globalThis.__strategyDepositChest || memory.chest) : null, contents: deposited ? (globalThis.__strategyDepositContents || null) : null, value: snap.value, storeAction: storeDec.action, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
+  memory.strategyDeath = { pending: true, deposited, at: new Date().toISOString(), lastAtMs: Date.now(), chest: deposited ? (globalThis.__strategyDepositChest || memory.chest) : null, chests: deposited ? (globalThis.__strategyDepositChests || null) : null, contents: deposited ? (globalThis.__strategyDepositContents || null) : null, value: snap.value, storeAction: storeDec.action, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
   saveMemory()
   log('[strategy_death] 存箱完成,主動重置換滿血滿飽食,重生後回箱取裝備', JSON.stringify(memory.strategyDeath))
   // STRATEGY_DEATH_V3:墊高跳下,落斜坡沒死立刻更高重試,不固定等60秒掛著不動(2026-12-15 y74->67 hp6.7->2.7卡60s)
@@ -7655,28 +7753,34 @@ async function strategyDeathReset () {
   if (bot.health > 0) { log('[strategy_death] 重置未死亡,取消pending回正常生存'); memory.strategyDeath.pending = false; saveMemory(); return false }
   return true
 }
-async function retrieveStrategyDeposit () { // STRATEGY_DEATH_STORE_V2 回實際存入的那個箱取回,不跑錯基地/重生箱
-  const sd = memory.strategyDeath || {}; const target = sd.chest
-  if (!target) { memory.strategyDeath.retrievePending = false; saveMemory(); return false }
-  const pos = new Vec3(target.x, target.y, target.z)
-  setGoal('取回策略死亡存箱物資:箱子(' + target.x + ',' + target.y + ',' + target.z + ')')
-  log('[策略死亡取回] 前往實際存入箱', JSON.stringify(target), '距', Math.round(bot.entity.position.distanceTo(pos)), '內容記錄', JSON.stringify(sd.contents || {}))
-  if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, 120000)
-  if (bot.entity.position.distanceTo(pos) > 6) { log('[策略死亡取回] 未到達箱子,保留待取回'); return false }
-  const block = bot.blockAt(pos)
-  if (!block || !['chest', 'trapped_chest', 'barrel'].includes(block.name)) { log('[策略死亡取回] 箱子不存在', block && block.name, '保留待確認'); return false }
-  await lookAtSmooth(pos.offset(0.5, 0.5, 0.5))
-  const chest = await withTimeout(bot.openContainer(block), 10000, '策略死亡取回開箱')
-  let took = 0
-  for (const ci of [...chest.containerItems()]) {
-    if (['dirt', 'cobblestone', 'gravel'].includes(ci.name) && count(ci.name) >= 32) continue
-    try { await chest.withdraw(ci.type, null, ci.count); took += ci.count; log('[策略死亡取回]', ci.name, 'x' + ci.count) } catch (e) { log('[策略死亡取回失敗]', ci.name, e.message) }
-    await sleep(80)
+async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實際存入的全部箱子取回(雙箱/多箱逐一),不跑錯基地/重生箱
+  const sd = memory.strategyDeath || {}
+  const targets = (Array.isArray(sd.chests) && sd.chests.length ? sd.chests : (sd.chest ? [sd.chest] : []))
+  if (!targets.length) { memory.strategyDeath.retrievePending = false; saveMemory(); return false }
+  let took = 0; let remainingTotal = 0; let reached = 0
+  for (const target of targets) {
+    const pos = new Vec3(target.x, target.y, target.z)
+    setGoal('取回策略死亡存箱物資:箱子(' + target.x + ',' + target.y + ',' + target.z + ')')
+    log('[策略死亡取回] 前往實際存入箱', JSON.stringify(target), '距', Math.round(bot.entity.position.distanceTo(pos)), '內容記錄', JSON.stringify(sd.contents || {}))
+    for (let seg = 0; seg < 10 && bot.entity.position.distanceTo(pos) > 4; seg++) { const cur = bot.entity.position; const d = cur.distanceTo(pos); const t = Math.min(1, 16 / d); const wp = new Vec3(cur.x + (pos.x - cur.x) * t, cur.y + (pos.y - cur.y) * t, cur.z + (pos.z - cur.z) * t); const before = d; await gotoNear(wp, 2, 45000); log('[策略死亡取回分段]', seg + 1, '距箱', Math.round(bot.entity.position.distanceTo(pos))); if (before - bot.entity.position.distanceTo(pos) < 2) break }
+    if (bot.entity.position.distanceTo(pos) > 6) { log('[策略死亡取回] 未到達箱子,保留待取回', JSON.stringify(target)); remainingTotal++; continue }
+    const block = bot.blockAt(pos)
+    if (!block || !['chest', 'trapped_chest', 'barrel'].includes(block.name)) { log('[策略死亡取回] 箱子不存在', block && block.name, '保留待確認'); remainingTotal++; continue }
+    reached++
+    await lookAtSmooth(pos.offset(0.5, 0.5, 0.5))
+    globalThis.__strategyRetrieveBusy = true; let chest; try { chest = await withTimeout(bot.openContainer(block), 10000, '策略死亡取回開箱') } catch (e) { globalThis.__strategyRetrieveBusy = false; throw e } // STRATEGY_RETRIEVE_PERSIST_V1 開箱不被反射中斷
+    // 依重要程度先取回(背包滿時重要的先拿),建材最後
+    const items = [...chest.containerItems()].sort((a, b) => strategyItemImportance(b.name) - strategyItemImportance(a.name))
+    for (const ci of items) {
+      if (['dirt', 'cobblestone', 'gravel'].includes(ci.name) && count(ci.name) >= 32) continue
+      try { await chest.withdraw(ci.type, null, ci.count); took += ci.count; log('[策略死亡取回]', ci.name, 'x' + ci.count) } catch (e) { log('[策略死亡取回失敗]', ci.name, e.message) }
+      await sleep(60)
+    }
+    remainingTotal += chest.containerItems().filter(ci => !(['dirt', 'cobblestone', 'gravel'].includes(ci.name) && count(ci.name) >= 32)).length
+    try { chest.close() } catch {}
   }
-  try { chest.close() } catch {}
-  memory.strategyDeath.retrievePending = false; memory.strategyDeath.retrievedAt = new Date().toISOString(); saveMemory()
-  log('[策略死亡取回完成] 取回', took, '背包=', invStr())
-  return took > 0
+  if (took > 0 && remainingTotal === 0 && reached === targets.length) { memory.strategyDeath.retrievePending = false; memory.strategyDeath.retrievedAt = new Date().toISOString(); saveMemory(); globalThis.__strategyRetrieveBusy = false; log('[策略死亡取回完成] 取回', took, '背包=', invStr()); return true }
+  globalThis.__strategyRetrieveBusy = false; log('[策略死亡取回未完成] 取回', took, '箱內/未達仍有', remainingTotal, '保留待取回 背包=', invStr()); return false
 }
 async function mainLoop () {
   log('[記憶恢復]', JSON.stringify({ base: memory.base, shelter: memory.shelter, skills: memory.skills }))
@@ -7694,6 +7798,7 @@ async function mainLoop () {
       if (await runSurvival('fleeOrFight', () => fleeOrFight())) { await sleep(300); continue } // audit0725 P0:反射瞬間回true不得緊迴圈
       if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
+      if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] 重生後回實際存入箱取回物資'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
       if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
