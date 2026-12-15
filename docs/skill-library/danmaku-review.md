@@ -123,3 +123,8 @@
 - `<workspace>/minecraft/danmaku-review/check-replies.py`：一律回覆保障檢查，查逾期判定邏輯時用 `muse.read` 開。
 - `<workspace>/minecraft/danmaku-review/dedup.py` 與 `<workspace>/minecraft/danmaku-review/fifo.py`：去重判定與 FIFO 佇列的共用實作，查合併計票或回覆順序時用 `muse.read` 開。
 - `<workspace>/minecraft/danmaku-review/adopted-trigger.py`：採納到動作的觸發入口，查白名單直達與 planner 喚醒條件時用 `muse.read` 開。
+
+
+## 回覆風格（2026-12-15 使用者）
+
+少報血量/飽食/座標等狀態數字：先講結論與下一步，只有留言在問或建議直接相關（吃東西/快死了）才一句帶過。愛報血量是因為 prompt 給了 state 數字又要求講狀態衝突，已改 prompt 與 quality 檢查。
