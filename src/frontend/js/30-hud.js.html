@@ -235,11 +235,34 @@
           ['主線通關打龍','Beat the dragon'],
           ['通關打龍','Beat the dragon'],
           ['成就','Advancements'],
+          // GOAL_EN_V3 dynamic reason fragments (nightMine/homeBuild/queue labels/offhand)
+          ['夜晚封閉等待天亮','Sealed up for the night'],['夜晚地下工作','Night underground work'],['夜晚庇護等待','Sheltering at night'],
+          ['熟食不足','not enough cooked food'],['無鎬挖石慢/礦無掉落','no pickaxe: slow stone, no ore drops'],['未封閉地表','unsealed surface'],
+          ['敵對近','hostile nearby'],['水中/低氧','in water / low oxygen'],['hp極低','hp critically low'],['hp低','hp low'],
+          ['夜挖由 agent 判斷,風險:','night mining judged by agent, risks: '],['creeper近','creeper nearby'],['低氧','low oxygen'],
+          ['家已完成:牆屋頂門家具齊,維護存箱/農場/床','House complete: walls/roof/door/furniture done — maintain chest/farm/bed'],
+          ['回選址續建缺件:','Return to site to build, missing: '],['收尾','finishing touches'],
+          ['先備建材/門料再回選址,建材','Gather building/door materials first, materials '],
+          ['先食物:熟食','Food first: cooked '],['飽食',' hunger '],
+          ['風險/夜間延後施工,先庇護或保命','Risk/night: defer building, shelter first'],
+          ['家價值','house value '],['路程成本','travel cost '],['風險','risk '],
+          ['工作台','crafting table'],['熔爐','furnace'],['箱子','chest'],
+          ['存箱保留背包空位','Storing in chest to free inventory slots'],['整理背包保留6空位','Organizing inventory to keep 6 slots free'],
+          ['保命撤退回床','lifesaving retreat to bed'],['撤退回床','retreat to bed'],
+          ['重生先撿死亡掉落物資','Respawn: retrieve death drops first'],['重生先取箱子物資','Respawn: retrieve chest supplies first'],
+          ['策略死亡先存物資:存箱驗證後才重置','Strategic death: store gear in chest and verify before reset'],
+          ['啟動中','Starting'],['探索移動','Exploring move'],['備料缺口:','Reserve gap: '],['缺口','gap'],
+          ['敵對接近戰鬥優先','hostile close — combat first'],['夜間防禦優先','night defense first'],
+          ['黑暗挖礦探索副手火把','offhand torch for dark mining/exploring'],['挖礦探索副手火把','offhand torch for mining/exploring'],
+          ['預設盾牌防禦','default shield defense'],['尚無可用副手物品','no offhand item available'],['備用','backup'],
+          ['距','dist '],['格',' blocks'],['無','none'],
         ]
         map.sort((x, y) => y[0].length - x[0].length) // GOAL_EN_V2 longest-first so phrases win over single words
         for (const [a, b] of map) t = t.split(a).join(b)
         t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'pending resume')
-        return t
+        // GOAL_EN_V3 guarantee: any untranslated Chinese fragment is dropped so the goal card never shows Chinese
+        t = t.replace(/[一-鿿]+/g, ' ').replace(/、/g, ', ').replace(/\s+([,;:)\]])/g, '$1').replace(/([(\[])\s+/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:|/]+|[\s,;:|/]+$/g, '').trim()
+        return t || 'Planning'
       }
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
@@ -381,11 +404,14 @@
           gameTime = phase + ' ' + hh + ':' + mm
         }
         document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title
+        // SURVIVED_DAYS_V1 累積存活天數:世界累積天數(Day N,跨死亡累計),status 若帶 survivalDays/day 優先
+        const dayNum = s.survivalDays ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
+        const survived = dayNum != null ? '<span class="survived-pill" title="Cumulative days survived in this world"><small>Survived</small><b>' + dayNum + '</b><small>days</small></span>' : ''
         document.getElementById('goal-bar').innerHTML =
-          '<div class="goal-row goal-main"><small>🎯 Main</small><b>' + esc(title) + '</b></div>' +
+          '<div class="goal-head"><span class="goal-head-title">🎯 ' + esc(title) + '</span>' + survived + '</div>' +
           '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
           '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
-          '<span class="goal-cells goal-meta">' + cell('Day', day) + cell('Game time', gameTime) + cell('Advancements', adv.replace(/^成就\s*/, '')) +
+          '<span class="goal-cells goal-meta">' + cell('Game time', gameTime) + cell('Advancements', adv.replace(/^成就\s*/, '')) +
           cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
           cell('Position', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
       }
