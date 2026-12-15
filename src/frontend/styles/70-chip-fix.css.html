@@ -54,6 +54,29 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
   /* 極窄屏先藏暱稱欄，彈幕輸入保留可用寬度 */
   #dm-name{display:none}
 }
+/* 三層目標面板：主線（標題列）／當前目標／小目標，meta 資訊格在最下。
+   半透明不擋中心準星，pointer-events none 不擋操作。 */
+#goal-bar{display:flex!important;flex-direction:column;align-items:stretch;gap:4px;width:min(440px,94vw)!important;pointer-events:none}
+.goal-row{display:flex;align-items:center;gap:8px;background:rgba(12,16,20,.55);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:4px 12px 4px 6px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 4px 18px rgba(0,0,0,.35);min-width:0}
+.goal-row small{flex:0 0 auto;font-size:11px;font-weight:800;letter-spacing:.05em;padding:2px 8px;border-radius:999px;color:#0c1014}
+.goal-row b{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.goal-current small{background:#7ee787}
+.goal-small small{background:#f2cc60}
+.goal-small b{font-size:12.5px;font-weight:600;opacity:.92}
+.goal-meta{justify-content:center}
+#token-banner{top:176px}
+@media(max-width:1100px){#token-banner{top:196px}}
+@media(max-width:640px){
+  #goal-bar{width:96vw!important;gap:3px}
+  .goal-row{padding:3px 10px 3px 5px}
+  .goal-row small{font-size:10.5px;padding:1px 7px}
+  .goal-row b{font-size:12.5px}
+  .goal-small b{font-size:12px}
+  .goal-meta .goal-cell{padding:1px 6px}
+  .goal-meta .goal-cell b{font-size:11px}
+  .goal-meta .goal-cell small{font-size:10px}
+  #token-banner{top:232px!important}
+}
 </style>
 </body>
 </html>

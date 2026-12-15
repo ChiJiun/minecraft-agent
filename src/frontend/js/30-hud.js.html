@@ -46,8 +46,8 @@
         }
       }
       let lastVitalsKey = ''
-      function renderVitals (health, food) {
-        const key = health + '|' + food
+      function renderVitals (health, food, oxygen, inWater) {
+        const key = health + '|' + food + '|' + oxygen + '|' + !!inWater
         if (key === lastVitalsKey) return
         lastVitalsKey = key
         const hearts = document.getElementById('hearts'); hearts.innerHTML = ''
@@ -63,6 +63,17 @@
           const img = document.createElement('img')
           img.src = TEX + 'gui/sprites/hud/food_' + (v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty') + '.png'
           foodEl.appendChild(img)
+        }
+        // 氧氣泡泡：水中（或氧氣未滿）顯示於飢餓條上方靠右，10 顆對應氧氣 20
+        const airEl = document.getElementById('air')
+        if (airEl) {
+          const oxy = oxygen == null ? 20 : Math.max(0, Math.min(20, oxygen))
+          if (inWater || oxy < 20) {
+            airEl.style.display = 'flex'; airEl.innerHTML = ''
+            const full = Math.floor(oxy / 2)
+            for (let i = 0; i < full; i++) { const img = document.createElement('img'); img.src = TEX + 'gui/sprites/hud/air.png'; airEl.appendChild(img) }
+            if (oxy % 2 === 1) { const img = document.createElement('img'); img.src = TEX + 'gui/sprites/hud/air_bursting.png'; airEl.appendChild(img) }
+          } else { airEl.style.display = 'none'; airEl.innerHTML = '' }
         }
       }
       let lastHeldName = null; let lastOffhandName = null
@@ -102,7 +113,7 @@
       function renderStatus (s) {
         renderHotbar(s.hotbar || [], s.heldSlot, s.slots, s.offhand)
         renderHand(s)
-        renderVitals(s.health ?? 20, s.food ?? 20)
+        renderVitals(s.health ?? 20, s.food ?? 20, s.oxygen, s.inWater)
         document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
         document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : ''
         const p = s.pos || {}
@@ -112,14 +123,18 @@
         const title = '主線通關打龍｜全成就挑戰'
         const day = titleM[2] || ''
         const adv = parts.find(t => /^成就/.test(t)) || ''
+        // 三層目標：主線（標題列）／當前目標（正在做的）／小目標（承諾子目標，去掉秒數與次數雜訊）
         const smallGoal = (parts.find(t => /^小目標/.test(t)) || '').replace(/^小目標[:：]\s*/, '')
+          .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || '規劃中'
         const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join('｜') || '探索中'
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
-        document.getElementById('goal-title-top').textContent = '🎯 ' + title
+        document.getElementById('goal-title-top').textContent = '🎯 主線目標：' + title.replace(/^主線/, '')
         document.getElementById('goal-bar').innerHTML =
-          '<span class="goal-cells">' + cell('天數', day) + cell('成就', adv.replace(/^成就\s*/, '')) +
+          '<div class="goal-row goal-current"><small>當前目標</small><b>' + esc(goal) + '</b></div>' +
+          '<div class="goal-row goal-small"><small>小目標</small><b>' + esc(smallGoal) + '</b></div>' +
+          '<span class="goal-cells goal-meta">' + cell('天數', day) + cell('成就', adv.replace(/^成就\s*/, '')) +
           cell('死亡', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
-          cell('小目標', smallGoal) + cell('當前目標', goal) + cell('座標', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
+          cell('座標', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
       }
       // 疾跑 FOV（原版 dynamic FOV）：依座標變化估速度，疾跑時 FOV 70→77 平滑過渡
       let lastPos = null; let lastPosT = 0; let targetFov = 70
