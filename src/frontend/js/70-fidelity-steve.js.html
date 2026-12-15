@@ -9,6 +9,7 @@
   const entityTrack = new Map()
   let botHumanoid = null; let botExact = null; let botVel = { x: 0, y: 0, z: 0 }
   let botMeshYaw = 0; let camFrame = { dist: 4.2, az: null, el: 0.32, at: 0, clear: true }
+  let humanoidCache = []; let humanoidCacheAt = 0; let camCenter = null; let lastCamFrameAt = 0 // THIRD_FULL_V1
   let crackMesh = null; let crackTexs = []; let crackState = { key: '', since: 0, stage: -1, target: null, rayAt: 0, rayTarget: null, rayHit: null }
   let steveDebug = {}; let landDipAt = 0; let prevVy = 0
   let offhandWorldMesh = null; let offhandWorldName = null
@@ -297,7 +298,7 @@
     const falling = vy < -3
     const breathe = Math.sin(now / 900) * 0.035
     const t = { laX: -swing * 0.75 + breathe, raX: swing * 0.75 - breathe,
-      laZ: 0.07, raZ: -0.07, llX: swing, rlX: -swing }
+      laZ: 0.13, raZ: -0.13, llX: swing, rlX: -swing }
     if (jumping || falling) {
       t.llX = jumping ? -0.45 : -0.25; t.rlX = jumping ? 0.35 : 0.5
       t.laX = -0.55; t.raX = digging ? -1.15 + Math.sin(now / 67) * 0.7 : -0.55
@@ -400,7 +401,7 @@
     // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
     const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)
     // 增亮+黑暗時實體(Steve/怪物)光照下限，避免世界亮了人還是黑的
-    const lmv = Math.max((lm[0] + lm[1] + lm[2]) / 3, gammaBright ? 0.35 + darkness * 0.27 : 0)
+    const lmv = Math.max((lm[0] + lm[1] + lm[2]) / 3, gammaBright ? 0.45 + darkness * 0.3 : 0) // THIRD_FULL_V1 夜間 Steve 手/腿可讀
     if (ambient) { ambient.intensity = 0.4 * lmv; ambient.color.setRGB(1, 1, 1) }
     if (directional) {
       directional.intensity = 0.6 * lmv
@@ -459,7 +460,9 @@
     document.getElementById('hurt-flash').style.opacity = hurt ? String(0.38 * (hurtUntil - now) / 500) : '0'
     document.getElementById('crack-overlay').style.display = 'none' // 改用貼面 crackMesh
     let botAnim = null
-    for (const h of findHumanoids()) {
+    if (now - humanoidCacheAt > 500 || !humanoidCache.length) { humanoidCache = findHumanoids(); humanoidCacheAt = now }
+    const humanoidsNow = humanoidCache
+    for (const h of humanoidsNow) {
       const p = new THREE.Vector3(); h.mesh.getWorldPosition(p)
       const key = h.mesh.uuid
       let tr = entityTrack.get(key)
@@ -478,7 +481,7 @@
         tr.p.copy(p); tr.t = now
       }
       const distToStatus = status && status.pos ? Math.hypot(p.x - status.pos.x, p.y - status.pos.y, p.z - status.pos.z) : 999
-      const isBot = distToStatus < 10
+      const isBot = humanoidsNow.length === 1 || distToStatus < 10 // THIRD_FULL_V1: status 座標常領先 viewer 實體 >10 格,舊判定讓 botExact 凍結、相機/手持物留在舊位置(Steve 被牆擋只剩浮空鎬)
       const moveYaw = tr.speed > 0.4 ? Math.atan2(tr.vx, tr.vz) : null
       const meshYaw = h.mesh.parent ? h.mesh.parent.rotation.y : h.mesh.rotation.y
       const anim = animateHumanoid(h, tr.speed, tr.vy, tr.phase, isBot && digging, isBot && hurt, now, moveYaw, meshYaw, dt)
@@ -514,15 +517,15 @@
             offhandWorldMesh.scale.set(0.75, 0.6, 1)
           }
         }
-        const yaw = botExact ? (botMeshYaw || 0) : -(status.yaw || 0) // mineflayer yaw 與 THREE rotation.y 反號
+        const yaw = botExact ? (botMeshYaw || 0) + Math.PI : -(status.yaw || 0) // THIRD_FULL_V1 有效朝向 yaw=meshYaw+PI,左右手才不互換
         const leftX = Math.cos(yaw); const leftZ = -Math.sin(yaw)
         const fwdX = Math.sin(yaw); const fwdZ = Math.cos(yaw)
         // THIRD_ANIM_V1 副手跟左臂擺動：手位置 = 肩(1.38) + 臂向(前 -sin、垂 -cos)×0.7
         const la = botArmRot.la
         offhandWorldMesh.position.set(
-          basePos.x + leftX * 0.42 + fwdX * (-Math.sin(la) * 0.7 + 0.16),
+          basePos.x + leftX * 0.6 + fwdX * (-Math.sin(la) * 0.7 + 0.16),
           basePos.y + 1.38 - Math.cos(la) * 0.7,
-          basePos.z + leftZ * 0.42 + fwdZ * (-Math.sin(la) * 0.7 + 0.16))
+          basePos.z + leftZ * 0.6 + fwdZ * (-Math.sin(la) * 0.7 + 0.16))
         offhandWorldMesh.rotation.set(-0.06 + la * 0.25, yaw, 0.05)
         offhandWorldMesh.visible = !!offhandWorldMesh.material.map
       } else { offhandWorldMesh.visible = false; if (!off) offhandWorldName = null }
@@ -544,18 +547,19 @@
             if (heldWorldName === held.name) { heldWorldMesh.material.map = t; heldWorldMesh.material.needsUpdate = true }
           })
         }
-        const yaw = botExact ? (botMeshYaw || 0) : -(status.yaw || 0)
+        const yaw = botExact ? (botMeshYaw || 0) + Math.PI : -(status.yaw || 0)
         const rightX = -Math.cos(yaw); const rightZ = Math.sin(yaw)
         const fwdX = Math.sin(yaw); const fwdZ = Math.cos(yaw)
         const ra = botArmRot.ra
         const isTool = /pickaxe|_axe|sword|shovel|hoe|bow|trident|fishing_rod|shears/.test(held.name)
         const isBlock = /dirt|stone|cobble|planks|_log|sand|gravel|glass|torch|bed|table|furnace|chest/.test(held.name)
-        heldWorldMesh.scale.setScalar(isTool ? 1.05 : isBlock ? 0.88 : 0.8)
+        heldWorldMesh.scale.setScalar(isTool ? 1.3 : isBlock ? 0.95 : 0.85)
         heldWorldMesh.position.set(
-          basePos.x + rightX * 0.48 + fwdX * (-Math.sin(ra) * 0.78 + 0.18),
+          basePos.x + rightX * 0.64 + fwdX * (-Math.sin(ra) * 0.78 + 0.18),
           basePos.y + 1.38 - Math.cos(ra) * 0.78 + (isTool ? 0.12 : 0),
-          basePos.z + rightZ * 0.48 + fwdZ * (-Math.sin(ra) * 0.78 + 0.18))
-        heldWorldMesh.rotation.set(ra * 0.45, yaw, isTool ? -0.65 : -0.12)
+          basePos.z + rightZ * 0.64 + fwdZ * (-Math.sin(ra) * 0.78 + 0.18))
+        const camYaw = camera ? Math.atan2(camera.position.x - heldWorldMesh.position.x, camera.position.z - heldWorldMesh.position.z) : yaw
+        heldWorldMesh.rotation.set(ra * 0.35, yaw + wrapAngle(camYaw - yaw) * 0.55, isTool ? -0.4 : -0.1) // THIRD_FULL_V1 工具朝相機偏轉,不再側面縮成一條線
         heldWorldMesh.visible = !!heldWorldMesh.material.map
       } else { heldWorldMesh.visible = false; if (!held) heldWorldName = null }
       window.__duetHeldWorld = () => ({ name: heldWorldName, visible: heldWorldMesh.visible,
@@ -615,7 +619,7 @@
     }
     if (prevVy < -4.5 && botVel.y > -1) landDipAt = now
     prevVy = botVel.y
-    steveDebug = { humanoids: findHumanoids().length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0 }, digging }
+    steveDebug = { humanoids: humanoidsNow.length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0 }, digging }
     window.__duetSteve = () => steveDebug
     const posAttr = particles.geometry.getAttribute('position')
     for (let i = 0; i < particleData.length; i++) {
@@ -646,9 +650,18 @@
       // 改為自有平滑 az/el/dist 後精確定位；候選含四方位+bot 朝向軸（1 格寬隧道軸向），
       // clear 要求遮擋距離 > 相機距離+0.35，相機不貼牆。
       if (inited && window.__duetViewMode && window.__duetViewMode() === 'third' && botExact) {
+        // THIRD_FULL_V1 相機全面重做:
+        // 1) 優先 bot 背後(舊版固定世界方向,bot 常面對鏡頭/側身,前景牆柱遮擋)
+        // 2) 候選評分:背後偏差+仰角偏差+距離縮短一起算,坑洞先縮距再陡角俯視
+        // 3) 中心射線+四向偏移射線查遮擋,相機不貼牆/不進樹葉
+        // 4) 手機直式拉遠距離,Steve 不巨型;dt 平滑不跳幀;大角度切換直接跳不旋轉穿牆
         const THREE = window.THREE
         const now = performance.now()
-        const center = botExact.clone(); center.y += 0.95
+        const rawCenter = botExact.clone(); rawCenter.y += 0.95
+        if (!camCenter || camCenter.distanceTo(rawCenter) > 3) camCenter = rawCenter.clone()
+        else camCenter.lerp(rawCenter, Math.min(1, Math.max(0.4, (now - lastCamFrameAt) / 1000 * 14)))
+        lastCamFrameAt = now
+        const center = camCenter.clone()
         if (now - lastRayAt > 60) {
           lastRayAt = now
           worldMeshes = []
@@ -659,62 +672,67 @@
             }
           })
         }
-        if (camFrame.az == null) { camFrame.az = botMeshYaw + Math.PI; camFrame.el = 0.32; camFrame.dist = 4.2 }
-        const wantDist = 4.2
-        if (now - camFrame.at > 250 && worldMeshes.length) {
+        const behindAz = botMeshYaw // THIRD_FULL_V1 實測模型朝向 -z,meshYaw 本身就是背後方向(+PI 是正面,bot 面對鏡頭)
+        if (camFrame.az == null) { camFrame.az = behindAz; camFrame.el = 0.3; camFrame.dist = 4.2 }
+        const aspect = c.aspect || (window.innerWidth / Math.max(1, window.innerHeight))
+        const wantDist = aspect < 0.8 ? 5.8 : aspect < 1.2 ? 5.0 : 4.3
+        if (now - camFrame.at > 220 && worldMeshes.length) {
           camFrame.at = now
-          const baseAz = camFrame.tAz != null ? camFrame.tAz : camFrame.az
-          const candAz = [baseAz, botMeshYaw + Math.PI, botMeshYaw, 0, Math.PI / 2, Math.PI, -Math.PI / 2]
-          const azOffs = [0, 0.18, -0.18, 0.36, -0.36, 0.55, -0.55, 0.8, -0.8, 1.1, -1.1, 1.45, -1.45, 1.85, -1.85, 2.3, -2.3, Math.PI]
-          const els = [0.32, 0.16, 0.05, 0.5, 0.8, 1.1, 1.35]
-          const dists = [wantDist, 3.4, 2.8, 2.2, 1.8]
-          let found = null; let best = null
           const mats = [...new Set(worldMeshes.map(m => m.material))]
           mats.forEach(m => { m.side = THREE.DoubleSide })
-          const tryDir = (az2, e2, d2) => {
-            const dir = new THREE.Vector3(Math.sin(az2) * Math.cos(e2), Math.sin(e2), Math.cos(az2) * Math.cos(e2))
-            raycaster.set(center, dir); raycaster.far = d2 + 0.35
-            let hits = []
-            try { hits = raycaster.intersectObjects(worldMeshes, false) } catch {}
-            return hits.length ? hits[0].distance : d2 + 0.35
+          const rayHit = (origin, dir, far) => {
+            raycaster.set(origin, dir); raycaster.far = far
+            try { const h = raycaster.intersectObjects(worldMeshes, false); return h.length ? h[0].distance : far } catch { return far }
           }
-          // 距離優先：先找長距離正常角度，坑洞裡再退到陡角俯視（el 1.1-1.35 從坑口看下去）
-          outer:
-          for (const d2 of dists) {
-            for (const e2 of els) {
-              for (const cAz of candAz) {
-                for (const dOff of (cAz === baseAz ? azOffs : [0])) {
-                  const hitDist = tryDir(cAz + dOff, e2, d2)
-                  if (!best || hitDist > best.hitDist) best = { az: cAz + dOff, el: e2, hitDist }
-                  if (hitDist > d2 + 0.3) { found = { az: cAz + dOff, el: e2, dist: d2 }; break outer }
-                }
-              }
+          const clearance = (az2, e2) => {
+            const dir = new THREE.Vector3(Math.sin(az2) * Math.cos(e2), Math.sin(e2), Math.cos(az2) * Math.cos(e2))
+            let hit = rayHit(center, dir, wantDist + 0.4)
+            // 偏移射線:相機本體有體積,中心通但邊緣貼牆一樣穿模/前景巨牆
+            const side = new THREE.Vector3(dir.z, 0, -dir.x).normalize()
+            for (const [ox, oy] of [[0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.25]]) {
+              const o2 = center.clone().addScaledVector(side, ox); o2.y += oy
+              hit = Math.min(hit, rayHit(o2, dir, wantDist + 0.4))
+            }
+            return hit
+          }
+          let best = null
+          const azCands = []
+          for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.15, -1.15, 1.55, -1.55, 2.0, -2.0, 2.5, -2.5, Math.PI]) azCands.push(behindAz + off)
+          if (camFrame.tAz != null) azCands.push(camFrame.tAz) // 遲滯:現行角度同分優先,避免左右跳
+          for (const az2 of azCands) {
+            for (const e2 of [0.3, 0.15, 0.45, 0.65, 0.9, 1.2]) {
+              const hit = clearance(az2, e2)
+              const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
+              const azDev = Math.abs(wrapAngle(az2 - behindAz))
+              const score = azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + (wantDist - dist2) * 0.55 +
+                (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
+                (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) // 狹小空間寧可陡角俯視也不要巨型臉貼鏡頭
+              if (!best || score < best.score) best = { az: az2, el: e2, dist: dist2, score, clear: hit > wantDist + 0.3 }
             }
           }
           mats.forEach(m => { m.side = THREE.FrontSide })
-          if (found) {
-            camFrame.tAz = found.az; camFrame.tEl = found.el; camFrame.tDist = found.dist; camFrame.clear = true
-          } else if (best) {
-            camFrame.tAz = best.az; camFrame.tEl = best.el
-            camFrame.tDist = Math.max(1.8, Math.min(wantDist, best.hitDist - 0.35)); camFrame.clear = false
+          if (best) {
+            camFrame.tAz = best.az; camFrame.tEl = best.el; camFrame.tDist = best.dist; camFrame.clear = best.clear
+            camFrame.score = +best.score.toFixed(2); camFrame.wantDist = wantDist
           }
         }
         if (camFrame.tAz != null) {
-          const k = camFrame.clear ? 0.35 : 1 // 不清時直接跳到最佳角度，不旋轉穿牆
+          const jump = Math.abs(wrapAngle(camFrame.tAz - camFrame.az))
+          const k = jump > 1.1 ? 1 : Math.min(1, 0.16 + jump * 0.25) // 大切換跳過,不旋轉穿牆;小修正平滑跟隨背後
           camFrame.az += wrapAngle(camFrame.tAz - camFrame.az) * k
-          camFrame.el += ((camFrame.tEl != null ? camFrame.tEl : 0.32) - camFrame.el) * k
-          camFrame.dist += ((camFrame.tDist != null ? camFrame.tDist : wantDist) - camFrame.dist) * k
+          camFrame.el += ((camFrame.tEl != null ? camFrame.tEl : 0.3) - camFrame.el) * Math.max(k, 0.25)
+          camFrame.dist += ((camFrame.tDist != null ? camFrame.tDist : wantDist) - camFrame.dist) * Math.max(k, 0.3)
         }
         const dir = new THREE.Vector3(Math.sin(camFrame.az) * Math.cos(camFrame.el), Math.sin(camFrame.el), Math.cos(camFrame.az) * Math.cos(camFrame.el))
         c.position.copy(center).addScaledVector(dir, camFrame.dist)
-        c.lookAt(center.x, center.y, center.z)
-        if (c.near !== 0.05) { c.near = 0.05; c.updateProjectionMatrix() }
+        c.lookAt(center.x, center.y + 0.18, center.z) // Steve 略低於畫面中心,不被目標卡遮頭
+        if (c.near !== 0.08) { c.near = 0.08; c.updateProjectionMatrix() }
         camFrame.pos = c.position.toArray().map(v => +v.toFixed(2))
         camFrame.center = center.toArray().map(v => +v.toFixed(2))
-        // 封閉小洞無處放相機：距離 <1.2 時隱藏 Steve 本體+副手，避免巨型穿模填滿畫面
-        if (botHumanoid && botHumanoid.mesh) botHumanoid.mesh.visible = camFrame.dist >= 1.2
-        if (offhandWorldMesh && camFrame.dist < 1.2) offhandWorldMesh.visible = false
-        if (heldWorldMesh && camFrame.dist < 1.2) heldWorldMesh.visible = false
+        camFrame.behindDev = +Math.abs(wrapAngle(camFrame.az - behindAz)).toFixed(2)
+        if (botHumanoid && botHumanoid.mesh) botHumanoid.mesh.visible = camFrame.dist >= 1.05
+        if (offhandWorldMesh && camFrame.dist < 1.05) offhandWorldMesh.visible = false
+        if (heldWorldMesh && camFrame.dist < 1.05) heldWorldMesh.visible = false
       }
       if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && botHumanoid && botHumanoid.mesh && !botHumanoid.mesh.visible) botHumanoid.mesh.visible = true
       if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && landDipAt) {
