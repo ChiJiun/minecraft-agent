@@ -12,6 +12,7 @@
   let crackMesh = null; let crackTexs = []; let crackState = { key: '', since: 0, stage: -1, target: null, rayAt: 0, rayTarget: null, rayHit: null }
   let steveDebug = {}; let landDipAt = 0; let prevVy = 0
   let offhandWorldMesh = null; let offhandWorldName = null
+  let heldWorldMesh = null; let heldWorldName = null; let botArmRot = { la: 0, ra: 0 } // THIRD_ANIM_V1
   function shieldCanvas () {
     const c = document.createElement('canvas'); c.width = 48; c.height = 64
     const g = c.getContext('2d')
@@ -158,6 +159,12 @@
       new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.08, side: THREE.DoubleSide }))
     offhandWorldMesh.visible = false; offhandWorldMesh.frustumCulled = false; offhandWorldMesh.renderOrder = 3
     scene.add(offhandWorldMesh)
+    // THIRD_ANIM_V1 主手物品（鎬/劍/方塊/食物）：舊版第三人稱完全沒渲染主手，只剩副手平面
+    heldWorldMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.58),
+      new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.08, side: THREE.DoubleSide }))
+    heldWorldMesh.visible = false; heldWorldMesh.frustumCulled = false; heldWorldMesh.renderOrder = 3
+    heldWorldMesh.rotation.order = 'YXZ'
+    scene.add(heldWorldMesh)
 
     // 挖掘粒子池
     const N = 260
@@ -280,42 +287,51 @@
   }
 
   const wrapAngle = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a }
-  function animateHumanoid (h, speed, vy, phase, digging, hurt, now, moveYaw, meshYaw) {
+  function animateHumanoid (h, speed, vy, phase, digging, hurt, now, moveYaw, meshYaw, dt) {
+    // THIRD_ANIM_V1：目標姿勢 + 平滑過渡，狀態切換不再瞬間跳姿；
+    // 走路與挖掘可同時（腿照走、右臂揮），跳躍不再雙臂舉過頭。
     const b = h.bones
     const amp = Math.min(1, speed / 4.3)
     const swing = Math.sin(phase) * 0.78 * amp
     const jumping = vy > 1.4
     const falling = vy < -3
+    const breathe = Math.sin(now / 900) * 0.035
+    const t = { laX: -swing * 0.75 + breathe, raX: swing * 0.75 - breathe,
+      laZ: 0.07, raZ: -0.07, llX: swing, rlX: -swing }
     if (jumping || falling) {
-      b.leftLeg.rotation.x = -0.55; b.rightLeg.rotation.x = 0.4
-      b.leftArm.rotation.x = -2.55; b.rightArm.rotation.x = digging ? -1.7 + Math.sin(now / 67) * 0.95 : -2.55
-      b.leftArm.rotation.z = 0.28; b.rightArm.rotation.z = -0.28
+      t.llX = jumping ? -0.45 : -0.25; t.rlX = jumping ? 0.35 : 0.5
+      t.laX = -0.55; t.raX = digging ? -1.15 + Math.sin(now / 67) * 0.7 : -0.55
+      t.laZ = 0.22; t.raZ = -0.22
     } else if (digging) {
-      // 挖掘：右臂大揮（0.42s 週期，與第一人稱手部同步），左臂微擺，腿站穩微屈
       const cyc = (now % 300) / 300 // 原版揮手 6 ticks
-      const raise = Math.sin(cyc * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5 // 0..1
-      b.rightArm.rotation.x = -0.35 - raise * 1.95
-      b.leftArm.rotation.x = -0.18 + Math.sin(cyc * Math.PI * 2) * 0.14
-      b.leftArm.rotation.z = 0.1; b.rightArm.rotation.z = -0.12
-      b.leftLeg.rotation.x = 0.1; b.rightLeg.rotation.x = -0.1
-    } else {
-      b.leftLeg.rotation.x = swing; b.rightLeg.rotation.x = -swing
-      b.leftArm.rotation.x = -swing * 0.75
-      b.rightArm.rotation.x = swing * 0.75
-      b.leftArm.rotation.z = 0.07; b.rightArm.rotation.z = -0.07
+      const raise = Math.sin(cyc * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5
+      t.raX = -0.35 - raise * 1.95
+      t.laX = amp > 0.15 ? -swing * 0.75 : -0.18 + Math.sin(cyc * Math.PI * 2) * 0.14
+      t.laZ = 0.1; t.raZ = -0.12
+      if (amp <= 0.15) { t.llX = 0.1; t.rlX = -0.1 } // 移動中腿照走，不站定
     }
-    // 身體朝向移動方向、頭部保持看向（yaw 差由頭補回），挖掘低頭
     let bodyYaw = 0
     if (moveYaw != null && meshYaw != null && amp > 0.15) {
       bodyYaw = Math.max(-0.75, Math.min(0.75, wrapAngle(moveYaw - meshYaw))) * amp
     }
-    // 前傾繞腰部樞軸（waist pivot y=12 髖部），不可繞 body 樞軸（y=24 頸部）否則軀幹底與腿脫節
-    const lean = digging ? 0.14 : amp * 0.06
-    if (b.body) { b.body.rotation.y = bodyYaw; b.body.rotation.x = 0 }
-    if (b.waist) { b.waist.rotation.x = lean; b.waist.rotation.y = 0 }
+    const lean = digging ? 0.14 : amp * 0.08
+    const headY = -bodyYaw
+    const headX = (digging ? 0.42 : (status && status.pitch != null ? -status.pitch : Math.sin(now / 2400) * 0.05)) - lean
+    // 平滑：揮臂快跟（挖掘週期 300ms 不能糊掉），其餘慢跟消除跳姿
+    const kFast = Math.min(1, (dt || 0.016) * (digging ? 34 : 16))
+    const kSlow = Math.min(1, (dt || 0.016) * 12)
+    const lerp = (cur, tgt, k) => cur + (tgt - cur) * k
+    b.leftArm.rotation.x = lerp(b.leftArm.rotation.x, t.laX, kFast)
+    b.rightArm.rotation.x = lerp(b.rightArm.rotation.x, t.raX, kFast)
+    b.leftArm.rotation.z = lerp(b.leftArm.rotation.z, t.laZ, kSlow)
+    b.rightArm.rotation.z = lerp(b.rightArm.rotation.z, t.raZ, kSlow)
+    b.leftLeg.rotation.x = lerp(b.leftLeg.rotation.x, t.llX, kSlow)
+    b.rightLeg.rotation.x = lerp(b.rightLeg.rotation.x, t.rlX, kSlow)
+    if (b.body) { b.body.rotation.y = lerp(b.body.rotation.y, bodyYaw, kSlow); b.body.rotation.x = 0 }
+    if (b.waist) { b.waist.rotation.x = lerp(b.waist.rotation.x, lean, kSlow); b.waist.rotation.y = 0 }
     if (b.head) {
-      b.head.rotation.y = -bodyYaw
-      b.head.rotation.x = (digging ? 0.42 : (status && status.pitch != null ? -status.pitch : Math.sin(now / 2400) * 0.05)) - lean
+      b.head.rotation.y = lerp(b.head.rotation.y, headY, kSlow)
+      b.head.rotation.x = lerp(b.head.rotation.x, headX, kSlow)
     }
     const mat = h.mesh.material
     if (mat && mat.emissive) mat.emissive.setHex(hurt ? 0xaa1111 : 0x000000)
@@ -367,14 +383,14 @@
     fog.near = tf.near; fog.far = tf.far
     if (renderer && renderer.setClearColor) renderer.setClearColor(fog.color)
 
-    // 增亮模式額外的 CSS 提亮（地下/夜晚）；原版模式不加。舊上限 1.35 實測仍近黑，拉到 1.55。
-    const targetFactor = gammaBright ? 1 + darkness * 0.55 : 1
+    // 增亮模式額外的 CSS 提亮（地下/夜晚）；原版模式不加。RENDER_BRIGHT_TUNE_V1：1.55 三重疊加洗色，調到 1.28 並保留對比。
+    const targetFactor = gammaBright ? 1 + darkness * 0.28 : 1
     const curFactor = window.__duetBrightFactor == null ? targetFactor : window.__duetBrightFactor
     const brightFactor = curFactor + (targetFactor - curFactor) * Math.min(1, dt * 1.5)
     if (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null) {
       window.__duetBrightFactor = brightFactor
       document.documentElement.style.setProperty('--duet-bright', brightFactor.toFixed(3))
-      document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.35).toFixed(3))
+      document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.12).toFixed(3))
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
     // 標籤每幀校正（舊版只在倍率變化時更新，第一人稱曾出現增亮中卻看不到標籤）
@@ -384,7 +400,7 @@
     // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
     const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)
     // 增亮+黑暗時實體(Steve/怪物)光照下限，避免世界亮了人還是黑的
-    const lmv = Math.max((lm[0] + lm[1] + lm[2]) / 3, gammaBright ? 0.35 + darkness * 0.45 : 0)
+    const lmv = Math.max((lm[0] + lm[1] + lm[2]) / 3, gammaBright ? 0.35 + darkness * 0.27 : 0)
     if (ambient) { ambient.intensity = 0.4 * lmv; ambient.color.setRGB(1, 1, 1) }
     if (directional) {
       directional.intensity = 0.6 * lmv
@@ -432,7 +448,7 @@
 
     // bot 影子 + Steve 動畫
     const goalText = (status && status.goal) || ''
-    const digging = !!(status && status.digging) || /挖|砍|採集|地下工作|狩獵|戰鬥/.test(goalText)
+    const digging = !!(status && status.digging && now - statusAt <= 2000) // THIRD_ANIM_V1 只認實際挖掘，目標文字猜測會對空揮臂
     walkAmp += (Math.min(1, botSpeed / 4.3) - walkAmp) * Math.min(1, dt * 7)
     if (status && status.pos) {
       blobShadow.position.set(status.pos.x, status.pos.y + 0.03, status.pos.z)
@@ -465,10 +481,11 @@
       const isBot = distToStatus < 10
       const moveYaw = tr.speed > 0.4 ? Math.atan2(tr.vx, tr.vz) : null
       const meshYaw = h.mesh.parent ? h.mesh.parent.rotation.y : h.mesh.rotation.y
-      const anim = animateHumanoid(h, tr.speed, tr.vy, tr.phase, isBot && digging, isBot && hurt, now, moveYaw, meshYaw)
+      const anim = animateHumanoid(h, tr.speed, tr.vy, tr.phase, isBot && digging, isBot && hurt, now, moveYaw, meshYaw, dt)
       if (isBot) {
         botHumanoid = h; botExact = p.clone(); botMeshYaw = meshYaw
         botVel = { x: tr.vx, y: tr.vy, z: tr.vz }
+        botArmRot = { la: h.bones.leftArm.rotation.x, ra: h.bones.rightArm.rotation.x }
         botAnim = { ...anim, speed: tr.speed, vy: tr.vy, phase: tr.phase, moveYaw, meshYaw,
           bones: { la: h.bones.leftArm.rotation.x, ra: h.bones.rightArm.rotation.x,
             ll: h.bones.leftLeg.rotation.x, rl: h.bones.rightLeg.rotation.x,
@@ -500,15 +517,50 @@
         const yaw = botExact ? (botMeshYaw || 0) : -(status.yaw || 0) // mineflayer yaw 與 THREE rotation.y 反號
         const leftX = Math.cos(yaw); const leftZ = -Math.sin(yaw)
         const fwdX = Math.sin(yaw); const fwdZ = Math.cos(yaw)
+        // THIRD_ANIM_V1 副手跟左臂擺動：手位置 = 肩(1.38) + 臂向(前 -sin、垂 -cos)×0.7
+        const la = botArmRot.la
         offhandWorldMesh.position.set(
-          basePos.x + leftX * 0.44 + fwdX * 0.2,
-          basePos.y + 0.88,
-          basePos.z + leftZ * 0.44 + fwdZ * 0.2)
-        offhandWorldMesh.rotation.set(-0.06, yaw, 0.05)
+          basePos.x + leftX * 0.42 + fwdX * (-Math.sin(la) * 0.7 + 0.16),
+          basePos.y + 1.38 - Math.cos(la) * 0.7,
+          basePos.z + leftZ * 0.42 + fwdZ * (-Math.sin(la) * 0.7 + 0.16))
+        offhandWorldMesh.rotation.set(-0.06 + la * 0.25, yaw, 0.05)
         offhandWorldMesh.visible = !!offhandWorldMesh.material.map
       } else { offhandWorldMesh.visible = false; if (!off) offhandWorldName = null }
       window.__duetOffhandWorld = () => ({ name: offhandWorldName, visible: offhandWorldMesh.visible,
         pos: offhandWorldMesh.position.toArray().map(v => +v.toFixed(2)) })
+    }
+
+    // THIRD_ANIM_V1 主手物品：跟右臂手端，工具斜持、方塊/食物正持
+    if (heldWorldMesh) {
+      const held = status && status.hotbar ? status.hotbar[status.heldSlot] : null
+      const third = window.__duetViewMode && window.__duetViewMode() === 'third'
+      const basePos = botExact || (status && status.pos ? { x: status.pos.x, y: status.pos.y, z: status.pos.z } : null)
+      if (held && held.name && third && basePos && camFrame.dist >= 1.2) {
+        if (held.name !== heldWorldName) {
+          heldWorldName = held.name
+          heldWorldMesh.visible = false
+          new THREE.TextureLoader().load(window.__duetIconUrl ? window.__duetIconUrl(held.name) : TEX + 'items/' + held.name + '.png', t => {
+            t.magFilter = THREE.NearestFilter
+            if (heldWorldName === held.name) { heldWorldMesh.material.map = t; heldWorldMesh.material.needsUpdate = true }
+          })
+        }
+        const yaw = botExact ? (botMeshYaw || 0) : -(status.yaw || 0)
+        const rightX = -Math.cos(yaw); const rightZ = Math.sin(yaw)
+        const fwdX = Math.sin(yaw); const fwdZ = Math.cos(yaw)
+        const ra = botArmRot.ra
+        const isTool = /pickaxe|_axe|sword|shovel|hoe|bow|trident|fishing_rod|shears/.test(held.name)
+        const isBlock = /dirt|stone|cobble|planks|_log|sand|gravel|glass|torch|bed|table|furnace|chest/.test(held.name)
+        heldWorldMesh.scale.setScalar(isTool ? 1.05 : isBlock ? 0.88 : 0.8)
+        heldWorldMesh.position.set(
+          basePos.x + rightX * 0.48 + fwdX * (-Math.sin(ra) * 0.78 + 0.18),
+          basePos.y + 1.38 - Math.cos(ra) * 0.78 + (isTool ? 0.12 : 0),
+          basePos.z + rightZ * 0.48 + fwdZ * (-Math.sin(ra) * 0.78 + 0.18))
+        heldWorldMesh.rotation.set(ra * 0.45, yaw, isTool ? -0.65 : -0.12)
+        heldWorldMesh.visible = !!heldWorldMesh.material.map
+      } else { heldWorldMesh.visible = false; if (!held) heldWorldName = null }
+      window.__duetHeldWorld = () => ({ name: heldWorldName, visible: heldWorldMesh.visible,
+        pos: heldWorldMesh.position.toArray().map(v => +v.toFixed(2)),
+        rot: [heldWorldMesh.rotation.x, heldWorldMesh.rotation.y, heldWorldMesh.rotation.z].map(v => +v.toFixed(2)) })
     }
 
     // 方塊破壞裂紋貼面 + 粒子：只認 status.digging 的實際 progress。
@@ -662,6 +714,7 @@
         // 封閉小洞無處放相機：距離 <1.2 時隱藏 Steve 本體+副手，避免巨型穿模填滿畫面
         if (botHumanoid && botHumanoid.mesh) botHumanoid.mesh.visible = camFrame.dist >= 1.2
         if (offhandWorldMesh && camFrame.dist < 1.2) offhandWorldMesh.visible = false
+        if (heldWorldMesh && camFrame.dist < 1.2) heldWorldMesh.visible = false
       }
       if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && botHumanoid && botHumanoid.mesh && !botHumanoid.mesh.visible) botHumanoid.mesh.visible = true
       if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && landDipAt) {
