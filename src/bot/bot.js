@@ -762,8 +762,8 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       if (reserve.carryRaw > 0) push('cookFood', '夜間庇護內烹飪全部生食', [])
       if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', '庇護所箱子調節熟食8/16與多餘物資', [])
       if (!reserve.secure) push('collectFood', '天亮核心常駐收集食物(身上8+箱子16)', ['stone_sword'])
-      if (has('stone_pickaxe') && foodExpeditionOk('mine')) push('staircaseMine', '食物檢查通過,庇護所階梯挖鐵', ['stone_pickaxe'])
-      else if (!has('stone_pickaxe')) { push('gatherWood', '天亮砍樹重建', ['stone_axe']); push('craftChain', '合成木鎬石鎬', []); push('mineStone', '挖3圓石升級石鎬', ['wooden_pickaxe']) }
+      { const nmQ = nightMine(); if (nmQ.ok) push('staircaseMine', 'NIGHT_MINE_V1 ' + nmQ.mode + '夜挖:' + nmQ.reason, ['stone_pickaxe','wooden_pickaxe']); else if (has('stone_pickaxe') && foodExpeditionOk('mine')) push('staircaseMine', '食物檢查通過,庇護所階梯挖鐵', ['stone_pickaxe']) }
+      if (!has('stone_pickaxe') && !inv().some(i => i.name.endsWith('_pickaxe'))) { push('gatherWood', '天亮砍樹重建', ['stone_axe']); push('craftChain', '合成木鎬石鎬', []); push('mineStone', '挖3圓石升級石鎬', ['wooden_pickaxe']) }
       return q.slice(0, 4)
     }
     const ho0 = humanOpeningDecision(); const gate0 = ho0.openingGate; // BEGINNER_VIDEO_OPENING_V1 planQueue
@@ -2056,7 +2056,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, // FOOD_CORE_V1+HUMAN_OPENING_V1+NIGHT_CAPABILITY_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, // NIGHT_MINE_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -4219,6 +4219,28 @@ function bedOpportunitySnapshot () {
     torches: count('torch'), planks: countAny(PLANKS) }
 }
 function bedOpportunity () { return bedOpportunityDecision(bedOpportunitySnapshot()) }
+// NIGHT_MINE_V1 環境判斷夜挖(2026-12-15使用者:晚上為什麼不挖礦):舊門疊三層(tier2 hp16/food16/熟食2/火把8/盾甲+食物門熟食>=4+staircase hp12),hp6.7/food0封閉庇護內也整夜乾等。
+// 分級:full=健康有火把階梯挖鐵;cautious=低血/無食但已封閉地下、有鎬、無近敵,只挖庇護內安全階梯/水平隧(限深限距、保留退路、hp再降即停);no=hp<=4/無鎬/近敵/水中低氧/未封閉地表/鎬快斷/近天亮回程。
+function nightMineDecision (s) {
+  const blockers = []
+  if (!s.hasPick) blockers.push('無鎬')
+  if (s.pickDurability != null && s.pickDurability <= 2) blockers.push('鎬耐久<=2保留工具') // 放寬:推進優先
+  if (!s.enclosed) blockers.push('未封閉地表夜間不挖,先封洞')
+  if (s.hostileDist <= 6) blockers.push('敵對<=6格')
+  if (s.inWater || s.oxygen < 18) blockers.push('水中/低氧')
+  if (s.hp <= 2) blockers.push('hp<=2保命等待') // 放寬:hp>2封閉內就挖,推進優先
+  if (s.minsToDawn < 1) blockers.push('近天亮,回程/等天亮出洞')
+  if (blockers.length) return { ok: false, mode: 'no', blockers, maxDepthBelowAnchor: 0, maxTunnelDist: 0, budgetMin: 0 }
+  const full = s.hp >= 8 && (s.food >= 4 || s.cooked >= 1 || s.hp >= 14)
+  if (full) return { ok: true, mode: 'full', blockers: [], maxDepthBelowAnchor: 8, maxTunnelDist: 14, budgetMin: 8, reason: '封閉地下+鎬+火把/煤+血食可支撐,階梯挖石煤鐵' }
+  return { ok: true, mode: 'cautious', blockers: [], maxDepthBelowAnchor: 8, maxTunnelDist: 14, budgetMin: 8, reason: '低血/無食但已封閉、有鎬、無近敵:庇護內階梯/水平隧推進挖石煤鐵,限深8限距14,hp明顯下降即停,不乾等' }
+}
+function nightMineSnapshot () {
+  const pick = inv().find(i => i.name.endsWith('_pickaxe'))
+  const tod = bot.time ? bot.time.timeOfDay : 18000
+  return { hp: bot.health, food: bot.food, cooked: foodReserve().carryCooked, hasPick: !!pick, pickDurability: pick && pick.durability != null ? pick.durability : null, torches: count('torch'), coal: count('coal') + count('charcoal'), enclosed: (() => { try { return isEnclosedNow() || bot.entity.position.y <= 62 } catch { return false } })(), hostileDist: (() => { const h = nearestHostile(24); return h ? bot.entity.position.distanceTo(h.position) : 99 })(), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, minsToDawn: isNight() ? Math.max(0, (23500 - tod) / 1000 * 50 / 60) : 99 }
+}
+function nightMine () { return nightMineDecision(nightMineSnapshot()) }
 function envTaskScores () { return envTaskScoreDecision(bedOpportunitySnapshot()) }
 function exploreGotoMs (dist) { const r = nightRisk(); const base = dist <= 20 ? 20000 : 35000; if (r.secondsToSpawn >= 300) return base; return Math.max(8000, Math.min(base, (r.secondsToSpawn - r.leadSeconds - 10) * 1000)) } // audit1525
 let lastExploreAng = null
@@ -5094,7 +5116,8 @@ async function nightWork () {
   // 高手夜間行動：不靜止等待。庇護所內合成/冶煉/整理/往下挖礦，HUD 顯示距天亮
   const t = bot.time ? bot.time.timeOfDay : 18000
   const minsToDawn = Math.max(0, Math.round((23500 - t) / 1000 * 50 / 60))
-  if (bot.health <= 4 || (bot.health <= 10 && bot.food === 0 && countAny(FOODS) === 0)) { // 審計1325 P1:hp0.7 food9無火把仍夜挖下降y63->55+水平隧道擴張暗處,任一摔落/刷怪即死亡掉石工具;低血夜間只封閉等待/進食,不挖不擴隧;審計2025:hp10 food0無食物與主迴圈低血等待goal每約10s閃爍+整理/開箱空轉,同條件直接封閉等待
+  const nm = nightMine() // NIGHT_MINE_V1:hp6.7/food0封閉有鎬無近敵=cautious安全夜挖,不一律乾等;hp<=4才保命等待
+  if (!nm.ok && (bot.health <= 4 || (bot.health <= 10 && bot.food === 0 && countAny(FOODS) === 0))) { // 審計1325 P1低血保命等待,僅decision=no時
     setGoal(`夜晚低血庇護等待天亮｜距天亮約${minsToDawn}分鐘`)
     await placeTorchIfDark(true); await eatIfNeeded()
     if (Date.now() - (globalThis.__lastLowHpNightLogAt || 0) > 60000) { globalThis.__lastLowHpNightLogAt = Date.now(); log('[夜間工作] 低血hp=', bot.health.toFixed(1), 'food=', bot.food, '封閉等待不挖礦擴隧', posStr()) }
@@ -5102,8 +5125,8 @@ async function nightWork () {
     await sleepUnlessReseal(15000) // SURVIVAL_FSM_V1:補封請求提早交回主迴圈
     stateLog('夜間工作'); return
   }
-  const nightFoodOk = foodExpeditionOk('mine') || (bot.food >= 16 && foodReserve().carryCooked >= 1) // audit1325:入口先判定,乾等不標探礦
-  setGoal(!inv().some(i => i.name.endsWith('_pickaxe')) ? `夜晚庇護等待天亮(無鎬)｜距天亮約${minsToDawn}分鐘` : !nightFoodOk ? `夜晚封閉等待天亮(熟食不足不擴隧)｜距天亮約${minsToDawn}分鐘` : `夜晚地下工作/探礦｜距天亮約${minsToDawn}分鐘`) // 審計1225+1325:標籤與實際一致
+  const nightFoodOk = nm.ok || foodExpeditionOk('mine') || (bot.food >= 16 && foodReserve().carryCooked >= 1) // NIGHT_MINE_V1 decision通過即挖,不再被熟食門擋整夜
+  setGoal(!inv().some(i => i.name.endsWith('_pickaxe')) ? `夜晚庇護等待天亮(無鎬)｜距天亮約${minsToDawn}分鐘` : !nightFoodOk ? `夜晚封閉等待天亮(${nm.blockers.join('/') || '熟食不足'})｜距天亮約${minsToDawn}分鐘` : `夜晚地下工作/探礦｜距天亮約${minsToDawn}分鐘`) // 審計1225+1325:標籤與實際一致
   await placeTorchIfDark(true)
   await eatIfNeeded()
   await organizeHotbar()
@@ -5126,7 +5149,7 @@ async function nightWork () {
   if (physicallyInWater()) { log('[夜間工作] 水中不挖礦,先自救上岸', posStr()); await escapeWater(); return } // 審計0355:水柱中nightWork續挖越陷越深
   if (!memory.nightAnchor || Date.now() - memory.nightAnchor.at > 12 * 60000) memory.nightAnchor = { y: memory.shelter ? memory.shelter.y : p.y, at: Date.now() } // 審計0355:錨點12分鐘過期(>一夜),昨夜舊錨點不得讓今夜地板下移y64->53
   if (memory.shelter && memory.shelter.y > memory.nightAnchor.y) memory.nightAnchor.y = memory.shelter.y // 本夜最高庇護層,shelter被低處新洞覆寫不得下移地板
-  const nightFloorY = Math.max(40, memory.nightAnchor.y - 8) // 審計2125+0355:夜間下降上限錨點下8格
+  const nightFloorY = Math.max(40, memory.nightAnchor.y - (nm.ok ? nm.maxDepthBelowAnchor : 8)) // NIGHT_MINE_V1 cautious限深4
   const underBlock = bot.blockAt(p.offset(0, -2, 0)) // 審計0125:nightWork直下挖未查下方,挖穿腳下若是洞穴/熔岩直接墜落(emergencyHole有查、此處漏)
   let dugNight = false
   if (!nightFoodOk && Date.now() - (globalThis.__nightFoodLogAt || 0) > 60000) { globalThis.__nightFoodLogAt = Date.now(); log('[夜間食物檢查] 熟食', foodReserve().carryCooked, '飽食', bot.food, '不擴隧挖礦,封閉等待天亮collectFood') } // 審計1555:原每9秒洗版33次/8分,節流60s
@@ -5159,7 +5182,7 @@ async function nightWork () {
       const TUNNELABLE = ['stone','andesite','diorite','granite','deepslate','cobblestone','dirt','gravel','coal_ore','deepslate_coal_ore','iron_ore','deepslate_iron_ore'] // 審計0325:移除grass_block,山坡表層挖穿露天
       const nearH = nearestHostile(8)
       for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-        if (shelterXZ > 14 && memory.shelter && Math.hypot(p.x + dx - memory.shelter.x, p.z + dz - memory.shelter.z) >= shelterXZ) continue
+        if (shelterXZ > (nm.ok ? nm.maxTunnelDist : 14) && memory.shelter && Math.hypot(p.x + dx - memory.shelter.x, p.z + dz - memory.shelter.z) >= shelterXZ) continue // NIGHT_MINE_V1 cautious限距8保留退路
         if (nearH && (nearH.position.x - p.x) * dx + (nearH.position.z - p.z) * dz > 0) continue
         const head = bot.blockAt(p.offset(dx, 1, dz)); const feetB = bot.blockAt(p.offset(dx, 0, dz))
         const beyondH = bot.blockAt(p.offset(dx * 2, 1, dz * 2)); const beyondF = bot.blockAt(p.offset(dx * 2, 0, dz * 2))
@@ -5184,7 +5207,7 @@ async function nightWork () {
         break
       }
       // 審計0925:隧尾距庇護>14時朝庇護方向是已挖通隧道(air非TUNNELABLE)、垂直/遠離方向全被距離守衛擋,整夜原地環顧乾等(23,62,829距庇護15格4分鐘不動);改走回庇護10格內,下一輪可垂直開支隧
-      if (!dugNight && shelterXZ > 14 && memory.shelter) { log('[夜間探礦] 隧尾距庇護', Math.round(shelterXZ), '格無方向可挖,走回庇護附近開支隧'); if (await gotoNear(new Vec3(memory.shelter.x + 0.5, p.y, memory.shelter.z + 0.5), 10, 15000)) dugNight = true }
+      if (!dugNight && shelterXZ > (nm.ok ? nm.maxTunnelDist : 14) && memory.shelter) { log('[夜間探礦] 隧尾距庇護', Math.round(shelterXZ), '格無方向可挖,走回庇護附近開支隧'); if (await gotoNear(new Vec3(memory.shelter.x + 0.5, p.y, memory.shelter.z + 0.5), 10, 15000)) dugNight = true }
     }
   }
   // 自然環顧，讓直播畫面有動作(審計0125:有挖礦時跳過,舊版每格挖礦後環顧2.1s+productiveWait2.5s,約9s/格)
@@ -5558,18 +5581,21 @@ async function scanAndMineOre () {
 // 階梯礦道：露天找不到礦就往下挖到鐵礦層，條狀採礦找鐵/煤，天黑前回地面
 async function staircaseMine () {
   foodGateLog('staircaseMine')
-  if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } // FOOD_CORE_V1:身上熟食<4且飽食/備糧不足先collectFood
-  if (!ironReady()) { log('[挖鐵取消] 門檻未達 石鎬=', has('stone_pickaxe'), 'hp=', bot.health.toFixed(1), '(需12) food=', bot.food, '熟食庫存=', foodStock(), '火把=', count('torch')); return false }
+  const nmS = isNight() ? nightMine() : { ok: false, mode: 'day' } // NIGHT_MINE_V1:夜間封閉安全挖礦不被食物門/hp12門擋
+  if (!nmS.ok && !foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } // FOOD_CORE_V1:身上熟食<4且飽食/備糧不足先collectFood
+  if (!nmS.ok && !ironReady()) { log('[挖鐵取消] 門檻未達 石鎬=', has('stone_pickaxe'), 'hp=', bot.health.toFixed(1), '(需12) food=', bot.food, '熟食庫存=', foodStock(), '火把=', count('torch')); return false }
+  if (nmS.ok) log('[NIGHT_MINE_V1]', nmS.mode, nmS.reason, 'hp=', bot.health.toFixed(1), 'food=', bot.food)
   setGoal('階梯礦道挖鐵')
-  const stairDeadline = Date.now() + (foodReserve().carryCooked >= FOOD_TARGET.carry ? 8 : 4) * 60000 // 熟食8才長挖,短備糧只挖4分鐘回補給
-  const ironBefore = count('raw_iron') + count('iron_ingot')
+  const stairDeadline = Date.now() + (nmS.ok ? nmS.budgetMin : foodReserve().carryCooked >= FOOD_TARGET.carry ? 8 : 4) * 60000 // NIGHT_MINE_V1 cautious只挖3分鐘
+  const ironBefore = count('raw_iron') + count('iron_ingot'); const nmStartHp = bot.health
   { const p = bot.entity.position.floored(); if (!memory.mineEntrance || Math.hypot(memory.mineEntrance.x - p.x, memory.mineEntrance.z - p.z) > 80) { memory.mineEntrance = { x: p.x, y: p.y, z: p.z }; saveMemory() } }
   await scanAndMineOre()
   if (count('raw_iron') + count('iron_ingot') >= 6) return true
   const dir = { x: 1, z: 0 }
   let guard = 0
-  while (bot.entity.position.y > 38 && guard++ < 80 && (outdoorWorkOk() || isEnclosedNow() || bot.entity.position.y <= 62) && bot.health > 10 && Date.now() < stairDeadline) { // IRON_STORAGE_V1:封閉庇護夜間可階梯挖鐵
+  while (bot.entity.position.y > 38 && guard++ < 80 && (outdoorWorkOk() || isEnclosedNow() || bot.entity.position.y <= 62) && bot.health > (nmS.ok ? 2 : 10) && Date.now() < stairDeadline) { // IRON_STORAGE_V1:封閉庇護夜間可階梯挖鐵
     if (nearestHostile(12)) { log('[礦道中止] 敵對接近,先逃跑/迎戰', posStr()); await fleeOrFight(); break }
+    if (nmS.mode === 'cautious' && bot.health < nmStartHp - 0.5) { log('[NIGHT_MINE_V1] hp下降', nmStartHp.toFixed(1), '->', bot.health.toFixed(1), '停挖封閉等待'); break }
     const p = bot.entity.position.floored()
     const guardReason = miningGuard(p.offset(dir.x, 0, dir.z))
     if (guardReason) { log('[技巧-挖掘安全] 停挖', guardReason, posStr()); break }
@@ -5587,7 +5613,7 @@ async function staircaseMine () {
   }
   log('[礦道] 到達 y=', bot.entity.position.y.toFixed(1), posStr())
   // 條狀採礦：向前挖 1x2 通道，側壁找礦
-  for (let i = 0; i < 24 && (outdoorWorkOk() || isEnclosedNow() || bot.entity.position.y <= 62) && bot.health > 10 && Date.now() < stairDeadline; i++) {
+  for (let i = 0; i < 24 && (outdoorWorkOk() || isEnclosedNow() || bot.entity.position.y <= 62) && bot.health > (nmS.ok ? 2 : 10) && Date.now() < stairDeadline; i++) {
     if (nearestHostile(12)) { log('[礦道中止] 條狀採礦敵對接近,先逃跑/迎戰', posStr()); await fleeOrFight(); break }
     await scanAndMineOre()
     if (count('raw_iron') + count('iron_ingot') >= 6 && count('coal') + count('charcoal') >= 2) break

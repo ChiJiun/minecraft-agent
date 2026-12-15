@@ -188,3 +188,8 @@ state.humanOpening 每輪給 phase/near(羊牛豬雞村民距離)/bed/food/start
 - 指標：unfinishedSwitches 目標0、interruptResumeRate、resumeSuccessRate、falseSuccessRate、sameFailureRetryRate、partialProgressRetained。直播顯示小目標 progress/target 與狀態/延後原因。
 
 - BED_OPPORTUNISTIC_V1（2026-12-15 使用者：床找羊浪費時間）：planner 不要排長時間 getWoolBed 找羊。床僅機會型（羊≤32格/同色羊毛≥3/村莊床≤32格順手做），無床封閉庇護+火把過夜，不阻塞食物/基地/鐵。依環境評分排任務：附近資源、時間、hp/food、敵對、地形。
+
+
+## NIGHT_MINE_V1 環境判斷夜挖（2026-12-15）
+- 夜間不乾等：已封閉地下/安全庇護、有鎬、無近敵時階梯/水平挖石煤鐵。full=hp>=8且food>=4/熟食>=1；cautious=低血無食（如hp6.7/food0）庇護內階梯/水平隧推進，限深錨點下8、限距14、8分鐘、hp明顯下降即停。推進優先，不保守乾等。
+- 不挖：hp<=2、無鎬/鎬耐久<=2、未封閉地表、敵對<=6、水中低氧、距天亮<1分鐘。挖穿水/熔岩相鄰、洞穴敵對由既有miningGuard/fluidAdjacent擋。
