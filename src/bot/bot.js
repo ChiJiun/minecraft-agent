@@ -302,7 +302,7 @@ function subgoalTree (target) {
 function curriculumNextTask () {
   const c = curriculumState(); const f = graphFrontier()
   const map = { stone_tools: 'craftChain', food_and_bed: 'collectFood', iron_shield: 'mineIron', iron_armor: 'craftIronGear', diamond: 'staircaseMine' }
-  return { nextGoal: c.nextGoal, suggestedTask: map[c.nextGoal] || f.frontier[0] || 'explore', frontier: f.frontier }
+  return { nextGoal: c.nextGoal, suggestedTask: map[c.nextGoal] || f.frontier[0] || 'collectFood', frontier: f.frontier } // EXPLORE_DEPRIORITIZE_V1:預設生活圈,不以探索填充
 }
 function experienceAdvice (task) {
   const e = retrieveExperience(task)
@@ -723,7 +723,7 @@ function humanOpeningDecision () {
   const armorPieces = [5,6,7,8].map(i => bot.inventory.slots[i]).filter(i => i && /_(helmet|chestplate|leggings|boots)$/.test(i.name)).length // BEGINNER_VIDEO_OPENING_V1:只算已穿戴
   const backupReady = chest && reserve.chestCooked >= FOOD_TARGET.chest
   const buildOk = bot.health >= 15 && starterFails < 3 && risk.canWork && risk.secondsToSpawn > 90
-  const exploreOk = bot.health >= 15 && (food >= 4 || (bot.food >= 16 && food >= 2)) && risk.canWork && risk.secondsToSpawn > 120 && (bed || baseReady)
+  const exploreOk = bot.health >= 15 && bot.food >= 14 && food >= 4 && risk.canWork && risk.secondsToSpawn >= 300 && bed && chest && baseReady && ironGearDone() // EXPLORE_DEPRIORITIZE_V1:純探索最低優先,生活圈未成立不探索
   const deepMineOk = has('shield') && armorPieces >= 2 && reserve.expedition.deepMineOk && count('torch') >= 16 && backupReady
   const openingGate = beginnerOpeningGate(reserve, bed, chest, !!(memory.starterBase && memory.starterBase.done))
   const anchor = beginnerAnchor()
@@ -756,7 +756,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     const _rQ = nightRisk(); if ((_rQ.mustShelter && (_rQ.surfaceSpawn || _rQ.leadWindow || _rQ.deepDark)) || (isNight() && nightCapability().bedReachable)) { // NIGHT_RISK_V1; audit1025白天hostileClose-only(下方隔離zombie7.4格)舊版切夜間佇列+探索全取消原地循環,白天敵對交戰鬥反射
       const nc = nightCapability()
       if (nc.bedReachable) push('sleep', '有床優先睡跳夜設重生點', [])
-      else if (nc.tier >= 3) { push('explore', '夜行達標:照明短距探索24格', ['iron_sword','stone_sword']); push('collectFood', '夜行達標:有限收集食物', ['iron_sword','stone_sword']); push('mineIron', '夜行達標:露天/階梯挖鐵', ['stone_pickaxe']) }
+      else if (nc.tier >= 3) { push('collectFood', '夜行達標:有限收集食物', ['iron_sword','stone_sword']); push('mineIron', '夜行達標:露天/階梯挖鐵', ['stone_pickaxe']); push('chestStore', '夜行達標:存箱整理', []) } // EXPLORE_DEPRIORITIZE_V1:夜間不排探索
       else if (nc.tier >= 2) { if (memory.farm) push('farmCycle', '照明基地夜間農耕', ['stone_hoe']); push('smeltIron', '基地夜間冶煉', []); push('organizeInventory', '基地夜間整理', []); push('staircaseMine', '基地地下挖礦', ['stone_pickaxe']) }
       push('nightShelter', nc.tier >= 2 ? '能力下降/敵對增多即封洞' : '能力不足封洞過夜', ['stone_sword'])
       if (reserve.carryRaw > 0) push('cookFood', '夜間庇護內烹飪全部生食', [])
@@ -802,8 +802,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     }
     else if (!ironGearDone() && has('stone_pickaxe') && bot.health >= 12 && count('torch') < 4) { push('mineCoal', '挖煤做火把(挖鐵前置)', ['stone_pickaxe']); push('craftTorches', '合成火把', []); push('collectFood', '補食物後再挖鐵', ['stone_sword']) }
     else if (!(memory.starterBase && memory.starterBase.done)) { const ho = humanOpeningDecision(); if (ho.near.sheep && !ho.bed) { push('getWoolBed', '順路羊先做床', ['stone_sword']); push('collectFood', '順路收集食物', ['stone_sword']) } else if (ho.buildOk) { push('starterBase', '白天建安全基地', ['stone_sword']); push('collectFood', '收集食物儲備', ['stone_sword']); push('getWoolBed', '順手床(有羊才做)', ['stone_sword']) } else { push('getWoolBed', '封閉庇護(無床可過夜)', ['stone_sword']); push('collectFood', '食物儲備', ['stone_sword']); push('scanVillage', '掃村莊床食', []); push('chestStore', '存箱備份後再探索', ['stone_sword']) } }
-    else if (!memory.bed && bedOpportunity().ok) { push('getWoolBed', '順手床(有羊才做)', ['stone_sword']); push('collectFood', '收集食物', ['stone_sword']); push('explore', '探索換區', ['stone_sword']) }
-    else if (!has('iron_pickaxe') || !has('iron_sword') || !has('shield')) {
+    else if (!memory.bed && bedOpportunity().ok) { push('getWoolBed', '順手床(有羊才做)', ['stone_sword']); push('collectFood', '收集食物', ['stone_sword']); push('starterBase', '小庇護/基地先於探索', ['stone_sword']); push('chestStore', '存箱備份', []) }    else if (!has('iron_pickaxe') || !has('iron_sword') || !has('shield')) {
       if (count('iron_ingot') >= 1) push('craftIronGear', '先合成已有鐵器', [])
       else if (count('raw_iron') >= 3) push('smeltIron', '先冶煉突破鐵器', [])
       else if (!foodExpeditionOk('mine')) push('collectFood', '食物檢查未過先補庫存', ['stone_sword'])
@@ -819,15 +818,17 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('breedAnimals', '繁殖種畜', [])
       push('collectFood', '維持食物8+16', ['stone_sword'])
       if (!memory.treehouse) push('treehouse', '樹屋主結構', PLANKS)
-      push('explore', '食物達標探索周遭', ['iron_sword', 'stone_sword'])
+      if (exploreGate('filler', 'planQueue').ok) push('explore', '生活圈成立,短距探索填充', ['iron_sword', 'stone_sword']) // EXPLORE_DEPRIORITIZE_V1:最低優先填充
+      else { push('chestStore', '存箱整理生活圈', []); push('craftTorches', '補火把照明基地', []) }
     }
     return q.slice(0, 4)
   } catch { return taskQueue }
 }
 function refreshQueue (reason) {
   taskQueue = planQueue()
-  if (taskQueue.some(t => t.id === 'getWoolBed') && !bedOpportunity().ok) taskQueue = taskQueue.filter(t => t.id !== 'getWoolBed') // BED_OPPORTUNISTIC_V1:清舊找羊佇列
-  // TASK_COMMIT_V1:進行中/待恢復小目標釘在佇列首,預規劃刷新不得把它擠掉看似換目標
+  // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
+  if (taskQueue.some(t => t.id === 'explore') && !exploreGate('filler', 'refreshQueue').ok) taskQueue = taskQueue.filter(t => t.id !== 'explore')
+  if (taskQueue.some(t => t.id === 'getWoolBed') && !bedOpportunity().ok) taskQueue = taskQueue.filter(t => t.id !== 'getWoolBed') // BED_OPPORTUNISTIC_V1:清舊找羊佇列  // TASK_COMMIT_V1:進行中/待恢復小目標釘在佇列首,預規劃刷新不得把它擠掉看似換目標
   const pin = taskCommit || firstPendingCommit()
   if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? '進行中:' : '待恢復:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
@@ -847,18 +848,17 @@ function posBucket () {
 }
 async function runFallback (name) {
   const fb = {
-    gatherWood: ['explore換區找樹', () => explore(55)],
+    gatherWood: ['定向換區找樹', () => explore(32, null, 'relocate', true)],
     craftChain: ['補材料/脫困', async () => { if (bot.entity.position.y < 55) return unstuckMove(); if (countAny(PLANKS) >= 3 && count('stick') >= 2) { log('[熔斷備案] 材料已齊全,等待熔斷冷卻期間做副任務'); await productiveWait(15000, '熔斷冷卻'); return false } return gatherLogs(6) }], // 審計2003:材料齊全時gatherLogs瞬間完成造成3秒空轉刷log
     organizeInventory: ['ensureBasics順手整理', () => ensureBasics()],
-    mineStone: ['explore換區找石', () => explore(45)],
-    huntFood: ['explore換區找動物', () => explore(55)],
-    collectFood: ['explore換新區塊找食物源', () => explore(55)],
+    mineStone: ['定向換區找石', () => explore(32, null, 'relocate', true)],
+    huntFood: ['定向換區找動物', () => explore(32, null, 'relocate')],
+    collectFood: ['定向換區找食物源', () => explore(32, null, 'relocate')],
     farmCycle: ['collectSeeds補種子', () => collectSeeds(12)],
     breedAnimals: ['collectSeeds補飼料種子', () => collectSeeds(12)],
-    collectSeeds: ['explore換草原找種子', () => explore(45)],
+    collectSeeds: ['定向換草原找種子', () => explore(32, null, 'relocate', true)],
     chestStore: ['gatherWood補木板合箱', () => gatherLogs(4)],
-    getWoolBed: ['無順手羊改收集食物', () => collectFood()], // BED_OPPORTUNISTIC_V1:熔斷備案不遠征找羊
-    cookFood: ['huntFood改獵食', () => hunt()],
+    getWoolBed: ['無順手羊改收集食物', () => collectFood()], // BED_OPPORTUNISTIC_V1:熔斷備案不遠征找羊    cookFood: ['huntFood改獵食', () => hunt()],
     staircaseMine: ['unstuckMove先回地表', () => unstuckMove()],
     smeltIron: ['craftChain補熔爐/燃料', () => ensureBasics()],
     craftIronGear: ['gatherWood補木板', () => gatherLogs(6)],
@@ -2079,7 +2079,7 @@ const PLAN_TASKS = {
   collectFood: () => { const r0 = foodReserve(); const farm0 = !!memory.farm; const pen0 = !!memory.animalPen; return runSkill('collectFood', () => collectFood(), () => { const r = foodReserve(); return r.deficitScore < r0.deficitScore || r.carryCooked + r.chestCooked > r0.carryCooked + r0.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }) },
   getWoolBed: () => { const _bo = bedOpportunity(); if (!_bo.ok) { log('[床機會型] 跳過找羊:', _bo.reason, '改collectFood'); globalThis.__policyCancel = true; return collectFood() } const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => hunt('sheep'), () => inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // 審計0325:獵牛+既有wool1誤報getWoolBed成功
   cookFood: () => { const b0 = countAny(COOKED_FOODS); return runSkill('cookFood', async () => { if (!countAny(RAW_FOOD_ITEMS) || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[前置缺料] cookFood 無生食或燃料,不計失敗'); globalThis.__policyCancel = true; return false } return cookFood() }, () => countAny(COOKED_FOODS) > b0) },
-  explore: n => runSkill('explore', async () => { if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.min(80, Math.max(10, n || 45))) }),
+  explore: n => runSkill('explore', async () => { const g = exploreGate('filler', 'planner'); if (!g.ok) { log('[探索降級] planner探索未過閘門,改生活圈任務 collectFood', g.blockers.join(';')); globalThis.__policyCancel = true; return collectFood() } if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.min(g.maxDist, Math.max(10, n || 24)), null, 'filler') }), // EXPLORE_DEPRIORITIZE_V1
   staircaseMine: () => { const i0 = count('raw_iron') + count('iron_ingot'); return runSkill('staircaseMine', async () => { foodGateLog('staircaseMine'); if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } return staircaseMine() }, () => count('raw_iron') + count('iron_ingot') > i0) },
   smeltIron: () => { const b0 = count('iron_ingot'); return runSkill('smeltIron', async () => { if (!has('raw_iron') || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[前置缺料] smeltIron 無生鐵或燃料,不計失敗'); globalThis.__policyCancel = true; return false } return smeltGeneric('raw_iron', 'iron_ingot', 8) }, () => count('iron_ingot') > b0) }, // 審計0325:上游零進展時下游0秒失敗進熔斷
   craftIronGear: () => { const g0 = countAny(['iron_pickaxe','iron_sword','shield','iron_chestplate','iron_leggings','iron_boots','iron_helmet']); return runSkill('craftIronGear', async () => { if (!has('iron_ingot')) { log('[前置缺料] craftIronGear 無鐵錠,不計失敗'); globalThis.__policyCancel = true; return false } return ensureBasics() }, () => countAny(['iron_pickaxe','iron_sword','shield','iron_chestplate','iron_leggings','iron_boots','iron_helmet']) > g0) },
@@ -3217,7 +3217,7 @@ async function ensureTable () {
       alcove = true; break
     }
     log('[工作台] 身旁無平地，移動後重試')
-    if (!alcove) await explore(18)
+    if (!alcove) await explore(18, null, 'relocate', true)
   }
   return null
 }
@@ -3597,7 +3597,7 @@ async function gatherLogs (target = 10) {
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
   while (countAny(LOGS) + countAny(PLANKS) / 4 < target && fails < 5 && outdoorWorkOk()) {
     const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString())) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
-    if (!pts.length) { log('[找不到樹] 探索移動'); await explore(50); fails++; continue }
+    if (!pts.length) { log('[找不到樹] 定向換區找樹'); await explore(32, null, 'relocate', true); fails++; continue }
     // 優先低處的樹幹
     pts.sort((a, b) => (a.distanceTo(bot.entity.position) + Math.max(0, a.y - bot.entity.position.y) * 2) -
                        (b.distanceTo(bot.entity.position) + Math.max(0, b.y - bot.entity.position.y) * 2))
@@ -3629,7 +3629,7 @@ async function mineStone (target = 11) {
       if (below && below.boundingBox === 'block' && await digBlock(below, ['stone_pickaxe','wooden_pickaxe'])) { await collectDrops(8); continue }
       const side = [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz]) => bot.blockAt(bot.entity.position.floored().offset(dx,0,dz))).find(b => b && ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(b.name))
       if (side && await digBlock(side, ['stone_pickaxe','wooden_pickaxe'])) { await collectDrops(8); continue }
-      await explore(30); fails++; continue
+      await explore(24, null, 'relocate', true); fails++; continue
     }
     const cobbleBefore = countAny(['cobblestone', 'cobbled_deepslate'])
     const ok = await digBlock(bot.blockAt(pts[0]), ['stone_pickaxe', 'wooden_pickaxe']); if (!ok) digFailedAt.set(pts[0].toString(), Date.now())
@@ -4119,6 +4119,58 @@ async function unstuckMove () {
 }
 
 
+// EXPLORE_DEPRIORITIZE_V1(2026-12-15使用者:bot很愛探索周遭,改掉):explore降為最低優先填充。
+// filler=純探索:熟食>=4、hp/food健康、白天充足、工具齊、已知基地/箱子可回、無主線待辦才允許,限距限時含回程預算。
+// relocate=定向換區找食物/羊/樹/石(主線子步驟,非探索目標):仍限距、避水崖、低血夜間禁止,不漂移。
+function exploreGateDecision (s) {
+  const blockers = []
+  if (s.inWater) blockers.push('水中先上岸')
+  if (s.mustShelter) blockers.push('刷怪/回庇護預留')
+  if (s.hostileNear) blockers.push('敵對接近')
+  if (s.purpose === 'relocate') {
+    if (s.hp < 8) blockers.push('hp<8不換區')
+    if (s.secondsToSpawn < 180) blockers.push('白天不足180秒')
+    if (!s.hasWeapon && !s.toolsExempt) blockers.push('無武器不換區')
+    const maxDist = s.anchorKnown ? 32 : 24
+    return { ok: blockers.length === 0, blockers, maxDist, purpose: s.purpose }
+  }
+  if (s.cooked < 4) blockers.push('熟食<4先食物')
+  if (s.hp < 15) blockers.push('hp<15')
+  if (s.food < 14) blockers.push('飽食<14')
+  if (s.secondsToSpawn < 300) blockers.push('白天不足300秒')
+  if (!s.hasStoneTools) blockers.push('石工具未齊')
+  if (!s.anchorKnown) blockers.push('無已知基地/床/箱子可回')
+  else if (s.anchorDist > 64) blockers.push('離錨點>64先回生活圈')
+  if (s.mainlinePending && s.mainlinePending.length) blockers.push('主線待辦:' + s.mainlinePending.join('/'))
+  // 距離上限含回程預算:去程+回程須在刷怪前留120秒封洞/回基地
+  const byTime = Math.max(0, Math.floor((s.secondsToSpawn - 120) * 0.6))
+  const maxDist = Math.min(32, byTime)
+  if (maxDist < 12) blockers.push('回程預算不足')
+  return { ok: blockers.length === 0, blockers, maxDist, purpose: 'filler' }
+}
+function exploreGateSnapshot (purpose, toolsExempt) {
+  const r = nightRisk(); const reserve = foodReserve(); const anchor = beginnerAnchor()
+  const bed = inv().some(i => i.name.endsWith('_bed')) || !!memory.bed
+  const chest = has('chest') || !!memory.chest
+  const mainlinePending = []
+  if (reserve.carryCooked < 4) mainlinePending.push('食物')
+  if (!bed) mainlinePending.push('床')
+  if (!(memory.starterBase && memory.starterBase.done)) mainlinePending.push('基地')
+  if (!chest) mainlinePending.push('箱子')
+  if (!ironGearDone()) mainlinePending.push('鐵')
+  if (needsStorage()) mainlinePending.push('儲存')
+  return { purpose, toolsExempt: !!toolsExempt, cooked: reserve.carryCooked, hp: bot.health, food: bot.food,
+    secondsToSpawn: r.secondsToSpawn, mustShelter: !!(r.mustShelter && (r.surfaceSpawn || r.leadWindow || r.deepDark)),
+    hasStoneTools: has('stone_pickaxe') && has('stone_sword'),
+    hasWeapon: ['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)),
+    anchorKnown: !!anchor.pos, anchorDist: anchor.dist ?? 999, mainlinePending,
+    hostileNear: !!nearestHostile(12), inWater: physicallyInWater() }
+}
+function exploreGate (purpose = 'filler', reason = '', toolsExempt = false) {
+  const dec = exploreGateDecision(exploreGateSnapshot(purpose, toolsExempt))
+  if (!dec.ok && Date.now() - (globalThis.__exploreGateLogAt || 0) > 30000) { globalThis.__exploreGateLogAt = Date.now(); log('[探索閘門]', purpose, reason, '不探索:', dec.blockers.join(';'), '預設目標=生活圈(食物→床→基地→箱子→鐵)') }
+  return dec
+}
 // BED_OPPORTUNISTIC_V1+ENV_SCORE_V1(2026-12-15使用者:找羊很久浪費時間,應隨環境判斷):
 // 床價值=重生點+睡覺跳夜,但封閉庇護+火把可過夜,床不是開局阻塞項。
 // 只有羊<=32格順手/同色羊毛>=3/已有床物品/村莊床<=32格才做床;禁止遠征找羊、禁止為床停下食物/基地/鐵。
@@ -4168,7 +4220,6 @@ function bedOpportunitySnapshot () {
 }
 function bedOpportunity () { return bedOpportunityDecision(bedOpportunitySnapshot()) }
 function envTaskScores () { return envTaskScoreDecision(bedOpportunitySnapshot()) }
-
 function exploreGotoMs (dist) { const r = nightRisk(); const base = dist <= 20 ? 20000 : 35000; if (r.secondsToSpawn >= 300) return base; return Math.max(8000, Math.min(base, (r.secondsToSpawn - r.leadSeconds - 10) * 1000)) } // audit1525
 let lastExploreAng = null
 const recentExplorePts = []
@@ -4188,7 +4239,8 @@ function foodPlainsAngle () { // SURVIVAL_B_V2:森林/丘陵48格零動物,換�
     return best && best.score > 0 ? best.a : null
   } catch { return null }
 }
-async function explore (dist = 45, preferAng = null) {
+async function explore (dist = 24, preferAng = null, purpose = 'relocate', toolsExempt = false) {
+  { const _g = exploreGate(purpose, 'explore()', toolsExempt); if (!_g.ok) { log('[探索取消]', purpose, _g.blockers.join(';')); globalThis.__policyCancel = true; return false } if (dist > _g.maxDist) { log('[探索限距]', purpose, dist, '→', _g.maxDist, '含回程預算'); dist = _g.maxDist } } // EXPLORE_DEPRIORITIZE_V1
   { const _r = nightRisk(); const ncE = nightCapability(); if (_r.mustShelter && (_r.surfaceSpawn || _r.leadWindow || _r.deepDark) && !(_r.surfaceSpawn && ncE.tier >= 3 && !ncE.bedReachable)) { log('[探索取消] 刷怪風險/回庇護預留已到', _r.level, 'tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn, '預留秒=', _r.leadSeconds, 'tier=', ncE.tier); globalThis.__policyCancel = true; return false } if (_r.surfaceSpawn && ncE.tier >= 3) { if (dist > 24) dist = 24; log('[夜行探索] 刷怪黑暗但盾甲武器血食火把達標,短距', dist, '格') } else { const _maxByTime = Math.max(8, Math.floor((_r.secondsToSpawn - _r.leadSeconds - 15) * 1.2)) /*audit1525:舊式55秒允許50格暴露刷怪黑暗,扣封洞15秒速度1.2*/; if (dist > _maxByTime && _r.secondsToSpawn < 600) { log('[探索] 黃昏光照安全續作,距刷怪', _r.secondsToSpawn, '秒,預留回程後距離上限', _maxByTime); dist = _maxByTime } } }
   if (bot.health <= 2) { log('[探索取消] hp<=2禁探索,封洞/等回血 hp=' + bot.health.toFixed(1)); globalThis.__policyCancel = true; return false } // SURVIVAL_B_V2死亡65 hp0.1探索致死
   if (bot.health < 8) { // 審計2155 P0死鎖:hp3.4/food17無食物,探索被禁→找不到樹/食物→永遠不回血,原地3秒一輪空轉。白天無敵對時改短距離謹慎探索找樹/食物
@@ -4204,7 +4256,7 @@ async function explore (dist = 45, preferAng = null) {
     log('[探索] 午後離床', Math.round(bedDistE), '格,改朝床方向移動', dist, '格不遠行')
   }
   if (todE > 7000 && nightRisk().secondsToSpawn < 300 && bedDistE > 56 && dist > 20) { log('[探索] 距刷怪<5分鐘且離床遠,距離上限20'); dist = 20 }
-  setGoal('探索周遭')
+  setGoal(purpose === 'filler' ? '短距探索(生活圈成立)' : '定向換區找資源') // EXPLORE_DEPRIORITIZE_V1:不再以探索周遭為目標
   const p = bot.entity.position
   // 方向遲滯:沿用上次探索方向±60度,避免隨機角度造成來回折返(使用者反映畫面回溯)
   let ang = towardBedAng !== null ? towardBedAng : preferAng !== null ? preferAng : lastExploreAng === null ? Math.random() * Math.PI * 2 : lastExploreAng + (Math.random() - 0.5) * (Math.PI * 2 / 3) // SURVIVAL_B_V2
@@ -4501,7 +4553,7 @@ async function mineOre (oreNames, dropName, target) {
     const pts = findBlocks(oreNames, 64, 32, true).filter(p => Math.abs(p.y - bot.entity.position.y) < 12)
     if (!pts.length) {
       if (dropName === 'raw_iron' && ironReady()) { log('[挖鐵] 無露天鐵礦,改階梯礦道往下挖'); const okStair = await staircaseMine(); return okStair || count(dropName) > 0 } // IRON_STORAGE_V1:露天找不到不等於沒鐵
-      log('[找不到露天礦]', oreNames.join(','), '探索換區'); const movedExplore = await explore(55); if (!movedExplore) { log('[挖礦取消] 探索被政策/地形取消,不連環重試', dropName); break } fails++; continue }
+      log('[找不到露天礦]', oreNames.join(','), '探索換區'); const movedExplore = await explore(32, null, 'relocate'); if (!movedExplore) { log('[挖礦取消] 探索被政策/地形取消,不連環重試', dropName); break } fails++; continue }
     const ok = await digBlock(bot.blockAt(pts[0]), ['iron_pickaxe', 'stone_pickaxe'])
     if (ok) { await collectDrops(12); fails = 0 } else fails++
     if (bot.health <= 8) break
@@ -5003,7 +5055,7 @@ function nightCapability () {
     rule: '有床先睡; tier2照明基地農耕冶煉整理地下礦; tier3有限夜行; 不足封洞' }
 }
 const NIGHT_BASE_TASKS = ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','farmCycle','breedAnimals','smeltIron','organizeInventory','chestStore','craftChain','craftIronGear','staircaseMine','mineCoal','mineIron','collectDrops']
-const NIGHT_FIELD_TASKS = [...NIGHT_BASE_TASKS, 'explore','collectFood','huntFood','gatherWood','mineStone','collectSeeds','scanSurroundings','returnBase','returnBed','unstuck']
+const NIGHT_FIELD_TASKS = [...NIGHT_BASE_TASKS, 'collectFood','huntFood','gatherWood','mineStone','collectSeeds','scanSurroundings','returnBase','returnBed','unstuck'] // EXPLORE_DEPRIORITIZE_V1:夜間任務不含explore
 function nightTaskAllowed (id) {
   if (!nightRisk().mustShelter && !nightCapability().bedReachable) return true // NIGHT_RISK_V1黃昏光照安全續作
   const nc = nightCapability()
@@ -5021,7 +5073,8 @@ async function nightRoutine () {
     if (memory.farm && nc.baseDist <= 24) return await runSkill('farmCycle', () => farmCycle(), () => true)
     if (countAny(RAW_FOOD_ITEMS) > 0) return await runSkill('cookFood', () => cookFood(), () => true)
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
-    return await runSkill('explore', () => explore(24))
+    if (needsStorage()) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // EXPLORE_DEPRIORITIZE_V1:夜間不探索
+    return await runSkill('organizeInventory', () => organizeInventory(), () => hotbarOk())
   }
   if (nc.tier === 2) {
     await placeTorchIfDark(true)
@@ -5675,7 +5728,7 @@ async function starterBase () {
       const score = trees * 3 - water * 8 - r
       if (!best || score > best.score) best = { ctr, score, trees }
     }
-    if (!best) { log('[開局基地] 附近無平坦選址,探索換區'); await explore(45); return progress() }
+    if (!best) { log('[開局基地] 附近無平坦選址,定向換區'); await explore(32, null, 'relocate'); return progress() }
     sb.site = { x: best.ctr.x, y: best.ctr.y, z: best.ctr.z }; sb.stage = 'materials'
     memory.base = { ...sb.site }; saveMemory()
     log('[開局基地] 選址', best.ctr.toString(), '附近樹幹', best.trees, 'score', best.score)
@@ -6018,7 +6071,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     sources.push('relocate-food-source')
     globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {} // SURVIVAL_B_V1換區後舊區無動物冷卻失效
     const _relocFrom = bot.entity.position.clone()
-    let moved = await explore(55, foodPlainsAngle())
+    let moved = await explore(32, foodPlainsAngle(), 'relocate') // EXPLORE_DEPRIORITIZE_V1:定向找食物限距
     if (!moved && bot.entity.position.distanceTo(_relocFrom) >= 20) { moved = true; log('[食物換區] explore回false但實際位移', bot.entity.position.distanceTo(_relocFrom).toFixed(1), '格,視為已換區續獵不回遠農場') } // SURVIVAL_B_V1:04:13移動53格因敵對中止回false,跳過換區狩獵改跑53格外農場零進帳
     if (!moved && (bot.time?.timeOfDay ?? 6000) < 8000) {
       const anchors = [memory.base, memory.bed, memory.starterBase && memory.starterBase.site].filter(Boolean)
@@ -6047,7 +6100,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
   if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && ['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)) && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32 || (bot.health >= 14 && nightRisk().secondsToSpawn > 300))) { // ARBITER_V1白天滿血有武器可換區,無錨點不再困死無動物區 // audit2055死亡#49:空背包無武器explore55換區入蜘蛛區被殺,先重建工具武器再換區
     sources.push('explore-new-chunk')
     globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {}
-    const _expFrom = bot.entity.position.clone(); const _expOk = await explore(55, foodPlainsAngle())
+    const _expFrom = bot.entity.position.clone(); const _expOk = await explore(32, foodPlainsAngle(), 'relocate') // EXPLORE_DEPRIORITIZE_V1
     if (_expOk || bot.entity.position.distanceTo(_expFrom) >= 20) { // SURVIVAL_B_V1位移判定同上
       sources.push('hunt-after-explore'); globalThis.__policyCancel = false; await hunt()
       if (!progress()) { sources.push('forage-after-explore'); await forageFood() }
@@ -6309,7 +6362,7 @@ async function mainLoop () {
           const _brk = breakerState(); const _bothCooling = (_brk.huntFood?.cooldownUntil || 0) > Date.now() && (_brk.explore?.cooldownUntil || 0) > Date.now()
           // 審計1255:hunt無動物+explore熔斷雙冷卻時舊版只剩productiveWait環顧,無鎬木板1永遠不砍樹做工作台/石鎬;樹在旁先砍樹補鏈
           if (_bothCooling && !has('stone_pickaxe') && !has('iron_pickaxe') && countAny(PLANKS) < 4) { log('[戰鬥v3] hunt/explore雙熔斷且無鎬缺木板,改砍樹補工作台鏈'); await runSkill('gatherWood', () => gatherLogs(4), () => countAny(LOGS) >= 1); await runSkill('craftChain', () => ensureBasics(), () => has('stone_pickaxe') || has('wooden_pickaxe')) }
-          else if (Date.now() - (globalThis.__lowHpExploreAt || 0) >= 60000) { globalThis.__lowHpExploreAt = Date.now(); await runSkill('explore', () => explore(40)); globalThis.__huntNoAnimalUntil = 0 } // audit0555:低血explore每2-10s無增量重跑52次/28分耗food15->11;節流60s,換區後清hunt冷卻讓下輪真掃動物
+          else if (bot.health >= 8 && Date.now() - (globalThis.__lowHpExploreAt || 0) >= 60000) { globalThis.__lowHpExploreAt = Date.now(); await runSkill('explore', () => explore(24, null, 'relocate')); globalThis.__huntNoAnimalUntil = 0 } // EXPLORE_DEPRIORITIZE_V1:低血不探索漂移 // audit0555:低血explore每2-10s無增量重跑52次/28分耗food15->11;節流60s,換區後清hunt冷卻讓下輪真掃動物
           else { log('[戰鬥v3] 低血explore節流中,原地警戒等collectFood冷卻/動物刷新,不亂走耗飢餓'); await productiveWait(12000, '低血等食物源') }
         }
         await runSurvival('eat', () => eatIfNeeded()) // INTENT_V1/B2
@@ -6455,15 +6508,18 @@ async function mainLoop () {
           const hunted = await runSkill('huntFood', () => hunt(), () => countAny(FOODS) > beforeFood)
           if (hunted) continue
         }
-        log('[床機會型] 本輪順手床未成,不空等羊,fallthrough食物/基地/鐵主線', posStr()) // BED_OPPORTUNISTIC_V1
-      }
+        if (huntCooling('sheep') || huntCooling(null)) log('[狩獵冷卻] 無動物冷卻中不重呼hunt,改換區/基地推進', posStr())
+        // EXPLORE_DEPRIORITIZE_V1:無床不探索漂移,先小庇護/基地與食物(找羊換區由collectFood定向處理)
+        if (!(memory.starterBase && memory.starterBase.done)) { await runSkill('starterBase', () => starterBase(), () => true); continue }
+        await runSkill('collectFood', () => collectFood(), () => foodReserve().carryCooked >= 4)
+        continue      }
       if (!foodReserve().secure) { // FOOD_CORE_V1:冷卻中也不挖礦遠征,先烹飪/存箱/探索找食物源
         if (countAny(RAW_FOOD_ITEMS) && has('furnace') && chooseFuel(1)[0]) {
           const cookedBefore = countAny(COOKED_FOODS)
           const cooked = await runSkill('cookFood', () => cookFood(), () => countAny(COOKED_FOODS) > cookedBefore)
           if (cooked) continue
         }
-        if (!foodExpeditionOk('mine')) { await runSkill('explore', () => explore(45)); continue }
+        if (!foodExpeditionOk('mine')) { await runSkill('collectFood', () => collectFood(), () => foodReserve().carryCooked >= 4); continue } // EXPLORE_DEPRIORITIZE_V1
       }
       // 里程碑4：鐵器。食物夠了才下礦找鐵，煤炭先行當燃料與火把
       if (!has('iron_pickaxe') || !has('iron_sword') || !has('shield')) {
@@ -6517,7 +6573,11 @@ async function mainLoop () {
         await runSkill('gatherWood', () => gatherLogs(8), () => countAny(LOGS) >= 4)
         continue
       }
-      await runSkill('explore', () => explore(50))
+      // EXPLORE_DEPRIORITIZE_V1:預設目標生活圈維護,探索僅閘門通過的最低優先填充
+      if (exploreGate('filler', 'mainLoop').ok) await runSkill('explore', () => explore(24, null, 'filler'))
+      else if (!foodReserve().secure) await runSkill('collectFood', () => collectFood(), () => foodReserve().secure)
+      else if (needsStorage()) await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
+      else await productiveWait(15000, '生活圈維護等待')
       if (bot.food < 18 && countAny(FOODS) < 3) await runSkill('huntFood', () => hunt(), () => countAny(FOODS) > 0)
     } catch (e) {
       log('[主迴圈錯誤]', e.message)
