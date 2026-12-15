@@ -82,6 +82,28 @@ cp .env.example .env   # 填入你自己的設定，.env 不要提交到 git
 npm start
 ```
 
+## 部署：Muse 主機、遊戲 VM 與 Cloudflare
+
+參考部署把工作拆在兩台機器上，Cloudflare 是唯一公開入口。單機也能全部跑在本機；拆開是為了讓遊戲即時持續運行，Muse 只回答非即時的模型請求。
+
+| 組件 | 跑在哪 | 角色 |
+|---|---|---|
+| Muse 主機 / Muse VM | Muse 運行的地方 | 經 LLM 檔案佇列做 planner / reviewer / critic / `newAction` 推論；開發、審計與部署指令。不用外部 LLM API。 |
+| 遊戲 VM | 你自己的 VM | Paper 1.21.4 伺服器（只聽 localhost）、Mindcraft bot、直播 viewer、彈幕 harness、replay，以 systemd 服務運行（`deploy/systemd/`）。 |
+| Cloudflare | 你的 Cloudflare zone | 公開 DNS + Tunnel/反向代理只連到 viewer port，外加靜態資源 Cache Rule。Paper 與 bot 內部 port 永不公開。 |
+
+流程：
+
+1. **遊戲 VM**：安裝 Paper 1.21.4 監聽 `127.0.0.1:25565`，clone 本 repo、`npm install`、填 `.env`（範本 `.env.example`，真實值不要提交），啟用 server、bot（`mc-mindcraft`）、viewer（`mc-viewer`，預設 port 3007）、harness（`mc-harness`）的 systemd unit。bot 只連本機 Paper。
+2. **Muse 主機 ↔ 遊戲 VM**：Muse 主機原始 outbound TCP 受限，SSH 經 Tailscale 私有網路——本機小程式（`scripts/connect-proxy.py`）轉送進 Tailscale tunnel，SSH `ProxyCommand` 指向它。host、user、key 路徑只放本機設定，不進 repo。細節：[docs/deployment-ssh.md](docs/deployment-ssh.md)。
+3. **LLM 檔案佇列**：VM harness 寫 `request-<id>.json`（role：planner / reviewer / critic / newaction）；Muse 主機用 `scripts/llm-sync.py pull` 拉回，Muse 回答後 `llm-sync.py push` 送回 `response-<id>.json`。逾時有 fallback（reviewer 備援回覆、planner 該輪放棄、autopilot 繼續），不會卡死。細節：[docs/vm-harness.md](docs/vm-harness.md)。
+4. **部署修復**：一律經 `scripts/deploy-guard.sh`（mutex、語法檢查、備份、bot 危險時拒絕部署、驗證進世界 + viewer HTTP 200）。前端/靜態檔部署不重啟 bot。每次部署的修復也推送 GitHub。
+5. **Cloudflare 公開入口**：你的網域（例如 `mc.<your-domain>`）只指向 viewer——遊戲 VM 用 Cloudflare Tunnel（或反向代理）連到 `localhost:3007`，DNS 記錄開 proxy。不要公開 Paper（25565）或 bot 內部 port，並在 viewer 限制同時觀看人數與單連線頻寬，避免 outbound 流量爆掉 VM。
+6. **Cloudflare Cache Rule（載入速度）**：Cloudflare 後面 `.json` 預設不快取，重型靜態資源會 miss CDN。經站長授權後，加一條 Cache Rule 只匹配直播 hostname 與靜態路徑（`blocksStates/*`、`worker.js`、JS/CSS/圖片/wasm/字型）——Eligible for cache、Edge TTL 約 1 個月。排除 HTML、status、彈幕、socket 路徑，即時資料永不快取。Origin 已把 `blocksStates/<version>.json` 設 immutable、`sw.js`/`index.html` 設 no-cache；改 `sw.js` 時 bump service worker 版本 query，避免 CDN 鎖住舊 worker。細節：[docs/replication.md](docs/replication.md) §6。
+7. **授權邊界**：建立 tunnel、DNS 記錄、Cache Rule 或任何新公開 URL/port/防火牆變更，都要先經站長/VM 擁有者明確確認。遊戲 VM 若與家人共用，只碰 Minecraft 目錄與其服務。
+
+完整複製清單：[docs/replication.md](docs/replication.md) 與 [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md)。
+
 ## 目錄
 
 ```

@@ -91,6 +91,28 @@ cp .env.example .env   # fill in your own settings; never commit .env
 npm start
 ```
 
+## Deployment: Muse host, game VM, and Cloudflare
+
+The reference deployment splits work across two machines, with Cloudflare as the only public entry point. A single machine can run everything locally; the split exists so the game keeps running in real time while Muse only answers non-real-time model requests.
+
+| Piece | Runs on | Role |
+|---|---|---|
+| Muse host / Muse VM | Where Muse runs | Planner / reviewer / critic / `newAction` inference via the LLM file queue; development, audits, and deployment commands. No external LLM API. |
+| Game VM | Your own VM | Paper 1.21.4 server (localhost only), Mindcraft bot, livestream viewer, danmaku harness, replay — as systemd services (`deploy/systemd/`). |
+| Cloudflare | Your Cloudflare zone | Public DNS + Tunnel/reverse proxy to the viewer port only, plus a Cache Rule for static assets. Paper and bot internal ports are never exposed. |
+
+Flow:
+
+1. **Game VM**: install Paper 1.21.4 listening on `127.0.0.1:25565`, clone this repo, `npm install`, fill in `.env` (placeholders in `.env.example`; never commit real values), and enable the systemd units for the server, bot (`mc-mindcraft`), viewer (`mc-viewer`, default port 3007), and harness (`mc-harness`). The bot connects only to the local Paper server.
+2. **Muse host ↔ game VM**: raw outbound TCP from the Muse host is restricted, so SSH goes through a Tailscale private network — a small local forwarder (`scripts/connect-proxy.py`) feeds the Tailscale tunnel and SSH `ProxyCommand` points at it. Host, user, and key path live in local config only, never in the repo. Details: [docs/deployment-ssh.md](docs/deployment-ssh.md).
+3. **LLM file queue**: the VM harness writes `request-<id>.json` files (roles: planner / reviewer / critic / newaction); the Muse host pulls them with `scripts/llm-sync.py pull`, Muse answers, and `llm-sync.py push` returns `response-<id>.json`. Timeouts fall back gracefully (reviewer fallback reply, planner round abandoned, autopilot continues) so nothing deadlocks. Details: [docs/vm-harness.md](docs/vm-harness.md).
+4. **Deploying fixes**: always through `scripts/deploy-guard.sh` (mutex, syntax check, backup, refuse while the bot is in danger, verify world entry + viewer HTTP 200). Frontend/static files deploy without restarting the bot. Every deployed fix is also pushed to GitHub.
+5. **Cloudflare public entry**: point your domain (e.g. `mc.<your-domain>`) at the viewer only — a Cloudflare Tunnel (or reverse proxy) from the game VM to `localhost:3007`, with the DNS record proxied. Do not open Paper (25565) or bot internal ports publicly, and cap simultaneous viewers / per-connection bandwidth in the viewer so outbound traffic cannot blow up the VM.
+6. **Cloudflare Cache Rule (loading speed)**: behind Cloudflare, `.json` is not cached by default, so the heavy static assets miss the CDN. With the site owner's authorization, add a Cache Rule matching the livestream hostname and static paths only (`blocksStates/*`, `worker.js`, JS/CSS/images/wasm/fonts) — Eligible for cache, Edge TTL about 1 month. Exclude HTML, status, danmaku, and socket paths so live data is never cached. The origin already serves `blocksStates/<version>.json` as immutable and `sw.js`/`index.html` as no-cache; bump the service-worker version query when `sw.js` changes so the CDN does not pin the old worker. Details: [docs/replication.md](docs/replication.md) §6.
+7. **Authorization boundary**: creating the tunnel, DNS records, Cache Rules, or any new public URL/port/firewall change needs the site/VM owner's explicit confirmation first. If the game VM is shared, touch only the Minecraft directory and its services.
+
+Full replication checklist: [docs/replication.md](docs/replication.md) and [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md).
+
 ## Layout
 
 ```
