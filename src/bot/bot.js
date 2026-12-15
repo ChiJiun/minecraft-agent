@@ -607,14 +607,11 @@ function strategyDeathDecision (s) {
   else if (s.hp <= 12 && s.food <= 6 && starving) reasons.push('hp<=12+food<=6且無食物,回血無望')
   if (!reasons.length) blockers.push('未達低血/極餓且無食門檻')
   if (s.nearQuickFood) blockers.push('附近有可快速取得食物,先吃/獵/收割')
-  if (!s.chestKnown || s.chestDist > 48) blockers.push('箱子未知或>48格,存箱不可靠')
-  if (!s.respawnSafe) blockers.push('重生點不安全/未知(無床且出生點未驗證)')
-  if (s.chestToRespawnDist > 64) blockers.push('箱子距重生點>64格,取回不可靠')
-  if (s.secondsToSpawn < 300) blockers.push('距刷怪<300s/夜間不重置')
+  // STRATEGY_DEATH_V2(2026-12-15使用者:乾脆自殺換新命/刪沒意義門檻):夜間/無床/箱距/重生距/封閉不再擋重置;
+  // 只有背包有貴重物且存箱不可靠才擋(保護裝備),低價值背包直接重置不存箱
+  if (!s.lowValue && (!s.chestKnown || s.chestDist > 48)) blockers.push('背包有貴重物且箱子未知或>48格,先存箱')
   if (s.hostileNear) blockers.push('附近有敵對,先脫離')
-  if (s.sinceStrategyDeathMs < 20 * 60 * 1000) blockers.push('1遊戲日內已策略死亡,防迴圈')
-  if (s.sinceRespawnMs < 10 * 60 * 1000) blockers.push('剛重生<10分鐘不重置')
-  if (s.inWater || s.enclosed) blockers.push('水中/封閉中不重置')
+  if (s.inWater) blockers.push('水中先上岸再重置')
   return { eligible: reasons.length > 0 && blockers.length === 0, reasons, blockers }
 }
 function breadPlan (wheat, cookedTotal) { // 3小麥=1麵包;熟食<4保命不留飼料,達4後留4小麥繁殖;麵包優先補8+16缺口
@@ -6389,7 +6386,8 @@ function strategyDeathSnapshot () {
     secondsToSpawn: nightRisk().secondsToSpawn, hostileNear: !!nearestHostile(12),
     sinceStrategyDeathMs: Date.now() - ((memory.strategyDeath && memory.strategyDeath.lastAtMs) || 0),
     sinceRespawnMs: Date.now() - (globalThis.__deathAt || memory.lastRespawnAtMs || 0),
-    inWater: physicallyInWater(), enclosed: isEnclosedNow(), anchor, chest }
+    inWater: physicallyInWater(), enclosed: isEnclosedNow(), anchor, chest,
+    lowValue: !inv().some(i => /iron|diamond|netherite|golden|shield|_bed|enchanted|totem|elytra/.test(i.name)) }
 }
 async function depositAllValuables () { // 存全部貴重/工具/食物/種子,只留16墊高方塊自殺用;驗證身上貴重歸零
   const chestBlock = await findBaseChest(); if (!chestBlock) return false
@@ -6418,23 +6416,38 @@ async function strategyDeathReset () {
   const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(snap)
   log('[策略死亡評估]', JSON.stringify({ hp: snap.hp, food: snap.food, cooked: snap.cooked, eligible: dec.eligible, reasons: dec.reasons, blockers: dec.blockers }))
   if (!dec.eligible) { globalThis.__policyCancel = true; return false }
-  setGoal('策略死亡重置:存箱後換滿血(非意外死亡)')
-  if (!await depositAllValuables()) { log('[策略死亡中止] 存箱未確認貴重歸零,不自殺'); return false }
+  setGoal('策略死亡重置:換滿血滿飽食(非意外死亡)')
+  if (snap.enclosed) { try { await leaveShelter() } catch {} }
+  let deposited = false
+  if (snap.chestKnown && snap.chestDist <= 48 && !snap.lowValue) {
+    if (!await depositAllValuables()) { log('[策略死亡中止] 貴重物存箱未確認歸零,不自殺'); return false }
+    deposited = true
+  } else log('[策略死亡] 背包低價值或箱子太遠,不存箱直接重置', invStr())
   const recheck = strategyDeathDecision({ ...strategyDeathSnapshot(), cooked: 0, chestCooked: 0, rawEdible: 0, nearQuickFood: false })
   if (!recheck.eligible) { log('[策略死亡中止] 存箱後複檢不通過', recheck.blockers.join(';')); return false }
-  memory.strategyDeath = { pending: true, at: new Date().toISOString(), lastAtMs: Date.now(), chest: memory.chest, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
+  memory.strategyDeath = { pending: true, deposited, at: new Date().toISOString(), lastAtMs: Date.now(), chest: memory.chest, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
   saveMemory()
   log('[strategy_death] 存箱完成,主動重置換滿血滿飽食,重生後回箱取裝備', JSON.stringify(memory.strategyDeath))
-  // 最快可控:墊高12格跳下(不破壞箱子/地形主體);無方塊則找水溺水
-  const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
-  if (mat) {
-    await pillarUp(12)
+  // STRATEGY_DEATH_V3:墊高跳下,落斜坡沒死立刻更高重試,不固定等60秒掛著不動(2026-12-15 y74->67 hp6.7->2.7卡60s)
+  for (let attempt = 0; attempt < 4 && bot.health > 0; attempt++) {
+    const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
+    if (!mat) break
+    for (let i = 0; i < 3 && bot.health > 0; i++) {
+      const y0 = bot.entity.position.y
+      await pillarUp(16 + attempt * 6)
+      if (bot.entity.position.y > y0 + 12) break
+      const head = bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))
+      if (head && head.boundingBox === 'block') { log('[策略死亡] 挖穿天花板', head.name); await digBlock(head, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']) } else break
+    }
+    log('[策略死亡] 跳下重置 attempt', attempt + 1, 'y=', Math.floor(bot.entity.position.y), 'hp=', bot.health)
     bot.setControlState('forward', true); await sleep(900); bot.setControlState('forward', false)
-  } else {
-    const waters = findBlocks(['water'], 16, 4)
-    if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true) }
+    for (let i = 0; i < 50 && bot.health > 0; i++) { await sleep(100); if (bot.entity.onGround && Math.abs(bot.entity.velocity.y) < 0.1) break }
+    if (bot.health > 0) log('[策略死亡] 落地未死亡 hp=', bot.health, '立即更高重試')
   }
-  for (let i = 0; i < 60 && bot.health > 0; i++) await sleep(1000)
+  if (bot.health > 0 && !['cobblestone', 'dirt'].some(n => count(n) >= 10)) {
+    const waters = findBlocks(['water'], 16, 4)
+    if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true); for (let i = 0; i < 25 && bot.health > 0; i++) await sleep(1000) }
+  }
   if (bot.health > 0) { log('[strategy_death] 重置未死亡,取消pending回正常生存'); memory.strategyDeath.pending = false; saveMemory(); return false }
   return true
 }
@@ -6455,7 +6468,7 @@ async function mainLoop () {
       if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && outdoorWorkOk() && !nearestHostile(12)) { memory.strategyDeath.retrievePending = false; saveMemory(); log('[strategy_death] 重生滿血,回箱取回裝備'); await runSkill('chestStore', () => chestDepositWithdraw(), () => true); await runSurvival('eat', () => eatIfNeeded()); continue }
-      if (outdoorWorkOk() && bot.health <= 12 && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
+      if (bot.health <= 12 && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
         if (pend && PLAN_TASKS[pend.id]) {
@@ -6762,7 +6775,7 @@ if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn',
 
 bot.on('death', () => {
   const _isStrategy = !!(memory.strategyDeath && memory.strategyDeath.pending && Date.now() - (memory.strategyDeath.lastAtMs || 0) < 5 * 60 * 1000)
-  memory.metrics.deaths++; if (_isStrategy) { memory.metrics.strategyDeaths = (memory.metrics.strategyDeaths || 0) + 1; memory.strategyDeath.pending = false; memory.strategyDeath.retrievePending = true; recordEvent('strategy_death', { goal: '策略死亡重置(存箱完成換滿血)', pos: posStr() }, true); log('[strategy_death] 策略死亡完成,與意外死亡分開統計 strategyDeaths=', memory.metrics.strategyDeaths, '總死亡=', memory.metrics.deaths) } writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
+  memory.metrics.deaths++; if (_isStrategy) { memory.metrics.strategyDeaths = (memory.metrics.strategyDeaths || 0) + 1; memory.strategyDeath.pending = false; memory.strategyDeath.retrievePending = !!memory.strategyDeath.deposited; recordEvent('strategy_death', { goal: '策略死亡重置(存箱完成換滿血)', pos: posStr() }, true); log('[strategy_death] 策略死亡完成,與意外死亡分開統計 strategyDeaths=', memory.metrics.strategyDeaths, '總死亡=', memory.metrics.deaths) } writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
   taskGeneration++; globalThis.__deathAt = Date.now(); _skillBreaker.reset()
   try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {} // 審計0225:死亡立即停舊任務移動/挖掘
   taskQueue = []; queuePreview = ''
