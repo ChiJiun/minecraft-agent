@@ -1097,7 +1097,7 @@ async function runSkillLegacy (name, fn, verify) {
   try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
 async function runSkillInner (name, fn, verify) {
-  if (name === 'escapeWater' && !bot.vehicle && !physicallyInWater() && (bot.oxygenLevel ?? 20) >= 20) { clearPendingCommit('escapeWater'); saveMemory(); log('[水中自救] 已在陸地,殘留待恢復清除不計失敗 audit0625'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次,瞬間true被誤判防護翻失敗+熔斷污染佇列
+  if (name === 'escapeWater' && !bot.vehicle && (!physicallyInWater() || shallowGrounded()) && (bot.oxygenLevel ?? 20) >= 18) { clearPendingCommit('escapeWater'); saveMemory(); log('[水中自救] 已在陸地/淺岸站穩,殘留待恢復清除不計失敗 audit0625/audit2025'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次; audit2025死亡#80:sustainedDry認淺岸站穩ok=true,verify/殘留檢查只認dry翻失敗重排,craftChain拖回水坑溺死
   if (name === 'nightShelter') {
     if (isEnclosedNow()) { sheltered = true; bot.museSheltered = true; clearPendingCommit('nightShelter'); saveMemory(); log('[夜間庇護] 已封閉,承諾已達成清除pending防恢復空轉 E116'); return true }
     if (digInBusy) {
@@ -1780,14 +1780,14 @@ async function digStairUpEscape () { // 審計0355封閉水坑挖階梯;審計05
     let score = 0
     for (const b of [head, above]) { if (b?.boundingBox === 'block') score += SOFT_DIG_BLOCKS.includes(b.name) ? 0 : 10 }
     return { dx, dz, head, behind, score }
-  }).filter(d => { if (!(d.head?.boundingBox === 'block' && !['bedrock','lava','water'].includes(d.head.name) && !(d.behind && ['lava','water'].includes(d.behind.name)))) return false; const _f = stairDirFluid(bot.entity.position.floored(), d.dx, d.dz); if (_f) log('[水中自救] 挖階梯方向', d.dx, d.dz, '相鄰', _f.name, _f.position.toString(), '禁挖防挖進水坑'); return !_f }) // audit1455
+  }).filter(d => { if (!(d.head?.boundingBox === 'block' && !['bedrock','lava','water'].includes(d.head.name) && !(d.behind && ['lava','water'].includes(d.behind.name)))) return false; if (physicallyInWater()) return true; const _f = stairDirFluid(bot.entity.position.floored(), d.dx, d.dz); if (_f) log('[水中自救] 挖階梯方向', d.dx, d.dz, '相鄰', _f.name, _f.position.toString(), '禁挖防挖進水坑'); return !_f }) // audit1455; audit2025死亡#80:已在水坑中四方向皆相鄰水,fluid ban全擋digStair永不啟動,游泳/旁柱/台階耗氧溺死;水中挖岸階梯本就是自救,behind水格仍擋
     .sort((a, b) => a.score - b.score)
   log('[水中自救] 挖階梯方向排序', scored.map(d => `${d.dx},${d.dz}:${d.head.name}/score${d.score}`).join(' '))
   for (const { dx, dz } of scored) {
     log('[水中自救] 封閉水坑挖階梯上逃方向', dx, dz, posStr())
     for (let step = 0; step < 10 && bot.health > 0; step++) {
       { const _h = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h) { log('[水中自救] 敵對', _h.name, bot.entity.position.distanceTo(_h.position).toFixed(1), '格<=8,中止挖階梯改游泳/封隔'); return false } } // audit1455
-      { const _f = stairDirFluid(bot.entity.position.floored(), dx, dz); if (_f) { log('[水中自救] 挖階梯方向', dx, dz, '相鄰', _f.name, _f.position.toString(), '禁挖換乾方向'); break } } // audit1455
+      { const _f = physicallyInWater() ? null : stairDirFluid(bot.entity.position.floored(), dx, dz); if (_f) { log('[水中自救] 挖階梯方向', dx, dz, '相鄰', _f.name, _f.position.toString(), '禁挖換乾方向'); break } } // audit1455/audit2025水中不ban
       if (await sustainedDry(800, 1200)) return true
       const q = bot.entity.position.floored()
       const head = bot.blockAt(q.offset(dx, 1, dz)); const above = bot.blockAt(q.offset(dx, 2, dz))
@@ -1991,14 +1991,16 @@ async function escapeWater () {
           if (progressed) break
           if ((bot.oxygenLevel ?? 20) <= 10) { await swimSurface(2500); break }
         }
-        if (eyeInWater()) { await openWaterEscape(); if (!eyeInWater()) { progressed = true; break } } // SURVIVAL_B_V3朝岸無進展先換氣不連試三岸耗氧
+        if (eyeInWater()) { await openWaterEscape(); if (!eyeInWater()) { progressed = true; break } log('[水中自救] 頭仍沉水且朝岸無進展,中止連試岸點改挖階梯/墊高 audit2025'); break } // SURVIVAL_B_V3; audit2025死亡#80連試三岸點耗氧,挖階梯被氧氣門檻跳過
         await swimSurface(2000) // 換岸點前先換氣
       }
       if (await sustainedDry(1000, 1800)) break
       if (!progressed) noProgressRounds++; else noProgressRounds = 0
       if (noProgressRounds >= 1 && bot.entity.position.y < 62) await sealWaterInflow() // WATER_PLACE_DIG_V1地下封水流
-      if (noProgressRounds >= 1 && (bot.oxygenLevel ?? 20) > 10 && await pillarUpSelf()) break // SURVIVAL_B_V3低氧禁墊高 // 審計0625:挖階梯無方向(四周水)時腳下直柱墊高 // WATER_SIM_V1 pillar before dig stair
-      if (noProgressRounds >= 1 && (bot.oxygenLevel ?? 20) > 10 && await digStairUpEscape()) break // SURVIVAL_B_V3低氧禁挖階梯 // 審計0355封閉水坑挖階梯;審計0525:無進展1輪就挖(先合成鎬),不再先游泳/墊高燒材料耗時間
+      // audit2025死亡#80:三岸點游泳/旁柱/台階耗氧到<=10後,pillarUp/digStair氧氣>10門檻全跳過,剩游泳輪替溺死。
+      // 無進展即先挖階梯(軟岸快)再腳下墊高,氧氣>6就做(挖階梯內含慢挖>6s禁挖與氧氣換氣),不等耗盡。
+      if (noProgressRounds >= 1 && (bot.oxygenLevel ?? 20) > 6 && await digStairUpEscape()) break
+      if (noProgressRounds >= 1 && (bot.oxygenLevel ?? 20) > 6 && await pillarUpSelf()) break
       if ((!progressed || hostileNear()) && (bot.oxygenLevel ?? 20) > 8 && await tryPillarEscape()) break // SURVIVAL_B_V3 // 敵對近時先墊高脫離水面,不在水裡跟溺屍耗
       if (!lands.length) { // 無岸32格內:朝已知陸地錨點定向游(2026-12-13深海隨機探游往南漂離基地根因),無錨點才八方向探游
         const anchors = [memory.starterBase?.site, memory.bed, memory.shelter, memory.base].filter(a => a && a.y >= 60)
@@ -2231,7 +2233,7 @@ const PLAN_TASKS = {
   equipArmor: () => runSkill('equipArmor', async () => { await equipBestArmor(); return !armorUpgradeAvailable() }, () => !armorUpgradeAvailable()),
   discardJunk: () => runSkill('discardJunk', async () => { await discardJunk(); return true }, () => true),
   chestStore: () => { const r0 = foodReserve(); const e0 = storageExcess(); return runSkill('chestStore', () => chestDepositWithdraw(), () => { const r = foodReserve(); return r.deficitScore < r0.deficitScore || storageExcess() < e0 || !!memory.chestAt }) },
-  escapeWater: () => runSkill('escapeWater', () => escapeWater(), () => !WORLD_QUERIES.isInWater()),
+  escapeWater: () => runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater() || shallowGrounded()), // audit2025死亡#80:淺岸站穩=sustainedDry成功,verify須一致
   scanSurroundings: () => runSkill('scanSurroundings', () => scanSurroundings(), () => !!memory.lastScan),
   returnBed: () => runSkill('returnBed', async () => { const t = memory.bed; if (!t) return false; return gotoNear(new Vec3(t.x, t.y, t.z), 3, 90000) }, () => { const t = memory.bed; return !!t && bot.entity.position.distanceTo(new Vec3(t.x, t.y, t.z)) < 6 }),
   sealShelter: () => runSkill('sealShelter', () => sealShelter(), () => sheltered),
@@ -2648,6 +2650,8 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
         else if (strat === 'detour') progressed = await digPathDetour(goal, label)
       } catch (e) { log('[挖路] 策略例外', strat, e.message) }
       log('[挖路] 策略', strat, '進展=', progressed, posStr())
+      // STUCK_2053:策略無進展且位置未動時重試原goto必再逾時25-30s,四策略串連凍結2分+;無進展直接換策略不重試
+      if (!progressed) { delete gotoFailures[label]; continue }
       delete gotoFailures[label] // 清冷卻才准重試原目標
       if (await gotoOnce(goal, Math.min(ms, 30000), label, toolNames)) {
         memory.metrics.gotoSuccess = (memory.metrics.gotoSuccess || 0) + 1
@@ -2719,7 +2723,7 @@ setInterval(() => {
       globalThis.__waterReflex = true
       if (inSingleSlot()) { try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {} }
       log('[水中自救] 氧氣低反射觸發 oxygen=', oxygen, 'current=', currentSkill || '無', posStr())
-      runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater()).catch(e => log('[水中自救] 反射錯誤', e.message))
+      runSkill('escapeWater', () => escapeWater(), () => !physicallyInWater() || shallowGrounded()).catch(e => log('[水中自救] 反射錯誤', e.message)) // audit2025死亡#80淺岸verify一致
     }
   } else if (bot.controlState.jump && !bot.pathfinder.isMoving() && !waterReflexBusy && !globalThis.__eatingInWater && !physicallyInWater()) bot.setControlState('jump', false) // PARALLEL:上浮進食/水中漂浮不搶 jump
 }, 250)
@@ -3513,7 +3517,10 @@ async function placeTorchIfDark (force = false) {
 
 async function ensureTable () {
   const near = findBlocks(['crafting_table'], 24, 4)
-  if (near.length && (!(isNight() || sheltered) || near[0].distanceTo(bot.entity.position) <= 4)) {
+  const _tableDist = near.length ? near[0].distanceTo(bot.entity.position) : 999
+  // audit2025死亡#80:淺岸上岸後craftChain朝22.9格外工作台goto,挖路/搭橋策略拖回水坑,反射重跑溺死。
+  // 遠桌(>12)或腳濕不長途goto,身旁合成/放置新桌;無材料快失敗交gatherWood,不穿越水域找桌。
+  if (near.length && _tableDist <= 12 && waterState() === 'dry' && (!(isNight() || sheltered) || _tableDist <= 4)) {
     if (bot.entity.position.distanceTo(near[0]) > 4) await gotoNear(near[0], 2, 20000)
     const b = bot.blockAt(near[0])
     // 審計修復 19:52: goto 失敗(封閉空間)時不可回傳遠處工作台,否則合成必敗「工作台太遠」;改走身旁放置新工作台
@@ -4393,8 +4400,22 @@ async function unstuckMove () {
     mv.canDig = true; mv.scafoldingBlocks = []
     const _dryDir = [[1,0],[-1,0],[0,1],[0,-1]].find(([dx, dz]) => !stairDirFluid(bot.entity.position.floored(), dx, dz)) // audit1455:挖路方向先避相鄰水/熔岩
     if (!_dryDir) { log('[手動脫困] 全方向相鄰水/熔岩,跳過pathfinder挖路不挖進水坑', posStr()); throw new Error('all-directions-fluid') }
-    const target = bot.entity.position.floored().offset(_dryDir[0] * 8, 6, _dryDir[1] * 8)
-    const ok = await gotoNear(target, 2, 25000)
+    // STUCK_2053:舊目標盲目+6y常是崖頂/樹冠不可達,goto+挖路凍結數分;掃四向找見天且落差<=4的地表柱,無則跳過goto直接階梯
+    let target = null
+    for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) for (const d of [4, 6, 8]) {
+      const cx = Math.floor(bot.entity.position.x) + dx * d; const cz = Math.floor(bot.entity.position.z) + dz * d
+      for (let gy = Math.floor(bot.entity.position.y) + 4; gy > bot.entity.position.y - 5; gy--) {
+        const gb = bot.blockAt(new Vec3(cx, gy, cz))
+        if (gb?.boundingBox === 'block' && !gb.name.endsWith('_leaves')) {
+          const roofB = bot.blockAt(new Vec3(cx, gy + 3, cz))
+          if (roofB?.boundingBox !== 'block' && Math.abs(gy + 1 - bot.entity.position.y) <= 4) target = new Vec3(cx, gy + 1, cz)
+          break
+        }
+      }
+      if (target) break
+    }
+    if (!target) { log('[手動脫困] 四向無見天地表柱,跳過pathfinder goto直接階梯', posStr()); throw new Error('no-surface-column') }
+    const ok = await gotoNear(target, 2, 12000)
     mv.canDig = prevDig
     log('[手動脫困] 挖路結果', ok, posStr())
     if (ok && bot.entity.position.distanceTo(digStart) > 3) return true
