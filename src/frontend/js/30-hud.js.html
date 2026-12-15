@@ -128,12 +128,21 @@
           .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || '規劃中'
         const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join('｜') || '探索中'
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
+        // GAME_TIME_V1 遊戲時間/晝夜：tod 0=06:00、6000=正午、12000=18:00 日落、18000=午夜
+        const tod = s.timeOfDay
+        let gameTime = ''
+        if (tod != null) {
+          const hh = String(Math.floor(((tod / 1000) + 6) % 24)).padStart(2, '0')
+          const mm = String(Math.floor((tod % 1000) / 1000 * 60)).padStart(2, '0')
+          const phase = tod < 1000 ? '🌅 清晨' : tod < 5000 ? '☀️ 上午' : tod < 7000 ? '☀️ 中午' : tod < 11000 ? '☀️ 下午' : tod < 13000 ? '🌇 黃昏' : tod < 17000 ? '🌙 夜晚' : tod < 22000 ? '🌙 深夜' : '🌅 黎明'
+          gameTime = phase + ' ' + hh + ':' + mm
+        }
         document.getElementById('goal-title-top').textContent = '🎯 主線目標：' + title.replace(/^主線/, '')
         document.getElementById('goal-bar').innerHTML =
           '<div class="goal-row goal-main"><small>🎯 主線</small><b>' + esc(title.replace(/^主線/, '')) + '</b></div>' +
           '<div class="goal-row goal-current"><small>當前目標</small><b>' + esc(goal) + '</b></div>' +
           '<div class="goal-row goal-small"><small>小目標</small><b>' + esc(smallGoal) + '</b></div>' +
-          '<span class="goal-cells goal-meta">' + cell('天數', day) + cell('成就', adv.replace(/^成就\s*/, '')) +
+          '<span class="goal-cells goal-meta">' + cell('天數', day) + cell('遊戲時間', gameTime) + cell('成就', adv.replace(/^成就\s*/, '')) +
           cell('死亡', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
           cell('座標', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
       }
