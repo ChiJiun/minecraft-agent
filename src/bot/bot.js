@@ -3126,7 +3126,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
             const _fz = Math.floor(bot.entity.position.z - Math.cos(_yaw) * 1.2)
             let _ground = null
             for (let gy = Math.floor(bot.entity.position.y) + 2; gy > bot.entity.position.y - 6; gy--) { const gb = bot.blockAt(new Vec3(_fx, gy, _fz)); if (gb && gb.boundingBox === 'block') { _ground = gy; break } if (gb && ['water', 'lava'].includes(gb.name)) { _ground = -999; break } }
-            if (_ground === null || _ground < bot.entity.position.y - 3) { log('[manual walk] Drop/water ahead, abort groundY=', _ground); break }
+            if (_ground === null || _ground < bot.entity.position.y - 1 - safeMaxDropDown(bot.health)) { log('[manual walk] Drop/water ahead, abort groundY=', _ground, 'hp=', bot.health.toFixed(1), 'safeDrop=', safeMaxDropDown(bot.health), 'LOWHP_FALL_V1'); break } // LOWHP_FALL_V1: fixed 3-block drop is lethal at hp<1
             bot.setControlState('forward', true)
             bot.setControlState('jump', _ground > bot.entity.position.y - 0.5)
             await sleep(300)
@@ -6510,11 +6510,25 @@ async function placeBedAndSleep () {
     if (bot.entity.position.distanceTo(bedPos) < 160) {
       log('[return to bed] agent tradeoff chooses sleep in bed, bed distance', bot.entity.position.distanceTo(bedPos).toFixed(0), 'hp', bot.health.toFixed(1))
       setGoal('return to bed to sleep')
-      bot.setControlState('sprint', true)
-      await gotoNear(bedPos, 2, Math.max(20000, Math.min(120000, bot.entity.position.distanceTo(bedPos) * 1200)))
-      bot.setControlState('sprint', false)
+      // AUDIT0155死亡#102:95格一次goto最長114s,途中權衡17:46:10翻continue/17:46:30翻shelter也不中止,爬山到y99 hp9->0被殭屍殺;改15s分段,每段重評當下權衡,翻離sleep就中止回false交呼叫端就地封洞
+      const _bedDeadline = Date.now() + Math.max(20000, Math.min(120000, bot.entity.position.distanceTo(bedPos) * 1200))
+      let _noProgress = 0
+      try {
+        while (bot.health > 0 && Date.now() < _bedDeadline) {
+          const _distBefore = bot.entity.position.distanceTo(bedPos)
+          let _choice = 'sleep'; let _spawnRisk = false
+          try { const _rSeg = nightRisk(); const _ntSeg = _rSeg.nightTradeoff || nightTradeoff(_rSeg); _choice = _ntSeg.choice; _spawnRisk = !!(_rSeg.surfaceSpawn || _rSeg.leadWindow) } catch {}
+          const _seg = returnBedSegmentDecision(_choice, _spawnRisk, _distBefore, _noProgress)
+          if (_seg === 'arrived') break
+          if (_seg !== 'continue') { log('[return to bed aborted]', _seg, 'tradeoff choice=', _choice, 'bed distance', Math.round(_distBefore), 'hp', bot.health.toFixed(1), 'seal in place instead AUDIT0155'); return false }
+          bot.setControlState('sprint', true)
+          await gotoNear(bedPos, 2, Math.min(15000, Math.max(3000, _bedDeadline - Date.now())))
+          const _distAfter = bot.entity.position.distanceTo(bedPos)
+          _noProgress = _distAfter < _distBefore - 1 ? 0 : _noProgress + 1
+        }
+      } finally { try { bot.setControlState('sprint', false) } catch {} }
       const b = bot.blockAt(bedPos)
-      if (b && b.name.endsWith('_bed')) bedBlock = b
+      if (b && b.name.endsWith('_bed') && bot.entity.position.distanceTo(bedPos) <= 6) bedBlock = b
     }
   }
   if (!bedBlock) return false
@@ -7399,10 +7413,47 @@ function nightFieldDeferDecision (name, choice, surfaceSpawn, leadWindow, enclos
 }
 function nightFieldDeferNow (name) { try { const r = nightRisk(); return nightFieldDeferDecision(name, r.nightTradeoff && r.nightTradeoff.choice, r.surfaceSpawn, r.leadWindow, r.enclosed) } catch { return false } }
 function returnBedTravelDecision (choice, spawnRisk) { return !spawnRisk || choice === 'sleep' } // AUDIT0125死亡#100:刷怪夜權衡sleep=-999(床103格不可達)選shelter,survival:sleep仍直派placeBedAndSleep遠征回床hp10被殭屍殺;執行agent自己的權衡,非新距離門檻,白天回床設重生照常
+function returnBedSegmentDecision (choice, spawnRisk, dist, noProgressChunks) { // AUDIT0155死亡#102:出發時選sleep,途中權衡翻continue/shelter仍一次goto爬95格被殭屍殺;分段重評執行當下權衡
+  if (dist <= 3) return 'arrived'
+  if (!returnBedTravelDecision(choice, spawnRisk)) return 'abort_tradeoff'
+  if (noProgressChunks >= 2) return 'stalled'
+  return 'continue'
+}
 function shoreExploreBad (tx, tz, px, pz, sb, now) { // AUDIT0055死亡#98:剛上岸在黑名單中心時舊條件(自身>=12格)不擋,explore走回同一水坑;只准朝遠離黑名單方向離開
   if (!sb || !(sb.until > now)) return false
   const td = Math.hypot(tx - sb.x, tz - sb.z); const pd = Math.hypot(px - sb.x, pz - sb.z)
   return td < 24 // AUDIT0055:目標仍在上岸黑名單24格內一律換方向,路徑會繞回水坑;朝外32格探索目標自然>24放行
+}
+// LOWHP_FALL_V1 (death #104, 2026-12-16): hp0.17/food0, native
+// !searchForEntity found no path and navigated anyway with destructive
+// default Movements (maxDropDown 4, canDig, parkour/sprint on), fell
+// y78->75 and died. Fall damage is continuous information, not a task
+// gate: damage ~= ceil(drop-3), so the survivable drop shrinks with hp.
+// safeMaxDropDown grades the pathfinder drop cap by hp (1 at hp<4, 2 at
+// hp4-7, 3 at hp8-11, 4 above); a hostile within 6 blocks adds +1
+// because fleeing damage then outweighs a one-block-larger drop.
+// applyFallRiskMovements only ever lowers caps, so it can guard ANY
+// Movements object native Mindcraft code installs (watchdog below).
+function fallDamageEstimate (drop) { return Math.max(0, Math.ceil((drop || 0) - 3)) }
+function lowHpFallRisk (hp, drop, hostileDist = 999) {
+  const damage = fallDamageEstimate(drop)
+  return { hp, drop, damage, lethal: damage >= hp, safeMaxDropDown: safeMaxDropDown(hp, hostileDist),
+    score: hp > 0 ? Math.min(1, damage / hp) : 1 }
+}
+function safeMaxDropDown (hp, hostileDist = 999) {
+  let cap = Math.max(1, Math.min(4, Math.floor(1 + Math.max(0, hp || 0) / 4)))
+  if (hostileDist <= 6) cap = Math.min(4, cap + 1) // fleeing: hostile hit is the larger risk
+  return cap
+}
+function applyFallRiskMovements (mv, hp, hostileDist = 999) {
+  if (!mv) return mv
+  const cap = safeMaxDropDown(hp, hostileDist)
+  if (typeof mv.maxDropDown !== 'number' || mv.maxDropDown > cap) mv.maxDropDown = cap
+  if (hp < 8) mv.allowParkour = false // parkour jumps add fall height/momentum
+  if (hp < 4 && hostileDist > 8) mv.allowSprinting = false // sprint-jump momentum at lethal hp
+  // canDig untouched here: unstuck/dig-to-surface legitimately enables it;
+  // native goToGoal disables destructive digging itself at low hp.
+  return mv
 }
 function nightTaskAllowed (id) { return true } // NO_THRESHOLD:夜間任務白名單/tier 門全刪
 async function nightRoutine () {
@@ -9181,7 +9232,17 @@ function onSpawnInit () {
   movements.scafoldingBlocks = []
   try { movements.liquidCost = 12 } catch {} // WATER_DEF_V1:pathfinder預設把水當可走路徑,goto常把bot帶進水再卡岸;提高液體成本優先陸路
   try { movements.infiniteLiquidDropdownDistance = false } catch {}
+  applyFallRiskMovements(movements, bot.health || 20) // LOWHP_FALL_V1
   bot.pathfinder.setMovements(movements)
+  if (!globalThis.__lowHpFallWatchdog) { // LOWHP_FALL_V1: native Mindcraft commands install fresh default Movements (maxDropDown4/canDig/parkour) bypassing the caps above; re-grade whatever movements object is live, by current hp + nearest hostile
+    globalThis.__lowHpFallWatchdog = setInterval(() => { try {
+      const mv = bot.pathfinder && bot.pathfinder.movements; if (!mv || !bot.entity || bot.health <= 0) return
+      const h = nearestHostile(16); const hd = h ? bot.entity.position.distanceTo(h.position) : 999
+      const before = mv.maxDropDown
+      applyFallRiskMovements(mv, bot.health, hd)
+      if (before !== mv.maxDropDown && Date.now() - (globalThis.__lowHpFallLogAt || 0) > 30000) { globalThis.__lowHpFallLogAt = Date.now(); log('[low-hp fall guard] maxDropDown', before, '->', mv.maxDropDown, 'hp=', bot.health.toFixed(1), 'hostileDist=', Math.round(hd), 'LOWHP_FALL_V1') }
+    } catch {} }, 400)
+  }
   bot.pathfinder.tickTimeout = 5 // NO_BLOCK_V2: A* sync budget per tick
   bot.pathfinder.thinkTimeout = 1200 // 原5000,無路更快放棄換招
   bot.pathfinder.searchRadius = 64 // 原無限,長途回基地仍涵蓋

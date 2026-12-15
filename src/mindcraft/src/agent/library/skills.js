@@ -1067,6 +1067,34 @@ export async function giveToPlayer(bot, itemType, username, num=1) {
     return false;
 }
 
+
+// LOWHP_FALL_V1 (death #104): native goToGoal used default Movements
+// (maxDropDown 4, canDig, parkour/sprint) and, when no path was found,
+// navigated anyway destructively; at hp0.17 a 3-block fall was lethal.
+// Grade the drop cap by hp (fall damage ~= ceil(drop-3)): cap 1 at hp<4,
+// 2 at hp4-7, 3 at hp8-11, 4 above; hostile within 6 adds +1 (fleeing).
+export function safeMaxDropDown(hp, hostileDist = 999) {
+    let cap = Math.max(1, Math.min(4, Math.floor(1 + Math.max(0, hp || 0) / 4)));
+    if (hostileDist <= 6) cap = Math.min(4, cap + 1);
+    return cap;
+}
+export function applyLowHpFallGuard(bot, movements) {
+    const hp = bot.health ?? 20;
+    let hostileDist = 999;
+    try {
+        const hostiles = ['zombie','skeleton','creeper','spider','enderman','witch','drowned','husk','stray','pillager','ravager','phantom','slime','magma_cube','blaze','ghast','wither_skeleton','cave_spider','silverfish','guardian','elder_guardian','shulker','vex','evoker','vindicator','zoglin','piglin_brute','warden'];
+        for (const e of Object.values(bot.entities || {})) {
+            if (e && e.position && hostiles.includes(e.name)) hostileDist = Math.min(hostileDist, e.position.distanceTo(bot.entity.position));
+        }
+    } catch {}
+    const cap = safeMaxDropDown(hp, hostileDist);
+    if (typeof movements.maxDropDown !== 'number' || movements.maxDropDown > cap) movements.maxDropDown = cap;
+    if (hp < 8) movements.allowParkour = false;
+    if (hp < 4 && hostileDist > 8) movements.allowSprinting = false;
+    if (hp < 4 && hostileDist > 6) movements.canDig = false;
+    return movements;
+}
+
 export async function goToGoal(bot, goal) {
     /**
      * Navigate to the given goal. Use doors and attempt minimally destructive movements.
@@ -1083,6 +1111,8 @@ export async function goToGoal(bot, goal) {
     nonDestructiveMovements.digCost = 10;
 
     const destructiveMovements = new pf.Movements(bot);
+    applyLowHpFallGuard(bot, nonDestructiveMovements); // LOWHP_FALL_V1 grade before path search
+    applyLowHpFallGuard(bot, destructiveMovements);
 
     let final_movements = destructiveMovements;
 
@@ -1093,6 +1123,13 @@ export async function goToGoal(bot, goal) {
     }
     else if (await bot.pathfinder.getPathTo(destructiveMovements, goal, pathfind_timeout).status === 'success') {
         log(bot, `Found destructive path.`);
+    }
+    else if ((bot.health ?? 20) < 4) {
+        // LOWHP_FALL_V1: death #104 - no path + destructive-anyway at hp0.17
+        // walked off a lethal drop within a second. Stay put and let the
+        // survival layer replan instead of gambling on unknown terrain.
+        log(bot, `Path not found and hp=${(bot.health ?? 20).toFixed(1)}: not navigating destructively (fall would be lethal), staying put. LOWHP_FALL_V1`);
+        return false;
     }
     else {
         log(bot, `Path not found, but attempting to navigate anyway using destructive movements.`);
