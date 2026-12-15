@@ -435,7 +435,7 @@ let _memBakAt = 0
 let _saveMemTimer = null
 function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;原子 tmp+rename
   if (_saveMemTimer) return
-  _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow(); try { syncInfoMemory() } catch {} }, 500) // INFO_MEMORY_V1
+  _saveMemTimer = setTimeout(() => { _saveMemTimer = null; _saveMemoryNow(); try { touchInfoMemory('memory') } catch {} }, 500) // INFO_EVENT_V1:memory.places/錨點/箱子內容一動就更新資訊記憶
 }
 function _saveMemoryNow () {
   // ATOMIC_WRITE_V1: one write in flight, latest content wins, unique tmp per write (two saves used to share MEMORY_FILE.tmp-pid)
@@ -508,10 +508,80 @@ function buildInfoMemory (now = Date.now()) {
 function syncInfoMemory (force = false) {
   const now = Date.now(); if (!force && now - _infoMemAt < 5000) return _infoMem
   _infoMemAt = now
-  try { _infoMem = buildInfoMemory(now); writeAtomic(INFO_FILE, () => JSON.stringify(_infoMem, null, 2), { onDone: err => { if (!err && now - _infoBakAt > 60000) { _infoBakAt = now; fs.copyFile(INFO_FILE, INFO_FILE + '.bak', () => {}) } } }) } catch {}
+  try { _infoMem = buildInfoMemory(now); _infoMem.update = { mode: 'event-driven', reasons: [..._infoDirtyReasons], stats: { ..._infoStats } }; _infoDirtyReasons.clear(); writeAtomic(INFO_FILE, () => JSON.stringify(_infoMem, null, 2), { onDone: err => { if (!err && now - _infoBakAt > 60000) { _infoBakAt = now; fs.copyFile(INFO_FILE, INFO_FILE + '.bak', () => {}) } } }) } catch {}
   return _infoMem
 }
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); return { updatedAt: i.updatedAt, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')) } }
+
+// INFO_EVENT_V1 (2026-12-15 使用者:動到就要更新記憶) 事件驅動:一有變化就 touch,250ms 合併、
+// 一般事件最短寫入間隔 1s 防寫爆,緊急事件(死亡/重生/開箱/成就/目標)立即 flush。
+// 觸發清單:背包變化(updateSlot/playerCollect/簽名)、裝備耐久(簽名含耐久)、手持切換、
+// 位置移動(每4格/forcedMove)、血量飽食氧氣經驗(health/experience+簽名)、開箱存取(windowOpen/Close)、
+// 死亡/重生/維度、成就(訊息+adv檔mtime)、資源動物危險發現(entitySpawn/Gone、recordPlaceMemory、
+// 重要方塊blockUpdate)、目標/佇列變化(setGoal+簽名)、天氣晝夜(rain+簽名)、memory.places(saveMemory)。
+const _infoDirtyReasons = new Set()
+const _infoStats = { touches: 0, flushes: 0, coalesced: 0, lastFlushAt: null, lastReasons: [] }
+let _infoFlushTimer = null; let _infoLastFlushAt = 0
+function touchInfoMemory (reason, urgent = false) {
+  _infoStats.touches++
+  if (_infoDirtyReasons.has(reason)) _infoStats.coalesced++
+  _infoDirtyReasons.add(reason)
+  if (_infoFlushTimer) { if (!urgent) return; clearTimeout(_infoFlushTimer); _infoFlushTimer = null }
+  const wait = urgent ? 10 : Math.max(250, 1000 - (Date.now() - _infoLastFlushAt))
+  _infoFlushTimer = setTimeout(() => {
+    _infoFlushTimer = null; _infoLastFlushAt = Date.now(); _infoStats.flushes++
+    _infoStats.lastFlushAt = new Date().toISOString(); _infoStats.lastReasons = [..._infoDirtyReasons]
+    try { syncInfoMemory(true) } catch {}
+  }, wait)
+  if (_infoFlushTimer.unref) _infoFlushTimer.unref()
+}
+function _infoSignature () {
+  if (!bot.entity) return null
+  const pos = bot.entity.position
+  const invSig = inv().map(i => i.name + ':' + i.count + ':' + (i.maxDurability && i.durabilityUsed != null ? i.maxDurability - i.durabilityUsed : '')).sort().join(',')
+  const armorSig = [5, 6, 7, 8, 45].map(idx => { const i = bot.inventory.slots[idx]; return i ? i.name + ':' + (i.maxDurability && i.durabilityUsed != null ? i.maxDurability - i.durabilityUsed : '') : '-' }).join(',')
+  return {
+    pos: [Math.floor(pos.x / 4), Math.floor(pos.y / 4), Math.floor(pos.z / 4)].join(','),
+    vitals: [Math.round((bot.health || 0) * 2) / 2, bot.food, bot.oxygenLevel ?? 20].join(','),
+    xp: bot.experience ? bot.experience.level + ':' + bot.experience.points : '',
+    held: bot.heldItem ? bot.heldItem.name : '',
+    dim: bot.game ? bot.game.dimension : '',
+    goal: currentGoal, queue: taskQueue.map(t => t.id || t).join('>'),
+    inv: invSig, armor: armorSig,
+    weather: (bot.isRaining ? 'rain' : '') + (bot.thunderState ? 'thunder' : ''),
+    phase: bot.time ? Math.floor(bot.time.timeOfDay / 1000) : ''
+  }
+}
+let _infoSig = null; let _advMtime = 0
+setInterval(() => { // 簽名比對:事件沒覆蓋到的變化(耐久/氧氣/佇列/晝夜)一變就 touch
+  try {
+    const sig = _infoSignature(); if (!sig) return
+    if (_infoSig) { const changed = Object.keys(sig).filter(k => sig[k] !== _infoSig[k]); if (changed.length) touchInfoMemory('sig:' + changed.join('+')) }
+    _infoSig = sig
+    const advFile = globalThis.__advFile
+    if (advFile) { const mt = fs.statSync(advFile).mtimeMs; if (_advMtime && mt !== _advMtime) { _advAt = 0; touchInfoMemory('advancement', true) } _advMtime = mt }
+  } catch {}
+}, 500).unref?.()
+try {
+  if (bot.inventory && bot.inventory.on) bot.inventory.on('updateSlot', () => touchInfoMemory('inventory'))
+  bot.on('heldItemChanged', () => touchInfoMemory('held'))
+  bot.on('playerCollect', () => touchInfoMemory('collect'))
+  bot.on('health', () => touchInfoMemory('vitals'))
+  bot.on('experience', () => touchInfoMemory('xp'))
+  bot.on('move', () => touchInfoMemory('pos'))
+  bot.on('forcedMove', () => touchInfoMemory('pos', true))
+  bot.on('rain', () => touchInfoMemory('weather'))
+  bot.on('windowOpen', () => touchInfoMemory('container-open', true))
+  bot.on('windowClose', () => touchInfoMemory('container-close', true))
+  bot.on('death', () => touchInfoMemory('death', true))
+  bot.on('respawn', () => touchInfoMemory('respawn', true))
+  bot.on('message', m => { try { const t = m.toString(); if (/advancement|進度|成就/.test(t)) { _advAt = 0; touchInfoMemory('advancement', true) } } catch {} })
+  const _interestingBlock = /chest|barrel|bed|furnace|crafting_table|_ore|spawner|wheat|carrots|potatoes|beetroots|sugar_cane|melon|pumpkin|bee_nest|beehive/
+  bot.on('blockUpdate', (oldB, newB) => { try { const n = (newB && newB.name) || (oldB && oldB.name) || ''; if (_interestingBlock.test(n)) touchInfoMemory('block:' + n) } catch {} })
+  const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || e.name === 'villager') } catch { return false } }
+  bot.on('entitySpawn', e => { if (_nearEnt(e)) touchInfoMemory('entity:' + e.name) })
+  bot.on('entityGone', e => { if (_nearEnt(e)) touchInfoMemory('entity-gone:' + e.name) })
+} catch {}
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(失效?)' : '')).join('; '); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' 內容未知') + (c.contentsStale ? '(內容可能過期)' : '')) } }
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
@@ -1471,7 +1541,7 @@ function readAdvancements () {
     const uc = JSON.parse(fs.readFileSync(_dir + '/usercache.json', 'utf8'))
     const me = uc.find(u => u.name === (process.env.MC_USERNAME || 'muse'))
     if (!me) throw new Error('usercache has no ' + (process.env.MC_USERNAME || 'muse'))
-    const raw = JSON.parse(fs.readFileSync(_dir + '/world/advancements/' + me.uuid + '.json', 'utf8'))
+    globalThis.__advFile = _dir + '/world/advancements/' + me.uuid + '.json'; const raw = JSON.parse(fs.readFileSync(globalThis.__advFile, 'utf8')) // INFO_EVENT_V1 成就檔mtime監看
     const done = ADV_IDS.filter(id => raw['minecraft:' + id] && raw['minecraft:' + id].done)
     const byTab = {}
     for (const id of ADV_IDS) { const t = id.split('/')[0]; byTab[t] = byTab[t] || { done: 0, total: 0 }; byTab[t].total++; if (done.includes(id)) byTab[t].done++ }
@@ -1482,7 +1552,7 @@ function readAdvancements () {
   _advAt = Date.now(); bot.museAdvancements = bot.duetAdvancements = _advCache; return _advCache
 }
 
-function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[子步驟]' : '[goal切換]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `原因:${reason}` : '', posStr()); currentGoal = g; const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse 全成就挑戰 Day ${day}｜成就 ${adv.doneCount}/${adv.total}｜${g}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
+function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[子步驟]' : '[goal切換]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `原因:${reason}` : '', posStr()); currentGoal = g; try { touchInfoMemory('goal', true) } catch {} const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse 全成就挑戰 Day ${day}｜成就 ${adv.doneCount}/${adv.total}｜${g}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
 
 
 
@@ -3534,7 +3604,7 @@ function recordPlaceMemory (kind, what, pos) {
     const ex = list.find(x => x.key === key)
     if (ex) ex.at = Date.now(); else list.push({ key, what, pos: [Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)], at: Date.now() })
     if (list.length > 80) list.splice(0, list.length - 80)
-    saveMemory()
+    saveMemory(); try { touchInfoMemory('place:' + kind + ':' + what) } catch {} // INFO_EVENT_V1 資源/動物/危險發現即更新
   } catch {}
 }
 async function salvageLootContainer (pt, name) { // SALVAGE_V2:路邊箱子/木桶先取物資,空了才回收箱體
@@ -3573,7 +3643,8 @@ async function opportunisticCollect (context = '') {
   if (__oppBusy || digInnerActive || !bot.entity || bot.health <= 0 || !started) return false // audit2055:挖掘進行中順路採集會挖同一目標自等死鎖
   if (Date.now() - __oppLastAt < 20000) return false
   if (globalThis.__inCombatReflex || globalThis.__inWaterReflex || reflexBusy || digInBusy) return false
-  if (['fleeOrFight','escapeWater','nightShelter','sealShelter','sleep','strategyDeath','dragonFight','digIn'].includes(currentSkill)) return false
+  if (['fleeOrFight','escapeWater','nightShelter','sealShelter','sleep','strategyDeath','strategyDeathReset','dragonFight','digIn'].includes(currentSkill)) return false // audit2155:技能註冊名strategyDeathReset不在守衛清單,柱高goto觸發順路採集徒手挖石每50s一圈卡死22分
+  if (memory.strategyDeath && memory.strategyDeath.pending) return false // audit2155:策略死亡pending期間不順路採集
   if (physicallyInWater() || bot.vehicle || bot.currentWindow) return false
   __oppBusy = true; __oppLastAt = Date.now()
   const t0 = Date.now(); const budgetMs = 45000; let did = 0
@@ -7803,6 +7874,7 @@ async function strategyDeathReset () {
   for (let attempt = 0; attempt < 4 && bot.health > 0 && (memory.metrics.deaths || 0) === deaths0 && !(bot.health >= 20 && bot.food >= 20); attempt++) { // STRATEGY_DEATH_STORE_V2 已死亡重生立刻停,不再跳第二次
     const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
     if (!mat) break
+    const _yAttempt0 = bot.entity.position.y // audit2155:封閉坑柱高升不上去時中止,不連試4輪空轉
     for (let i = 0; i < 3 && bot.health > 0; i++) {
       const y0 = bot.entity.position.y
       await pillarUp(16 + attempt * 6)
@@ -7810,6 +7882,7 @@ async function strategyDeathReset () {
       const head = bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))
       if (head && head.boundingBox === 'block') { log('[策略死亡] 挖穿天花板', head.name); await digBlock(head, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']) } else break
     }
+    if (bot.entity.position.y - _yAttempt0 < 4) { log('[策略死亡] 柱高僅升', (bot.entity.position.y - _yAttempt0).toFixed(1), '格(封閉坑/天花板),中止跳下改回正常生存取回物資,不空轉'); break } // audit2155
     log('[策略死亡] 跳下重置 attempt', attempt + 1, 'y=', Math.floor(bot.entity.position.y), 'hp=', bot.health)
     bot.setControlState('forward', true); await sleep(900); bot.setControlState('forward', false)
     for (let i = 0; i < 50 && bot.health > 0; i++) { await sleep(100); if (bot.entity.onGround && Math.abs(bot.entity.velocity.y) < 0.1) break }
@@ -7820,7 +7893,7 @@ async function strategyDeathReset () {
     if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true); for (let i = 0; i < 25 && bot.health > 0; i++) await sleep(1000) }
   }
   if ((memory.metrics.deaths || 0) !== deaths0) { log('[strategy_death] 已重置重生,舊迴圈結束'); return true }
-  if (bot.health > 0) { log('[strategy_death] 重置未死亡,取消pending回正常生存'); memory.strategyDeath.pending = false; saveMemory(); return false }
+  if (bot.health > 0) { log('[strategy_death] 重置未死亡,取消pending回正常生存'); memory.strategyDeath.pending = false; memory.strategyDeath.abortAt = Date.now(); if (memory.strategyDeath.deposited) memory.strategyDeath.retrievePending = true; saveMemory(); return false } // audit2155:中止重置也要回箱取回已存物資
   return true
 }
 async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實際存入的全部箱子取回(雙箱/多箱逐一),不跑錯基地/重生箱
@@ -7870,7 +7943,7 @@ async function mainLoop () {
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] 重生後回實際存入箱取回物資'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
-      if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
+      if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() - ((memory.strategyDeath && memory.strategyDeath.abortAt) || 0) > 600000) // audit2155:重置中止後10分鐘冷卻,先取回物資覓食不立刻重觸發存箱-中止循環 { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
         if (pend && PLAN_TASKS[pend.id]) {

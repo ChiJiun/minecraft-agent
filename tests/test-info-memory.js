@@ -13,3 +13,17 @@ assert.strictEqual(info.kind,'info-memory'); assert.strictEqual(info.anchors.hom
 assert.strictEqual(info.chests.length,1); assert.strictEqual(info.chests[0].contents.stone_pickaxe,1); assert.strictEqual(info.chests[0].contentsStale,false)
 assert.strictEqual(info.resources.length,1,'expired resource dropped'); assert.strictEqual(info.animals[0].name,'sheep'); assert.strictEqual(info.villages.length,1)
 console.log('test-info-memory PASS')
+// INFO_EVENT_V1:事件驅動合併節流
+for(const k of ['INFO_EVENT_V1','touchInfoMemory','updateSlot','heldItemChanged','playerCollect','forcedMove','container-open','entitySpawn','blockUpdate','sig:']) assert(src.includes(k),k)
+;(async()=>{let flushes=0;const handlers={}
+global.bot={entity:{position:{x:0,y:64,z:0,distanceTo:()=>10}},inventory:{on:(e,f)=>handlers[e]=f,slots:[]},on:(e,f)=>handlers[e]=f,health:20,food:20,oxygenLevel:20,experience:{level:1,points:0},heldItem:null,game:{dimension:'overworld'},time:{timeOfDay:1000}}
+global.inv=()=>[];global.currentGoal='test';global.taskQueue=[];global.HOSTILES=['zombie'];global.ANIMALS=['pig']
+function syncInfoMemory(){flushes++}
+const s2=src.indexOf('const _infoDirtyReasons'),e2=src.indexOf('function infoMemorySummary')
+eval(src.slice(s2,e2)+';global.touchInfoMemory=touchInfoMemory;global._infoStats=_infoStats')
+for(let i=0;i<20;i++)touchInfoMemory('inventory')
+assert.strictEqual(flushes,0)
+await new Promise(r=>setTimeout(r,400));assert.strictEqual(flushes,1,'burst coalesced')
+touchInfoMemory('death',true);await new Promise(r=>setTimeout(r,60));assert.strictEqual(flushes,2,'urgent flush')
+for(const e of ['updateSlot','heldItemChanged','playerCollect','health','experience','move','forcedMove','rain','windowOpen','windowClose','death','respawn','message','blockUpdate','entitySpawn','entityGone'])assert(handlers[e],'handler '+e)
+console.log('test-info-event PASS')})()
