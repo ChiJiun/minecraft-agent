@@ -205,6 +205,29 @@ body{font-size:var(--fs-base);line-height:1.45;-webkit-font-smoothing:antialiase
 /* ADV_COUNT_ON_BUTTON_V1 成就數量藥丸在成就按鈕內(桌面標籤後/手機圖示後),資訊格不重複 */
 #adv-btn-count{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:rgba(126,231,135,.22);border:1px solid rgba(126,231,135,.5);color:#a7f3b0;font-size:11.5px;font-weight:800;line-height:1.35;vertical-align:1px}
 @media(max-width:640px){#adv-btn-count{margin-left:4px;padding:0 6px;font-size:11px}}
+/* TOP_RIGHT_STACK_V1（2026-12-15 使用者：右上角三個排一下，成就在上面因為比較長）:
+   桌面右上改直欄等寬右對齊:Advancements(最長,含數量藥丸)最上,
+   Inventory 次之,觀看人數最下;三個同寬同高、間距 6px,左緣切齊不階梯狀。 */
+@media(min-width:641px){
+  #adv-btn{top:8px!important;right:8px}
+  #inv-btn{top:46px;right:8px}
+  #stat-chip{top:84px;right:8px;height:32px;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+}
+@media(min-width:1101px){
+  #adv-btn,#inv-btn,#stat-chip{width:196px!important}
+}
+/* 矮橫屏維持同列(高度不夠直欄):成就在右、背包在其左、人數下一列 */
+@media(max-height:520px) and (min-width:641px){
+  #adv-btn{top:6px!important;right:8px;width:auto!important}
+  #inv-btn{top:6px;right:216px;width:auto!important}
+  #stat-chip{top:44px;right:8px;width:auto!important;height:auto}
+}
+/* 手機維持同列圖示鈕(直欄會壓目標卡),位置不變 */
+@media(max-width:640px){
+  #inv-btn{top:calc(8px + env(safe-area-inset-top,0px));right:98px}
+  #adv-btn{top:calc(8px + env(safe-area-inset-top,0px))!important;right:8px}
+}
+@media(max-width:380px){#inv-btn{right:96px}#adv-btn{right:6px}}
 </style>
 </body>
 </html>
