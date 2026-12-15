@@ -388,15 +388,19 @@
     const targetFactor = gammaBright ? 1 + darkness * 0.28 : 1
     const curFactor = window.__duetBrightFactor == null ? targetFactor : window.__duetBrightFactor
     const brightFactor = curFactor + (targetFactor - curFactor) * Math.min(1, dt * 1.5)
-    if (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null) {
+    // REAL_BRIGHT_VIEW_V1：Real video 的 CSS 增亮由 mode-switch 依 status 同步；
+    // 絲滑 frame 不再搶寫同一組 CSS var/標籤，避免切換後互相覆蓋。
+    const realMode = window.__duetMode === 'real'
+    if (!realMode && (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null)) {
       window.__duetBrightFactor = brightFactor
       document.documentElement.style.setProperty('--duet-bright', brightFactor.toFixed(3))
       document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.12).toFixed(3))
+      document.documentElement.style.setProperty('--duet-saturate', gammaBright ? '1.05' : '1')
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
     // 標籤每幀校正（舊版只在倍率變化時更新，第一人稱曾出現增亮中卻看不到標籤）
     const bl2 = document.getElementById('bright-label')
-    if (bl2) { const want = brightFactor > 1.05 ? 'block' : 'none'; if (bl2.style.display !== want) bl2.style.display = want }
+    if (!realMode && bl2) { const want = brightFactor > 1.05 ? 'block' : 'none'; if (bl2.style.display !== want) bl2.style.display = want }
     // 實體光照（原版 Lighting.setupLevel）：環境 0.4 + 兩道固定方向光 0.6，再乘位置的 lightmap。
     // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
     const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)

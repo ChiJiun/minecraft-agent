@@ -6,18 +6,53 @@
       btn.id = 'mode-btn'; btn.textContent = '🎥 Real'
       btn.style.cssText = 'padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;margin-left:8px'
       const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
-      // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示
+      let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+      // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示。
+      // REAL_BRIGHT_VIEW_V1：Real 是 <video>，CSS filter 本來就能增亮；舊版只等絲滑 fidelity
+      // frame 寫 --duet-bright，Real/切換 Vanilla→Bright 時可能永遠停在 brightness(1)。
+      // 現在 Real 依 status 的時間/高度自行同步，白天不增亮、夜晚/地下才增亮。
       const gStyle=document.createElement('style')
-      gStyle.textContent='canvas,#real-video{filter:brightness(var(--duet-bright,1)) contrast(var(--duet-contrast,1)) saturate(1.05)}#bright-label{position:fixed;left:10px;top:118px;z-index:60;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#ffe9a8;font-size:12px;pointer-events:none;display:none}body.ui-hidden #bright-label{display:none!important}'
+      gStyle.textContent='canvas,#real-video{filter:brightness(var(--duet-bright,1)) contrast(var(--duet-contrast,1)) saturate(var(--duet-saturate,1))}#bright-label{position:fixed;left:10px;top:118px;z-index:60;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#ffe9a8;font-size:12px;pointer-events:none;display:none}body.ui-hidden #bright-label{display:none!important}'
       document.head.appendChild(gStyle)
       let gamma='bright'; try{gamma=localStorage.getItem('duet_gamma')||'bright'}catch(e){}
       const gBtn=document.createElement('button'); gBtn.id='gamma-btn'
       gBtn.style.cssText=btn.style.cssText
-      function applyGamma(){window.__duetGamma=gamma;gBtn.textContent=gamma==='bright'?'☀ Bright':'🌙 Vanilla';if(gamma==='vanilla')document.documentElement.style.setProperty('--duet-bright',1);document.documentElement.style.setProperty('--duet-contrast',1)}
+      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ Brightening'; document.body.appendChild(bLabel)
+      function setBrightVars(factor){
+        window.__duetBrightFactor=factor
+        document.documentElement.style.setProperty('--duet-bright',factor.toFixed(3))
+        document.documentElement.style.setProperty('--duet-contrast',(1-(factor-1)*0.12).toFixed(3))
+        document.documentElement.style.setProperty('--duet-saturate',gamma==='bright'?'1.05':'1')
+        bLabel.style.display=factor>1.05?'block':'none'
+      }
+      function darknessFromStatus(s){
+        if(s&&s.pos&&s.pos.y<62)return 1
+        const tod=((s&&s.timeOfDay!=null?s.timeOfDay:6000)%24000+24000)%24000
+        const daylight=Math.max(0,Math.min(1,(Math.cos((tod-6000)/24000*Math.PI*2)+1)/2))
+        return Math.max(0,Math.min(1,(0.35-daylight)/0.35))
+      }
+      let realBrightInFlight=false
+      function updateRealBright(){
+        if(mode!=='real')return
+        if(gamma!=='bright'){setBrightVars(1);return}
+        if(realBrightInFlight)return
+        realBrightInFlight=true
+        fetch('/status.json',{cache:'no-store'}).then(r=>r.json()).then(s=>{
+          if(mode==='real'&&gamma==='bright')setBrightVars(1+darknessFromStatus(s)*0.28)
+        }).catch(()=>{}).finally(()=>{realBrightInFlight=false})
+      }
+      function applyGamma(){
+        window.__duetGamma=gamma
+        gBtn.textContent=gamma==='bright'?'☀ Bright':'🌙 Vanilla'
+        // 切換後讓絲滑 frame 與 Real 同步都重新寫入，避免舊 factor 與 CSS var 脫節。
+        window.__duetBrightFactor=null
+        if(gamma==='vanilla')setBrightVars(1)
+        else if(mode==='real')updateRealBright()
+        else bLabel.style.display='none'
+      }
       gBtn.addEventListener('click',()=>{gamma=gamma==='bright'?'vanilla':'bright';try{localStorage.setItem('duet_gamma',gamma)}catch(e){}applyGamma()})
       vs.insertBefore(gBtn, btn.nextSibling); applyGamma()
-      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ Brightening'; document.body.appendChild(bLabel)
-      let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
+      setInterval(updateRealBright,2000)
       let hls = null
       function startStream () {
         const src = '/stream/live.m3u8'
@@ -43,12 +78,19 @@
         for (const id of ['hand', 'crosshair', 'crack-overlay', 'vignette', 'hurt-flash']) {
           const el = document.getElementById(id); if (el) el.style.visibility = real ? 'hidden' : ''
         }
+        // REAL_BRIGHT_VIEW_V1：Real 固定第一人稱跟隨，人稱切換鈕直接不佔位，
+        // 讓 First-person follow 標籤貼齊 Real/Bright 按鈕；回 Smooth 還原自己的視角標籤。
         document.getElementById('view-mode-label').textContent = real
-          ? 'First-person follow' : document.getElementById('view-mode-label').textContent
+          ? 'First-person follow'
+          : ((document.cookie.match(/duet_view=(first|third)/) || [])[1] === 'third' ? 'Third person' : 'First person')
         const tvb = document.getElementById('toggle-view-btn')
-        tvb.style.visibility = real ? 'hidden' : ''
+        // 統一按鈕 CSS 有 display:inline-flex!important，inline none 必須同級 important 才不佔位。
+        if (real) tvb.style.setProperty('display', 'none', 'important')
+        else tvb.style.removeProperty('display')
+        tvb.style.visibility = ''
         tvb.style.pointerEvents = real ? 'none' : ''
-        if (real) { startStream() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src') }
+        gBtn.style.display = ''
+        if (real) { startStream(); updateRealBright() } else { video.pause(); if (hls) { hls.destroy(); hls = null } video.removeAttribute('src'); window.__duetBrightFactor = null }
         window.__duetMode = mode
       }
       video.addEventListener('playing', () => {
