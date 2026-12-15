@@ -829,6 +829,43 @@ function refreshQueue (reason) {
   }
   return taskQueue
 }
+// STATE_CHANGE_RESET_V1 (2026-12-15 使用者:死亡重生等特殊狀態變化立即改變當下目標)
+// 舊版死亡只清 taskQueue:pending小目標(memory.taskCommitQueue)重生後被mainLoop優先恢復、
+// planner舊計畫照跑、goal顯示停在死前任務。統一入口:清佇列/承諾/技能排隊/反射pending/
+// planner與採納舊計畫,依新狀態(背包/位置/維度/時間)refreshQueue重排,setGoal+快照同步。
+let _lastStateChangeAt = 0
+let _lastStateChangeKind = ''
+function onStateChange (kind, detail = '', opts = {}) {
+  const now = Date.now()
+  if (kind === _lastStateChangeKind && now - _lastStateChangeAt < 3000 && !opts.force) return false
+  _lastStateChangeAt = now; _lastStateChangeKind = kind
+  const oldGoal = currentGoal
+  const oldQueue = taskQueue.map(t => t.id).join('>') || '(空)'
+  const oldPending = pendingCommits().map(x => x.id).join('>') || '(空)'
+  taskGeneration++ // 進行中技能gen失效:結算改判中斷且不推pending(見runSkillInner)
+  globalThis.__policyCancel = true; globalThis.__combatReflex = false; globalThis.__waterReflex = false
+  globalThis.__stateChangeAt = now; globalThis.__stateChangeKind = kind
+  taskQueue = []; queuePreview = ''; taskCommit = null; reflexPending = null; sheltered = false
+  memory.taskCommitQueue = []; memory.taskCommit = null
+  try { while (_skillQueue.length) { const e = _skillQueue.shift(); if (_skillByName.get(e.name) === e) _skillByName.delete(e.name); try { e.resolve(false) } catch {} } } catch {}
+  try { const _plan = JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8')); if (_plan && _plan.id) { lastPlanId = _plan.id; memory.lastCompletedPlanId = _plan.id } } catch {}
+  try { const _ad = JSON.parse(fs.readFileSync(ADOPTED_FILE, 'utf8')); if (_ad && _ad.id) { lastAdoptedDirectId = _ad.id; memory.lastAdoptedDirectId = _ad.id } } catch {}
+  try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {}
+  memory.lastStateChange = { kind, detail, at: new Date().toISOString(), oldGoal, oldQueue, oldPending, pos: bot.entity ? posStr() : null, dimension: bot.game ? bot.game.dimension : null }
+  saveMemory()
+  if (opts.deferQueue) { // 死亡當下背包/位置未定,先切goal顯示,重生事件再依新狀態重排
+    setGoal(opts.goal || '狀態變化,重新規劃中', kind)
+    log('[狀態變化]', kind, detail, '舊目標:', oldGoal, '清除佇列:', oldQueue, '清除待恢復:', oldPending, '→ goal:', currentGoal)
+  } else {
+    refreshQueue('狀態變化:' + kind)
+    const next = taskQueue[0]
+    setGoal(next ? next.label : '依新狀態重新規劃', kind + (detail ? ' ' + detail : ''))
+    log('[狀態變化]', kind, detail, '舊目標:', oldGoal, '清除佇列:', oldQueue, '清除待恢復:', oldPending, '→ 新佇列:', taskQueue.map(t => t.id).join('>') || '(空)', 'goal:', currentGoal, bot.entity ? posStr() : '')
+  }
+  try { writeStateSnapshot() } catch {}
+  recordEvent('state_change', { kind, detail, oldGoal, goal: currentGoal, queue: taskQueue.map(t => t.id) }, true)
+  return true
+}
 function breakerState () {
   memory.failureBreaker = memory.failureBreaker || {}
   return memory.failureBreaker
@@ -1058,8 +1095,8 @@ async function _runSkillUnguarded (name, fn, verify, meta = {}) {
 }
 async function runSkillLegacy (name, fn, verify) {
   const prevSkill = currentSkill; currentSkill = name; currentSkillAt = Date.now()
-  const prevCommit = taskCommit
-  try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
+  const prevCommit = taskCommit; const prevGen = taskGeneration // STATE_CHANGE_RESET_V1:狀態變化後不復活舊承諾
+  try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
 async function runSkillInner (name, fn, verify) {
   if (name === 'escapeWater' && !bot.vehicle && !physicallyInWater() && (bot.oxygenLevel ?? 20) >= 20) { clearPendingCommit('escapeWater'); saveMemory(); log('[水中自救] 已在陸地,殘留待恢復清除不計失敗 audit0625'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次,瞬間true被誤判防護翻失敗+熔斷污染佇列
@@ -1146,7 +1183,8 @@ async function runSkillInner (name, fn, verify) {
   }
   // TASK_COMMIT_V1:完成清承諾;未完成(中斷/政策延後/有部分增量/已達最小執行)保留待恢復,上限3次,達上限明確放棄
   if (taskCommit && taskCommit.id === name) {
-    if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
+    if (gen !== taskGeneration) { clearPendingCommit(name); saveMemory(); log('[狀態變化] 任務', name, '因狀態變化中斷,不保留待恢復,依新狀態重排') } // STATE_CHANGE_RESET_V1
+    else if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
     else if (taskCommit.attempt < COMMIT_MAX_ATTEMPTS || policyCancelled) { // TASK_COMMIT_V11; audit1625夜間+audit1025白天環境缺料政策取消皆不耗attempt(舊版白天無羊/無動物仍推到3/3+快失敗熔斷)
       // audit1925: policy_deferred resumeAfter 30s (1855 fix)
       const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Date.now() /* NO_THRESHOLD 重試冷卻刪除 */, at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
@@ -2140,7 +2178,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, stateChange: memory.lastStateChange || null, // BOLD_PROGRESS_V1 STATE_CHANGE_RESET_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -6956,9 +6994,8 @@ if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn',
 bot.on('death', () => {
   const _isStrategy = !!(memory.strategyDeath && memory.strategyDeath.pending && Date.now() - (memory.strategyDeath.lastAtMs || 0) < 5 * 60 * 1000)
   memory.metrics.deaths++; if (_isStrategy) { memory.metrics.strategyDeaths = (memory.metrics.strategyDeaths || 0) + 1; memory.strategyDeath.pending = false; memory.strategyDeath.retrievePending = !!memory.strategyDeath.deposited; recordEvent('strategy_death', { goal: '策略死亡重置(存箱完成換滿血)', pos: posStr() }, true); log('[strategy_death] 策略死亡完成,與意外死亡分開統計 strategyDeaths=', memory.metrics.strategyDeaths, '總死亡=', memory.metrics.deaths) } writeDeathsFloor(); recordEvent('death', { goal: currentGoal, pos: posStr() }, true)
-  taskGeneration++; globalThis.__deathAt = Date.now(); _skillBreaker.reset()
-  try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {} // 審計0225:死亡立即停舊任務移動/挖掘
-  taskQueue = []; queuePreview = ''
+  globalThis.__deathAt = Date.now(); _skillBreaker.reset()
+  onStateChange('death', _isStrategy ? '策略死亡' : '意外死亡', { deferQueue: true, goal: '死亡重生中,依新狀態重新規劃', force: true }) // STATE_CHANGE_RESET_V1:清佇列/承諾/planner,goal立即切換
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
   try { if (bot.entity) aw().recordDeath(_awPos(), String(currentGoal || '')) } catch {} // AWARENESS_V1: death spot becomes a 24h hazard for direction choice
   memory.lessons = memory.lessons || []
@@ -6971,7 +7008,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[死亡重置] 任務失敗計數與熔斷已清,重生後可立即 recovery')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } stateLog('respawn') }) // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (bot.entity) memory.lastRespawnPos = { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) }; saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return
@@ -7014,6 +7051,23 @@ setInterval(() => {
     process.exit(1)
   }
 }, 5000)
+// STATE_CHANGE_RESET_V1 watcher:傳送(座標跳變)/維度漂移/裝備全失(活著背包被清空)立即重排
+{ let _scPos = null; let _scGear = 0; let _scItems = 0
+  setInterval(() => {
+    try {
+      if (!started || !bot.entity || bot.health <= 0) { _scPos = null; return }
+      const p = bot.entity.position
+      const dim = bot.game ? bot.game.dimension : null
+      if (globalThis.__lastDimension && dim && dim !== globalThis.__lastDimension) { globalThis.__lastDimension = dim; onStateChange('dimension', '維度變化→' + dim); _scPos = p.clone(); return }
+      globalThis.__lastDimension = dim
+      if (_scPos && !bot.vehicle && p.distanceTo(_scPos) > 64) { log('[狀態變化] 座標跳變', Math.round(p.distanceTo(_scPos)), '格,判定傳送'); onStateChange('teleport', '座標跳變' + Math.round(p.distanceTo(_scPos)) + '格'); _scPos = p.clone(); return }
+      _scPos = p.clone()
+      const gear = inv().filter(i => /_(pickaxe|sword|axe)$/.test(i.name) || i.name === 'shield').length
+      const items = inv().reduce((a, i) => a + i.count, 0)
+      if (_scGear >= 2 && gear === 0 && _scItems >= 10 && items <= 2 && Date.now() - (globalThis.__deathAt || 0) > 10000) { onStateChange('gear_lost', '裝備全失 gear ' + _scGear + '→0 items ' + _scItems + '→' + items) }
+      _scGear = gear; _scItems = items
+    } catch {}
+  }, 1000) }
 bot.on('kicked', r => { recordEvent('kicked', { reason: String(r).slice(0, 120) }, true); log('被踢出：', r) })
 bot.on('error', e => log('錯誤：', e.message))
 bot.on('end', () => { log('連線結束，交給 systemd 重啟'); process.exit(1) })
