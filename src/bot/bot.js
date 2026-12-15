@@ -826,22 +826,84 @@ async function runSurvival (name, fn) {
   _execOwner = name; globalThis.__execOwner = name
   try { return await _skillContext.run({ survival: name }, fn) } finally { _execOwner = null; globalThis.__execOwner = null; setImmediate(_pumpSkills) }
 }
-// ARBITER_V1 survival state machine: derived from geometry/time/threat every
-// call, never from stale flags alone. Exposed in state snapshot for planner.
+// SURVIVAL_FSM_V1 (2026-12-15): explicit survival state machine with a
+// transition table, strict geometric shelter check and invariants
+// (src/bot/runtime/survival-state.js, tests/test-survival-fsm.js). The
+// monitor below reconciles flags with geometry every 2s: stale `sheltered`
+// is cleared, a shelter gap at night or after damage is resealed through
+// the single execution slot (mainLoop), phantom vehicles are cleared.
+const _fsm = require('./runtime/survival-state')
+let _fsmPrev = null; let _fsmAt = 0; let _fsmViolations = []
+function _fsmInput () {
+  const pp = bot.entity.position.floored()
+  const hs = hostilesWithin(16)
+  const enclosure = _fsm.enclosureReport({ blockAt: (x, y, z) => bot.blockAt(new Vec3(x, y, z)), pos: { x: pp.x, y: pp.y, z: pp.z }, hostiles: hs.map(h => ({ name: h.name, x: h.e.position.x, y: h.e.position.y, z: h.e.position.z, d: h.d })) })
+  const vehiclePhantom = !!bot.vehicle && _fsm.isPhantomVehicle({ vehicle: bot.vehicle, selfPos: bot.entity.position })
+  return { hp: bot.health, lowHp: 10, inWater: physicallyInWater(), eyeInWater: eyeInWater(), oxygen: bot.oxygenLevel ?? 20, hostileDist: hs.length ? hs[0].d : 99, enclosure, risk: nightRisk(), vehicle: bot.vehicle || null, vehiclePhantom }
+}
+function survivalTick () {
+  if (!bot.entity) return null
+  const inp = _fsmInput()
+  _fsmPrev = _fsm.step(_fsmPrev, inp)
+  _fsmAt = Date.now()
+  _fsmViolations = _fsm.checkInvariants({ state: _fsmPrev.state, enclosure: inp.enclosure, shelteredFlag: !!sheltered, risk: inp.risk, recentDamage: Date.now() - (globalThis.__lastDamageAt || 0) < 12000 && inp.hostileDist <= 16, vehicle: inp.vehicle, vehiclePhantom: inp.vehiclePhantom, hostileDist: inp.hostileDist })
+  return { inp, st: _fsmPrev, violations: _fsmViolations }
+}
+const _fsmLogAt = new Map()
+function _throttledLog (key, ...a) { const t = Date.now(); if (t - (_fsmLogAt.get(key) || 0) < 30000) return; _fsmLogAt.set(key, t); log(...a) }
+const _SEAL_MATS = () => ['dirt', 'cobblestone', 'cobbled_deepslate', ...PLANKS]
+const _resealFails = new Map() // cell -> { n, until }
+setInterval(() => {
+  try {
+    if (!started || !bot.entity || bot.health <= 0) return
+    const r = survivalTick(); if (!r) return
+    const { inp, st, violations } = r
+    if (st.reason !== 'same' && !st.held) _throttledLog('fsm:' + st.reason, '[生存狀態機]', st.reason, 'hp=', bot.health.toFixed(1), '敵距=', inp.hostileDist === 99 ? '-' : inp.hostileDist.toFixed(1), '封閉面=', inp.enclosure.sides, '屋頂=', inp.enclosure.roof, posStr())
+    for (const v of violations) {
+      if (v.repair === 'clear_sheltered') {
+        // debounce: walls can read open for a tick while placing/moving
+        if (!globalThis.__staleShelterSince) { globalThis.__staleShelterSince = Date.now(); continue }
+        if (Date.now() - globalThis.__staleShelterSince < 4000 || _execOwner === 'leaveShelter' || globalThis.__inEscape) continue
+        sheltered = false; bot.museSheltered = false; globalThis.__staleShelterSince = 0
+        _throttledLog('fsm:stale', '[生存狀態機] sheltered旗標與幾何不符(不封閉),清除旗標', posStr())
+      } else if (v.repair === 'clear_vehicle') {
+        clearPhantomVehicle('狀態機不變量')
+      } else if (v.repair === 'reseal') {
+        if (globalThis.__resealRequest || _execOwner === 'leaveShelter' || _execOwner === 'sealShelter' || globalThis.__inEscape || globalThis.__inSurfaceEscape || digInBusy || inp.inWater) continue
+        if (!_SEAL_MATS().some(n => has(n))) { _throttledLog('fsm:nomat', '[生存狀態機] 庇護缺口', v.gaps, '格但無封牆方塊', posStr()); continue }
+        const key = bot.entity.position.floored().toString(); const f = _resealFails.get(key)
+        if (f && f.until > Date.now()) continue
+        globalThis.__resealRequest = { reason: v.id, key, at: Date.now() }
+        _throttledLog('fsm:reseal', '[生存狀態機] 庇護缺口', v.gaps, '格', v.id, '請求封牆(經執行槽)', posStr())
+      }
+    }
+    if (!violations.some(v => v.repair === 'clear_sheltered')) globalThis.__staleShelterSince = 0
+  } catch (e) { _throttledLog('fsm:err', '[生存狀態機] 監測錯誤', e.message) }
+}, 2000)
+// Long shelter waits (nightWork 15-20s, low-hp enclosed 10s) used to hold
+// the slot past a reseal request; they now hand back early.
+async function sleepUnlessReseal (ms) { const end = Date.now() + ms; while (Date.now() < end && !globalThis.__resealRequest && bot.health > 0) await sleep(Math.min(500, end - Date.now())) }
+// Consumed by mainLoop inside the single execution slot; never actuates here.
+async function consumeResealRequest () {
+  const req = globalThis.__resealRequest
+  if (!req) return false
+  globalThis.__resealRequest = null
+  if (Date.now() - req.at > 20000 || !bot.entity || bot.entity.position.floored().toString() !== req.key) return false
+  const ok = await runSurvival('sealShelter', () => sealShelter())
+  const pp = bot.entity.position.floored()
+  const strict = _fsm.enclosureReport({ blockAt: (x, y, z) => bot.blockAt(new Vec3(x, y, z)), pos: { x: pp.x, y: pp.y, z: pp.z }, hostiles: [] }).sealed
+  if (strict) { _resealFails.delete(req.key); log('[生存狀態機] 補封完成 4面2層+屋頂', req.reason, posStr()); return true }
+  const f = _resealFails.get(req.key) || { n: 0, until: 0 }; f.n++
+  if (f.n >= 3) { f.until = Date.now() + Math.min(120000, 15000 * 2 ** (f.n - 3)); log('[生存狀態機] 補封連敗', f.n, '次,此格退避', Math.round((f.until - Date.now()) / 1000), 's', posStr()) }
+  else f.until = Date.now() + 5000
+  _resealFails.set(req.key, f)
+  return ok
+}
 function survivalState () {
   try {
     if (!bot.entity || bot.health <= 0) return 'dead'
-    if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) return 'water_escape'
-    const near = nearestHostile(16); const nearD = near ? bot.entity.position.distanceTo(near.position) : 99
-    const enclosed = isEnclosedNow(); const r = nightRisk()
-    if (bot.health <= 10 && nearD <= 16) return 'low_hp_flee'
-    if (nearD <= 12 && !enclosed) return 'combat_flee'
-    if (enclosed && (r.surfaceSpawn || r.leadWindow)) return 'sealed_night'
-    if (enclosed) return 'dawn_exit'
-    if (r.level === 'return') return 'dusk_return'
-    if (r.surfaceSpawn || r.deepDark) return 'night_exposed'
-    if (bot.health <= 10) return 'low_hp'
-    return 'day_surface'
+    if (!_fsmPrev || Date.now() - _fsmAt > 3000) survivalTick()
+    return _fsmPrev.state
   } catch { return 'unknown' }
 }
 function _pumpSkills () {
@@ -1316,7 +1378,7 @@ function clearPhantomVehicle (why = '') {
   const v = bot.vehicle
   if (!v) return false
   const d = v.position && bot.entity?.position ? v.position.distanceTo(bot.entity.position) : Infinity
-  if (v.isValid !== false && v.position && d <= 4) return false
+  if (!_fsm.isPhantomVehicle({ vehicle: v, selfPos: bot.entity?.position })) return false // SURVIVAL_FSM_V1 (#62)
   log('[下船] 清除幽靈vehicle', v.name || v.type || '', '距=', Number.isFinite(d) ? d.toFixed(1) : '無座標', why, posStr())
   bot.vehicle = null
   boatCooldownUntil = Math.max(boatCooldownUntil, Date.now() + 300000) // 幽靈船後5分鐘不再上附近船
@@ -1884,7 +1946,7 @@ function writeStateSnapshot () {
       minutesToDawn: tod == null ? null : +(((24000 - tod) % 24000) / 1000).toFixed(1),
       minutesToNight: +(nightRisk().secondsToSpawn / 60).toFixed(1), minutesToSpawn: +(nightRisk().secondsToSpawn / 60).toFixed(1),
       day: bot.time ? Math.floor(bot.time.age / 24000) + 1 : null, isNight: typeof isNight === 'function' ? isNight() : null,
-      goal: currentGoal, sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState() }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
+      goal: currentGoal, sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState(), survivalSince: _fsmPrev ? _fsmPrev.since : null, survivalViolations: _fsmViolations.map(v => v.id) }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
       threat: { hostiles, nearest: hostiles[0] || null, creeperClose: hostiles.some(e => e.name === 'creeper' && e.dist < 8),
         score: hostiles.reduce((a, e) => a + Math.max(0, 24 - e.dist), 0), level: hostiles.some(e => e.dist < 6) ? 'high' : hostiles.some(e => e.dist < 14) ? 'medium' : hostiles.length ? 'low' : 'none' },
       recentEvents: recentEvents.slice(-12), metrics: metricsSnapshot(), eventBus: eventBus.stats(),
@@ -4817,7 +4879,8 @@ async function nightWork () {
     await placeTorchIfDark(true); await eatIfNeeded()
     if (Date.now() - (globalThis.__lastLowHpNightLogAt || 0) > 60000) { globalThis.__lastLowHpNightLogAt = Date.now(); log('[夜間工作] 低血hp=', bot.health.toFixed(1), 'food=', bot.food, '封閉等待不挖礦擴隧', posStr()) }
     busyLooking = true; try { await bot.look(bot.entity.yaw + 0.9, -0.05, false) } catch {}; busyLooking = false
-    await sleep(15000); stateLog('夜間工作'); return
+    await sleepUnlessReseal(15000) // SURVIVAL_FSM_V1:補封請求提早交回主迴圈
+    stateLog('夜間工作'); return
   }
   const nightFoodOk = foodExpeditionOk('mine') || (bot.food >= 16 && foodReserve().carryCooked >= 1) // audit1325:入口先判定,乾等不標探礦
   setGoal(!inv().some(i => i.name.endsWith('_pickaxe')) ? `夜晚庇護等待天亮(無鎬)｜距天亮約${minsToDawn}分鐘` : !nightFoodOk ? `夜晚封閉等待天亮(熟食不足不擴隧)｜距天亮約${minsToDawn}分鐘` : `夜晚地下工作/探礦｜距天亮約${minsToDawn}分鐘`) // 審計1225+1325:標籤與實際一致
@@ -4912,7 +4975,7 @@ async function nightWork () {
     try { await bot.look(bot.entity.yaw + 0.9, -0.05 + i * 0.08, false) } catch {}
     busyLooking = false
     await sleep(700)
-  } await sleep(inv().some(i => i.name.endsWith('_pickaxe')) ? 5000 : 20000) } // 審計1225:無鎬等待舊版每約9s重入nightWork,goal在地下工作/等待天亮間閃爍刷log;無鎬拉長20s
+  } await sleepUnlessReseal(inv().some(i => i.name.endsWith('_pickaxe')) ? 5000 : 20000) } // SURVIVAL_FSM_V1 // 審計1225:無鎬等待舊版每約9s重入nightWork,goal在地下工作/等待天亮間閃爍刷log;無鎬拉長20s
   stateLog('夜間工作')
 }
 
@@ -5185,12 +5248,7 @@ async function shelterForNight () {
 // audit0955死亡#63:天亮hp3.8 leaveShelter只避最近spider朝南挖出,zombie貼身2格兩下死。
 // escapeIfEnclosed有敵近等待守衛,但主迴圈先跑leaveShelter繞過。低血(<=12)12格內有殘敵先留在封閉處等燒死/離開;
 // 白天spider中立不算;同點白天累計等>180s放行防陰影怪死鎖(audit0855)。hostiles=[{name,d}]已排序。
-function dawnExitWait (hp, hostiles, tod, waitedMs) {
-  const near = (hostiles || []).filter(h => h.d <= 12 && !(tod < 10000 && (h.name === 'spider' || h.name === 'cave_spider')))
-  if (!near.length) return false
-  if (tod < 10000 && waitedMs > 180000) return false
-  return hp <= 12 || near[0].d <= 6
-}
+function dawnExitWait (hp, hostiles, tod, waitedMs) { return _fsm.dawnExitWait(hp, hostiles, tod, waitedMs) } // SURVIVAL_FSM_V1: same rule, unit-tested (#55/#63)
 async function leaveShelter () {
   if (!sheltered) return
   if (duskShelterHold()) return // audit1625死亡#44:lead+120s內不離開已封閉庇護
@@ -5233,8 +5291,7 @@ async function leaveShelter () {
   const _hL = nearestHostile(16)
   // audit0955死亡#63:只避最近一隻不夠(避spider撞zombie);方向依出口格到全部16格內敵對的最小距離評分,越大越先
   const _allL = hostilesWithin(16).map(h => h.e)
-  const _dirScoreL = ([dx, dz]) => _allL.length ? Math.min(..._allL.map(e => Math.hypot(p.x + dx + 0.5 - e.position.x, p.z + dz + 0.5 - e.position.z))) : 99
-  const _dirsL = [[1, 0], [-1, 0], [0, 1], [0, -1]].sort((a, b) => _dirScoreL(b) - _dirScoreL(a))
+  const _dirsL = _fsm.scoreExitSides({ x: p.x, y: p.y, z: p.z }, _allL.map(e => ({ x: e.position.x, z: e.position.z }))).map(d => [d.dx, d.dz]) // SURVIVAL_FSM_V1 (#63)
   for (const [dx, dz] of _dirsL) {
     if (stairDirFluid(p, dx, dz)) continue
     for (let level = 1; level >= 0; level--) {
@@ -6056,6 +6113,7 @@ async function mainLoop () {
       if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) { await runSurvival('escapeWater', () => escapeWater()); continue } // 溺斃修復:主迴圈亦先自救
       // 反射層：保命優先，結束後回規劃任務
       if (await runSurvival('fleeOrFight', () => fleeOrFight())) { await sleep(300); continue } // audit0725 P0:反射瞬間回true不得緊迴圈
+      if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && outdoorWorkOk() && !nearestHostile(12)) { memory.strategyDeath.retrievePending = false; saveMemory(); log('[strategy_death] 重生滿血,回箱取回裝備'); await runSkill('chestStore', () => chestDepositWithdraw(), () => true); await runSurvival('eat', () => eatIfNeeded()); continue }
       if (outdoorWorkOk() && bot.health <= 12 && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
@@ -6075,7 +6133,7 @@ async function mainLoop () {
       if (!EMBEDDED && await runPlannerQueue()) continue // NATIVE: plan queue via ActionManager
       // 戰鬥v3:低血無食物時只找食物,不砍樹挖石耗血(hp4.7探索/採集持續掉血缺口)
       if (outdoorWorkOk() && bot.health <= 10 && bot.food < 18 && countAny(FOODS) === 0 && !nearestHostile(16)) {
-        if (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180)) { if (isEnclosedNow()) { setGoal('夜晚低血庇護等待天亮') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleep(10000); continue } log('[戰鬥v3] 低血無食物且黃昏,封洞過夜不空轉 hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[戰鬥v3] sealShelter連續失敗', globalThis.__duskSealFails, '次(屋頂無參考面),升級shelterForNight挖洞/建庇護不原地暴露'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
+        if (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180)) { if (isEnclosedNow()) { setGoal('夜晚低血庇護等待天亮') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleepUnlessReseal(10000); continue } log('[戰鬥v3] 低血無食物且黃昏,封洞過夜不空轉 hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[戰鬥v3] sealShelter連續失敗', globalThis.__duskSealFails, '次(屋頂無參考面),升級shelterForNight挖洞/建庇護不原地暴露'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
         log('[戰鬥v3] 低血無食物,專找食物 hp=', bot.health.toFixed(1), 'food=', bot.food)
         const bf = countAny(FOODS)
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)

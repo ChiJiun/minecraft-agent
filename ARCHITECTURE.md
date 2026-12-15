@@ -132,3 +132,28 @@ tests/test-exec-single.mjs 驗證 maxConcurrent=1 與 event-loop lag。
   sw.js v2 cache-first 重資產、front.js gzip 預壓 + ETag）。冷載入仍受 worker.js
   （約 63MB、含多版本資料，壓縮後約 1.8MB）與 blocksStates（12MB JSON）解析成本限制；
   若經 Cloudflare，`.json` 預設不進 CDN 快取，需另設 Cache Rule 才會 HIT（需站長授權）。
+
+## SURVIVAL_FSM_V1 生存狀態機（2026-12-15）
+
+自建 runtime（`src/bot/bot.js`）的生存狀態改由 `src/bot/runtime/survival-state.js`
+推導：純函式、輸入是幾何與遊戲狀態，不讀旗標。轉移表（`TABLE`）列出每個狀態的
+進入/離開條件與不變量：
+
+| 狀態 | 進入 | 離開 | 受保護 |
+|---|---|---|---|
+| `water_escape` 水中逃生 | 水中且氧氣 ≤16 或眼在水下 | 乾燥（離水、氧氣 20）持續 1.5 秒 | 是，只有死亡可搶占（#59/#60） |
+| `night_sealed` 夜間封閉 | 刷怪風險且嚴格封閉 | 風險結束、封閉被破、敵對進格 | 是，格外敵對/低血不拉出（#58） |
+| `low_hp_guard` 低血保命 | 血 ≤10、16 格內有敵、未封閉 | 回血或敵離開 | 否 |
+| `combat_retreat` 戰鬥撤退 | 12 格內有敵且未封閉，或敵在格內 | 無敵 | 否 |
+| `night_exposed` 夜間暴露 | 刷怪風險且未嚴格封閉 | 封閉或風險結束 | 否 |
+| `dawn_exit` 天亮脫困 | 封閉且風險結束 | 離開封閉 | 否 |
+| `dusk_return` 黃昏返回 | nightRisk level=return | 封閉/上床/風險升級 | 否 |
+| `day_surface` 白天地表 | 其餘 | 任何較高狀態 | 否 |
+
+嚴格封閉 = 四面×兩層（腳、眼）實心 + 屋頂實心 + 格內無敵對；舊判定（3 面+屋頂）
+保留為 `lenient`，只用於「不要挖出去」。監測每 2 秒比對旗標與幾何：`sheltered`
+旗標與幾何不符（持續 4 秒）就清除；夜間有敵或被敵打到而庇護有缺口，只**請求**補封，
+由主迴圈在戰鬥反射之後經單一執行槽執行 `sealShelter`，同格連敗 3 次指數退避
+（15s→120s）；幽靈 vehicle 由同一判定清除。天亮等待與出口評分沿用線上規則，
+改成可單測函式。快照輸出 `survivalState`、`survivalSince`、`survivalViolations`。
+測試：`tests/test-survival-fsm.js`（31 項，含死亡 #54–#63 執行層 fixture，假世界，非線上）。

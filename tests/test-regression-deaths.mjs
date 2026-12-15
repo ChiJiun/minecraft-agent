@@ -48,7 +48,7 @@ async function coopRun(agent, am, runningOpts, incomingOpts) {
 // layer (runtime-owned); combat reflex must at least fire immediately.
 await t('#54a', 'night respawn hostile near -> combat reflex fires',
     () => assert.ok(modes({ health: 20, hostileDist: 5, nightMustShelter: true }).includes('self_preservation')));
-x('#54b', 'respawn pillar/flee-before-digIn guard', 'runtime-owned (src/bot/bot.js), no Mindcraft equivalent yet');
+x('#54b', 'respawn pillar/flee-before-digIn guard', 'runtime-owned; covered at runtime layer by tests/test-survival-fsm.js (#54)');
 
 // #55 dawn exit into zombie: night_shelter must not re-fire once sheltered
 // and dawn (mustShelter false); exit decision is runtime-owned.
@@ -100,7 +100,7 @@ await t('#61', 'sealShelter preempts eating under fire', () => {
 // #62 phantom vehicle: runtime-owned; Mindcraft side = unstuck intent exists.
 await t('#62a', 'anti_circle -> unstuck intent available',
     () => assert.ok(modes({ stuckSeconds: 25, netDisplacement: 1, pathLength: 9 }).includes('anti_circle')));
-x('#62b', 'phantom vehicle clearing', 'runtime-owned (src/bot/bot.js)');
+x('#62b', 'phantom vehicle clearing', 'runtime-owned; covered at runtime layer by tests/test-survival-fsm.js (#62)');
 
 // #63 dawn exit low hp residual hostiles: combat reflex fires, food waits.
 await t('#63', 'dawn low hp hostile near -> combat, not food', () => {
