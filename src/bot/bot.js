@@ -3884,7 +3884,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
         let _hVisible = true; try { _hVisible = h ? bot.canSeeEntity(h) : false } catch {}
         // 審計0825:封閉洞內骷髏6.4格(canSeeEntity誤判/洞穴下方)每500ms停挖,同一granite連環中止整夜零進度;封閉且非貼身不中止
         const _enclosedDig = _hDist >= 2.5 && ((opts.enclosedEscape) || (!_hVisible && typeof isEnclosedNow === 'function' && isEnclosedNow())) // audit0855封閉內朝遠離敵方挖出不中止;audit0925半開口後isEnclosedNow=false豁免失效,天亮脫困被骷髏7.5格警戒中止21次耗時105s;enclosedEscape呼叫端已遠離敵方排序,半開口仍豁免(貼身<2.5仍停)
-        if (h && !globalThis.__inCombatReflex && !waterEscapeDig && !_enclosedDig && (_hVisible || _hDist < 2.5)) { log('[digging alert] Hostile approaching', h.name, _hDist.toFixed(1), 'Stop digging, hand to reflex'); try { bot.stopDigging() } catch {} }
+        if (h && !globalThis.__inCombatReflex && !waterEscapeDig && !_enclosedDig && (_hVisible || _hDist < 2.5)) { hostileAbort = true; log('[digging alert] Hostile approaching', h.name, _hDist.toFixed(1), 'Stop digging, hand to reflex, do not retry same target AUDIT0125'); try { bot.stopDigging() } catch {} } // AUDIT0125死亡#100:警戒只stopDigging未設hostileAbort,catch重試同格3次殭屍5.8->2.8格貼身打死;設旗標後digBlock直接回false交反射/封洞呼叫端break
       } catch {}
     }, 500)
     // 審計0525 P0:舊逾時 min(30000,...) 封頂30s,水中無鎬挖石digTime37-50s每格被中止進度歸零卡死>5分鐘。
@@ -6504,6 +6504,8 @@ async function placeBedAndSleep () {
   }
   if (!bedBlock && memory.bed) {
     const bedPos = new Vec3(memory.bed.x, memory.bed.y, memory.bed.z)
+    // AUDIT0125死亡#100:執行權衡選擇——刷怪窗/lead且權衡未選sleep(sleep=-999床太遠)不遠征回床,回false交呼叫端就地封洞
+    try { const _rBed = nightRisk(); const _ntBed = _rBed.nightTradeoff || nightTradeoff(_rBed); if (!returnBedTravelDecision(_ntBed.choice, !!(_rBed.surfaceSpawn || _rBed.leadWindow))) { log('[return to bed deferred] tradeoff choice=', _ntBed.choice, 'sleep utility=', _ntBed.utilities && _ntBed.utilities.sleep, 'bed distance', Math.round(bot.entity.position.distanceTo(bedPos)), 'hp', bot.health.toFixed(1), 'seal in place instead AUDIT0125'); return false } } catch {}
     // NIGHT_TRADEOFF_V1:床距/hp已進權衡,選睡床就執行,不再用距離門檻二次否決
     if (bot.entity.position.distanceTo(bedPos) < 160) {
       log('[return to bed] agent tradeoff chooses sleep in bed, bed distance', bot.entity.position.distanceTo(bedPos).toFixed(0), 'hp', bot.health.toFixed(1))
@@ -7396,6 +7398,7 @@ function nightFieldDeferDecision (name, choice, surfaceSpawn, leadWindow, enclos
   return NIGHT_FIELD_DEFER_TASKS.has(name) && choice !== 'continue' && !!(surfaceSpawn || leadWindow) && !enclosed
 }
 function nightFieldDeferNow (name) { try { const r = nightRisk(); return nightFieldDeferDecision(name, r.nightTradeoff && r.nightTradeoff.choice, r.surfaceSpawn, r.leadWindow, r.enclosed) } catch { return false } }
+function returnBedTravelDecision (choice, spawnRisk) { return !spawnRisk || choice === 'sleep' } // AUDIT0125死亡#100:刷怪夜權衡sleep=-999(床103格不可達)選shelter,survival:sleep仍直派placeBedAndSleep遠征回床hp10被殭屍殺;執行agent自己的權衡,非新距離門檻,白天回床設重生照常
 function shoreExploreBad (tx, tz, px, pz, sb, now) { // AUDIT0055死亡#98:剛上岸在黑名單中心時舊條件(自身>=12格)不擋,explore走回同一水坑;只准朝遠離黑名單方向離開
   if (!sb || !(sb.until > now)) return false
   const td = Math.hypot(tx - sb.x, tz - sb.z); const pd = Math.hypot(px - sb.x, pz - sb.z)
@@ -9209,6 +9212,90 @@ function onSpawnInit () {
 }
 if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn', onSpawnInit)
 
+// DEATH_REVIEW_V1 (2026-12-16 user: every death, check whether related
+// operations can be optimized): each accidental death automatically gets a
+// root-cause review + repair task. Bot side: 90s context ring buffer
+// (hp/food/oxygen/pos/goal/skill/hostile/water/night every 2s), death
+// message capture, cause classification, and a death-review-queue.json
+// entry the harness turns into a Muse repair worker (analyze log around
+// the death -> fix the operation -> test -> deploy-guard -> push -> report
+// to user). Strategy deaths are intentional and skipped. Same cause+skill
+// within 30 min merges into one review (death storms do not flood workers);
+// the merged count travels with the entry so repeats raise priority.
+const DEATH_REVIEW_FILE = path.join(__dirname, 'death-review-queue.json')
+const __deathCtx = []
+let __lastDeathMessage = ''
+function classifyDeathCause (msg, ctx) {
+  const m = String(msg || '').toLowerCase()
+  const last = (ctx && ctx[ctx.length - 1]) || {}
+  if (/drowned/.test(m)) return { cause: 'drown', detail: 'drowned' }
+  if (/blew up|blown up/.test(m)) return { cause: 'creeper', detail: 'explosion' }
+  if (/lava|burned|went up in flames|fire/.test(m)) return { cause: 'lava_fire', detail: m.slice(0, 80) }
+  if (/fell|hit the ground|fall/.test(m)) return { cause: 'fall', detail: m.slice(0, 80) }
+  if (/starved/.test(m)) return { cause: 'starve', detail: 'starved' }
+  if (/suffocated|wall/.test(m)) return { cause: 'suffocate', detail: m.slice(0, 80) }
+  const slain = m.match(/(?:slain|killed|shot|pricked|stung) by (?:a |an )?([a-z_ ]+?)(?: using| with|\.|$)/)
+  if (slain) return { cause: 'hostile', detail: slain[1].trim() }
+  if (last.oxygen != null && last.oxygen <= 2 && last.inWater) return { cause: 'drown', detail: 'oxygen exhausted in water (no death message captured)' }
+  if (last.hostile && last.hostileDist != null && last.hostileDist <= 4) return { cause: 'hostile', detail: last.hostile + ' within ' + last.hostileDist + ' blocks' }
+  if (last.food != null && last.food <= 0) return { cause: 'starve', detail: 'food 0 before death' }
+  return { cause: 'unknown', detail: m.slice(0, 80) || 'no death message captured' }
+}
+function deathReviewDecision (entry, queue, nowMs) {
+  // Pure merge/cap decision so tests can pin storm behavior.
+  const q = Array.isArray(queue) ? queue : []
+  const dup = q.find(e => e && !e.acked && e.cause === entry.cause && e.skill === entry.skill && nowMs - Date.parse(e.at) < 30 * 60 * 1000)
+  if (dup) return { action: 'merge', id: dup.id, count: (dup.count || 1) + 1 }
+  if (q.filter(e => e && !e.acked).length >= 4) return { action: 'defer', reason: 'review queue full (4 pending); audit will pick it up' }
+  return { action: 'enqueue' }
+}
+function queueDeathReview (isStrategy) {
+  if (isStrategy) { log('[death review] strategy death, no review task (intentional reset)'); return }
+  try {
+    const ctx = __deathCtx.slice(-45)
+    const { cause, detail } = classifyDeathCause(__lastDeathMessage, ctx)
+    const entry = {
+      id: 'death-' + Date.now(), at: new Date().toISOString(), deaths: memory.metrics.deaths,
+      cause, detail, message: __lastDeathMessage || null,
+      pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null,
+      goal: currentGoal, skill: currentSkill || null, inventory: invStr(),
+      context: ctx, count: 1, acked: false
+    }
+    let queue = []
+    try { queue = JSON.parse(fs.readFileSync(DEATH_REVIEW_FILE, 'utf8')) } catch {}
+    if (!Array.isArray(queue)) queue = []
+    const dec = deathReviewDecision(entry, queue, Date.now())
+    if (dec.action === 'merge') {
+      const dup = queue.find(e => e.id === dec.id); dup.count = dec.count; dup.lastAt = entry.at; dup.deaths = entry.deaths
+      log('[death review] merged into pending review', dec.id, 'cause=', cause, 'skill=', entry.skill, 'count=', dec.count)
+    } else if (dec.action === 'defer') {
+      log('[death review] deferred:', dec.reason, 'cause=', cause)
+      memory.deathReviews = [...(memory.deathReviews || []), { at: entry.at, deaths: entry.deaths, cause, detail, skill: entry.skill, deferred: true }].slice(-30)
+      return
+    } else {
+      queue.push(entry)
+      log('[death review] queued for root-cause repair', entry.id, 'cause=', cause, detail, 'skill=', entry.skill, 'goal=', currentGoal)
+    }
+    writeAtomic(DEATH_REVIEW_FILE, JSON.stringify(queue.slice(-10), null, 2))
+    memory.deathReviews = [...(memory.deathReviews || []), { at: entry.at, deaths: entry.deaths, cause, detail, skill: entry.skill, id: entry.id }].slice(-30)
+  } catch (e) { log('[death review] queue failed', e.message) }
+}
+setInterval(() => {
+  try {
+    if (!bot.entity || bot.health <= 0) return
+    let hostile = null, hostileDist = null
+    for (const e of Object.values(bot.entities || {})) {
+      if (!e || !HOSTILES.includes(e.name) || !e.position) continue
+      const d = bot.entity.position.distanceTo(e.position)
+      if (hostileDist == null || d < hostileDist) { hostile = e.name; hostileDist = +d.toFixed(1) }
+    }
+    const eye = bot.blockAt(bot.entity.position.offset(0, 1.62, 0))
+    __deathCtx.push({ t: new Date().toISOString(), hp: bot.health, food: bot.food, oxygen: bot.oxygenLevel, pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], goal: currentGoal, skill: currentSkill || null, inWater: !!(eye && eye.name === 'water'), hostile, hostileDist })
+    if (__deathCtx.length > 60) __deathCtx.splice(0, __deathCtx.length - 60)
+  } catch {}
+}, 2000).unref?.()
+bot.on('messagestr', msg => { if (/\bmuse\b.*(drowned|was slain|was killed|blew up|fell|hit the ground|starved|burned|lava|suffocated|was shot)/i.test(String(msg))) __lastDeathMessage = String(msg).slice(0, 160) })
+
 bot.on('death', () => {
   globalThis.__lifeResetPending = true; try { resetLife('death') } catch {} // SURVIVED_CURRENT_LIFE_V1:死掉就重新算
   const _isStrategy = !!(memory.strategyDeath && memory.strategyDeath.pending && Date.now() - (memory.strategyDeath.lastAtMs || 0) < 5 * 60 * 1000)
@@ -9221,6 +9308,7 @@ bot.on('death', () => {
   memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), items: inv().map(i=>({name:i.name,count:i.count})), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
   memory.lessons = memory.lessons.slice(-20); saveMemory()
+  queueDeathReview(_isStrategy) // DEATH_REVIEW_V1: every accidental death -> root-cause repair task
   sheltered = false; memory.nightsHp15 = 0
   // 審計2155:死亡全掉裝後 recovery 任務(gatherWood/craftChain)被舊熔斷擋住整份計畫瞬間失敗;死亡重置失敗計數與熔斷
   for (const k of Object.keys(taskFailures)) delete taskFailures[k]

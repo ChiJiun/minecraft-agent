@@ -38,6 +38,7 @@ const REVIEWER_TIMEOUT_MS = Number(process.env.REVIEWER_TIMEOUT_MS || 240000);
 const PLANNER_TIMEOUT_MS = Number(process.env.PLANNER_TIMEOUT_MS || 600000);
 const PLANNER_COOLDOWN_MS = Number(process.env.PLANNER_COOLDOWN_MS || 60000);
 const ARCH_TIMEOUT_MS = Number(process.env.ARCH_TIMEOUT_MS || 7200000); // DANMAKU_ARCH_V2: reply first, async repair after; completion reports to user, no follow-up danmaku reply
+const DEATH_REVIEW_FILE = path.join(BOT_DIR, 'death-review-queue.json'); // DEATH_REVIEW_V1: bot writes one entry per accidental death
 
 const WHITELIST_TASKS = new Set(['gatherWood','craftChain','mineStone','mineCoal','mineIron','staircaseMine','collectFood','huntFood','cookFood','farmStart','animalPen','breedAnimals','getWoolBed','starterBase','chestStore','organizeInventory','explore','nightShelter','sealShelter','sleep','eat','escapeWater','unstuck','placeTorch','craftTorches','equipArmor','collectDrops','discardJunk','smeltIron','craftIronGear','fish','buildNetherPortal']);
 const DIRECT_TASKS = new Set(['eat','escapeWater','sealShelter','nightShelter','sleep','placeTorch','craftTorches','equipArmor','collectDrops','gatherWood','mineStone','craftChain','huntFood','cookFood','mineCoal','mineIron','explore','unstuck','organizeInventory','discardJunk']);
@@ -366,7 +367,7 @@ class Harness {
       const resPath = path.join(LLM_QUEUE_DIR, `response-${id}.json`);
       const res = readJson(resPath, null);
       const age = Date.now() - pend.at;
-      const timeout = pend.role === 'reviewer' ? REVIEWER_TIMEOUT_MS : pend.role === 'arch' ? ARCH_TIMEOUT_MS : PLANNER_TIMEOUT_MS;
+      const timeout = pend.role === 'reviewer' ? REVIEWER_TIMEOUT_MS : (pend.role === 'arch' || pend.role === 'death-review') ? ARCH_TIMEOUT_MS : PLANNER_TIMEOUT_MS;
       if (!res && age < timeout) continue;
       delete this.state.pending[id];
       try { fs.unlinkSync(path.join(LLM_QUEUE_DIR, `request-${id}.json`)); } catch (e) {}
@@ -431,6 +432,12 @@ class Harness {
       this.state.archReports = [...(this.state.archReports || []), { at: nowIso(), commentTs: pend.meta.commentTs, archSummary: pend.meta.archSummary || '', note, reportedToUser: false }].slice(-20);
       try { fs.mkdirSync(HARNESS_DIR, { recursive: true }); fs.appendFileSync(path.join(HARNESS_DIR, 'arch-reports.jsonl'), JSON.stringify(this.state.archReports[this.state.archReports.length - 1]) + '\n'); } catch (e) {}
       log('arch repair done (report to user, no danmaku follow-up)', pend.meta.archSummary || '', note);
+    } else if (pend.role === 'death-review') {
+      // DEATH_REVIEW_V1 completion: report to the user, never danmaku.
+      const note = String(text || '').trim().slice(0, 300);
+      this.state.deathReports = [...(this.state.deathReports || []), { at: nowIso(), reviewId: pend.meta.reviewId, cause: pend.meta.cause, deaths: pend.meta.deaths, note, reportedToUser: false }].slice(-20);
+      try { fs.mkdirSync(HARNESS_DIR, { recursive: true }); fs.appendFileSync(path.join(HARNESS_DIR, 'death-reports.jsonl'), JSON.stringify(this.state.deathReports[this.state.deathReports.length - 1]) + '\n'); } catch (e) {}
+      log('death review done (report to user)', pend.meta.cause, note);
     } else if (pend.role === 'newaction') {
       const code = String(text || '').replace(/^```(?:js|javascript)?\n?/i, '').replace(/```\s*$/, '').trim();
       if (code && !/\b(require|process|fs\.|child_process|eval|Function)\b/.test(code)) {
@@ -452,7 +459,38 @@ class Harness {
       this.save();
     } finally { this._archRetryBusy = false; }
   }
+  pollDeathReviews() {
+    // DEATH_REVIEW_V1 (2026-12-16 user: every death, check whether related
+    // operations can be optimized): bot queues one entry per accidental
+    // death (same cause+skill merged bot-side for 30 min); harness turns
+    // each into a Muse repair worker. Cap 2 in flight; extra entries stay
+    // unacked in the file and dispatch as slots free up.
+    const queue = readJson(DEATH_REVIEW_FILE, []);
+    if (!Array.isArray(queue) || !queue.length) return;
+    const inflight = Object.values(this.state.pending).filter(x => x.role === 'death-review').length;
+    let slots = 2 - inflight;
+    let changed = false;
+    for (const entry of queue) {
+      if (slots <= 0) break;
+      if (!entry || entry.acked) continue;
+      entry.acked = true; entry.ackedAt = nowIso(); changed = true; slots--;
+      const system = [
+        'You are the Muse Minecraft death-review repair worker (DEATH_REVIEW_V1, user-authorized 2026-12-16: every death, check whether the related operation can be optimized).',
+        'Analyze this death from the bot log around entry.at, state, and the 90-second context ring buffer in the entry: name the root cause with evidence (what operation/decision failed, not just the killing mob).',
+        'If an operation can be improved, implement it autonomously: change code, write tests, deploy via deploy-guard (coordinate with pending-changes, three-way merge parallel work, never overwrite), push to GitHub, verify live. Agent judgment with continuous scoring; do not add hard thresholds or binary gates.',
+        'If the death was unavoidable or already fixed by a later deploy, say so with evidence and change nothing. Never cheat, open new ports, or touch family services.',
+        'When done, reply with only one Traditional Chinese sentence of at most 100 characters for the user report: death number, root cause, what was fixed/deployed or why not.',
+      ].join('\n');
+      const id = this.enqueueLlm('death-review', system,
+        [{ role: 'user', content: JSON.stringify({ entry, state: slimState(readJson(STATE_FILE, {})) }) }],
+        { kind: 'death_review', reviewId: entry.id, cause: entry.cause, deaths: entry.deaths });
+      this.state.stats.deathReview = (this.state.stats.deathReview || 0) + 1;
+      log('death review dispatched', id, entry.cause, entry.detail || '', 'deaths=', entry.deaths, 'count=', entry.count || 1);
+    }
+    if (changed) { writeJsonAtomic(DEATH_REVIEW_FILE, queue.slice(-10)); this.save(); }
+  }
   tick() {
+    try { this.pollDeathReviews(); } catch (e) { log('death review poll fail', e.message); }
     try { this.retryDeferredArch(); } catch (e) { log('arch retry fail', e.message); }
     try { this.pollDanmaku(); } catch (e) { log('danmaku poll fail', e.message); }
     try { this.pollPlanner(); } catch (e) { log('planner poll fail', e.message); }
