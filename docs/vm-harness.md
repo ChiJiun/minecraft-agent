@@ -1,98 +1,65 @@
-# VM 常駐 Harness + Muse 只接 LLM 請求
+# VM-resident harness + Muse only serves LLM requests
 
-架構（2026-12-14）：**遊戲 VM 跑全部常駐流程，Muse 主機只回答 LLM 請求**
-（planner / reviewer / critic / newAction）。不接外部 LLM API。
+Architecture (2026-12-14): **the game VM runs all resident processes; the Muse host only answers LLM requests** (planner / reviewer / critic / newAction). No external LLM API.
 
-## 分工
+## Division of labor
 
-| 流程 | 跑在哪 | 實作 |
+| Flow | Runs on | Implementation |
 |---|---|---|
-| Paper 伺服器、Mindcraft bot、生存技能 | 遊戲 VM | `mc-server` / `mc-mindcraft` |
-| 直播 viewer/HUD/副手/彈幕伺服/流量保護/回放 | 遊戲 VM | `mc-viewer` / `mc-cam` / `mc-replay` |
-| 彈幕 tail、FIFO、去重、注入防護、官方回覆發送、採納路由 | 遊戲 VM | `mc-harness`（`src/harness/harness.js`） |
-| planner 觸發監視、plan-queue 寫入、critic 觸發、lessons | 遊戲 VM | `mc-harness` |
-| 任務承諾/佇列/checkpoint、modes 反射、食物/夜間/副手 | 遊戲 VM | Mindcraft 原生 ActionManager / modes / MemoryBank |
-| planner / reviewer / critic / newAction 推理 | Muse 主機 | LLM 檔案佇列 worker（hook + 備援 cron） |
-| 審計 / 攻略 / 任務空間 | Muse 主機 | 定期 LLM 工作（非即時常駐） |
+| Paper server, Mindcraft bot, survival skills | Game VM | `mc-server` / `mc-mindcraft` |
+| Livestream viewer/HUD/offhand/danmaku server/traffic protection/replay | Game VM | `mc-viewer` / `mc-cam` / `mc-replay` |
+| Danmaku tail, FIFO, dedupe, prompt-injection defense, official reply sending (replies follow each comment's language; Chinese comments get Chinese replies), adoption routing | Game VM | `mc-harness` (`src/harness/harness.js`) |
+| Planner trigger watching, plan-queue writing, critic triggering, lessons | Game VM | `mc-harness` |
+| Task commitment/queues/checkpoint, modes reflexes, food/night/offhand | Game VM | Mindcraft native ActionManager / modes / MemoryBank |
+| planner / reviewer / critic / newAction inference | Muse host | LLM file-queue worker (hook + backup cron) |
+| Audit / guides / task space | Muse host | Periodic LLM work (not real-time resident) |
 
-## LLM 檔案佇列 provider
+## LLM file-queue provider
 
-- VM：`/srv/minecraft/harness/llm-queue/request-<id>.json`
-  `{id, role, at, system, turns, meta}`，role ∈ planner/reviewer/critic/newaction。
-  Mindcraft provider（`src/models/muse.js`）以 `MUSE_MODEL_DIR` 指向同一目錄。
-- Muse 主機：`scripts/llm-sync.py pull` 同步請求到 inbox，Muse 回答後寫
-  outbox `response-<id>.json {id,text}`，`llm-sync.py push` 回 VM。
-  同步腳本只是傳輸，不含 harness 邏輯。
-- 超時：reviewer 240s 後 VM 以保底回覆推進 FIFO；planner 600s 後放棄本輪，
-  bot 自主 autopilot 繼續，不卡死。
+- VM: `/srv/minecraft/harness/llm-queue/request-<id>.json` `{id, role, at, system, turns, meta}`, role ∈ planner/reviewer/critic/newaction. The Mindcraft provider (`src/models/muse.js`) points `MUSE_MODEL_DIR` at the same directory.
+- Muse host: `scripts/llm-sync.py pull` syncs requests to the inbox; after Muse answers, it writes outbox `response-<id>.json {id,text}` and `llm-sync.py push` sends it back to the VM. The sync script is transport only, with no harness logic.
+- Timeouts: after 240s the VM advances the FIFO with a fallback reply for the reviewer; after 600s the planner round is abandoned and the bot's autonomous autopilot continues — nothing deadlocks.
 
-## Mindcraft 原生化（無平行循環搶 dispatch）
+## Mindcraft-native (no parallel loops fighting over dispatch)
 
-- **ActionManager** 是唯一 dispatch 權威：modes / commands / plan /
-  adopted / coder / autopilot 技能全部 `enqueue` 單一佇列；承諾
-  （小目標、最小執行、checkpoint/pendingResume）、brain log、audit、
-  event-loop lag 統計都在 ActionManager。
-- **modes**：`surv_*` 反射（戰鬥/逃水/夜間/進食/防繞圈/食物儲備/撿拾/
-  副手原生裝備）；stock 重疊 modes 預設關閉，避免雙反射。
-- **commands**：46 生存技能 + 原生 queries
-  `!foodReserve !nightRisk !offhand !commitment !brainLog
-  !curriculum !skillGraph !experience`。
-- **MemoryBank**：places + 生存記憶（基地/床/箱、食物、夜間、副手、
-  承諾、lessons、brain log、audit），持久化 `memory-bank.json`，
-  與 bot `memory.json` 錨點同步。
-- **agent.update**（300ms）驅動 native flows：viewer/HUD 狀態發佈、
-  plan/adopted/coder 佇列消費、brain-audit log；整合模組無 setInterval。
-- 其他專案模組：Voyager curriculum/技能庫/critic、GITM 子目標樹、
-  DEPS 失敗重規劃、JARVIS 經驗檢索、Plan4MC 依賴圖，皆 clean-room/
-  移植模式整併並以原生 queries 暴露（見 coverage-matrix.md）。
+- **ActionManager** is the sole dispatch authority: modes / commands / plan / adopted / coder / autopilot skills all `enqueue` into the single queue; commitment (subgoal, minimum run, checkpoint/pendingResume), brain log, audit, and event-loop lag stats all live in ActionManager.
+- **modes**: `surv_*` reflexes (combat/water escape/night/eating/anti-loop/food reserve/pickup/offhand native equip); overlapping stock modes are off by default to avoid double reflexes.
+- **commands**: 46 survival skills + native queries `!foodReserve !nightRisk !offhand !commitment !brainLog !curriculum !skillGraph !experience`.
+- **MemoryBank**: places + survival memory (base/bed/chest, food, night, offhand, commitment, lessons, brain log, audit), persisted to `memory-bank.json` and synced with the bot `memory.json` anchors.
+- **agent.update** (300ms) drives native flows: viewer/HUD state publishing, plan/adopted/coder queue consumption, brain-audit log; the integration module has no setInterval.
+- Other project modules: Voyager curriculum/skill library/critic, GITM subgoal tree, DEPS failure replanning, JARVIS experience retrieval, Plan4MC dependency graph — all clean-room/ported-pattern integrations exposed as native queries (see coverage-matrix.md).
 
-## 複製
+## Replication
 
-1. 遊戲 VM：Paper + 本 repo `src/mindcraft` + `src/bot` + `src/viewer`
-   + `src/harness`，systemd units 在 `deploy/systemd/`（含 `mc-harness`）。
-2. Muse 主機：設定 `GAME_VM_HOST` / `SSH_KEY_PATH` / `CONNECT_PROXY`，
-   以 hook 每 5 秒 `llm-sync.py pull`，有請求才喚醒 Muse 回答。
-3. 需自備：遊戲 VM、正版 Minecraft 帳號（離線 bot 不符合 Mojang
-   準則，見 replication.md）、公開網址與授權邊界。
+1. Game VM: Paper + this repo's `src/mindcraft` + `src/bot` + `src/viewer` + `src/harness`; systemd units in `deploy/systemd/` (including `mc-harness`).
+2. Muse host: set `GAME_VM_HOST` / `SSH_KEY_PATH` / `CONNECT_PROXY`, run `llm-sync.py pull` from a hook every 5 seconds, and wake Muse to answer only when requests exist.
+3. You provide: the game VM, a legitimate Minecraft account (an offline bot does not comply with Mojang guidelines; see replication.md), the public URL, and the authorization boundary.
 
-## INTENT_V1 單一駕駛（2026-12-15）
+## INTENT_V1 single driver (2026-12-15)
 
-所有生產者只提交 intent 給 ActionManager，不直接驅動 bot：
+All producers only submit intents to ActionManager; none drives the bot directly:
 
-| 生產者 | intent 優先序 | 搶占後 |
+| Producer | Intent priority | After preemption |
 |---|---|---|
-| surv_water_escape / escapeWater | 98（protected） | drop（mode 重觸發） |
+| surv_water_escape / escapeWater | 98 (protected) | drop (mode re-triggers) |
 | surv_self_preservation / fleeOrFight | 96 | drop |
-| sealShelter | 94（protected） | drop |
-| surv_night_shelter / nightShelter | 90（protected） | drop |
-| sleep | 88（protected） | drop |
+| sealShelter | 94 (protected) | drop |
+| surv_night_shelter / nightShelter | 90 (protected) | drop |
+| sleep | 88 (protected) | drop |
 | surv_cowardice / hunger(eat) / anti_circle | 85 / 80 / 70 | drop |
 | planner urgent | 70 | requeue |
-| food_reserve / collectFood | 60 | requeue（熔斷輪替 hunt/cook/farm） |
+| food_reserve / collectFood | 60 | requeue (circuit-breaker rotation hunt/cook/farm) |
 | commands | 50 | requeue |
-| offhand / adopted / plan / coder / autopilot | 40 / 35 / 30 / 25 / 20 | requeue 或 drop（coder） |
+| offhand / adopted / plan / coder / autopilot | 40 / 35 / 30 / 25 / 20 | requeue or drop (coder) |
 
-規則：protected intent 執行中不被任何 intent 搶占（死亡 #59：低血反射
-打斷 escapeWater 溺死）；水中時 combat/hunger/night 觸發被抑制；同技能
-跨生產者 dedupe；佇列有界（軟 12/硬 32）；stale intent TTL 過期不執行；
-連敗熔斷指數退避；hung intent deadline abandon 後 zombie 隔離非保命派工；
-完成判定用增量 verify（dispatchSurvivalSkill delta），不用函式回傳值自證。
+Rules: a protected intent is never preempted while running (death #59: a low-health reflex interrupted escapeWater and the bot drowned); combat/hunger/night triggers are suppressed while in water; the same skill is deduplicated across producers; the queue is bounded (soft 12 / hard 32); stale intents expire by TTL and never run; repeated failures circuit-break with exponential backoff; a hung intent is deadline-abandoned and its zombie isolated from non-survival dispatch; completion is judged by delta verify (dispatchSurvivalSkill delta), never by the function's return value.
 
-已修繞過（Mindcraft 層）：offhand 直呼 `bot.equip`、stock
-self_preservation 直呼 `setControlState/clearControlStates`、idle handler
-直呼 `pathfinder.stop`、idle_staring 搶視線、`_executeResume` 直呼
-`_executeAction`、整合模組 plan 直呼 executor（繞前置/delta 驗證）、
-每 mode 每 tick 重算 snapshot（改單一共享 snapshot + 單次 entity 掃描）、
-agent update 迴圈 overrun 無 sleep、requestInterrupt 缺 plugin 時拋錯、
-SIGUSR2 profile 被冷卻吞掉。embedded runtime 端（src/bot/bot.js）須遵守
-`__museSingleDriver` 契約：autopilot/反射只走 `__museEnqueue`。
+Bypasses fixed (Mindcraft layer): offhand calling `bot.equip` directly, stock self_preservation calling `setControlState/clearControlStates` directly, the idle handler calling `pathfinder.stop` directly, idle_staring stealing the view, `_executeResume` calling `_executeAction` directly, the integration module's plan calling the executor directly (bypassing preconditions/delta verification), every mode recomputing a snapshot every tick (now a single shared snapshot + one entity scan), agent update loop overrun with no sleep, requestInterrupt throwing when a plugin is missing, and the SIGUSR2 profile being swallowed by cooldown. The embedded runtime side (src/bot/bot.js) must honor the `__museSingleDriver` contract: autopilot/reflexes go only through `__museEnqueue`.
 
-### Soak 門檻（切換 executor 前，缺一不可）
+### Soak bar (all required before switching the executor)
 
-1. `node tests/soak-mindcraft.mjs`（compressed fake-world）通過：
-   單一執行、lag p99 < 200ms、佇列有界、無 hung/zombie。
-2. 真實跨夜 soak：連續 ≥3 夜無凍結、無 watchdog 重啟；heartbeat
-   （`mindcraft-heartbeat.json`）lag p99 < 200ms、queue 有界、zombies=0。
-3. 保留一鍵回滾自建版；未過門檻線上維持自建 mc-bot。
+1. `node tests/soak-mindcraft.mjs` (compressed fake-world) passes: single execution, lag p99 < 200ms, bounded queue, no hung/zombie.
+2. Real cross-night soak: ≥3 consecutive nights with no freeze and no watchdog restart; heartbeat (`mindcraft-heartbeat.json`) lag p99 < 200ms, bounded queue, zombies=0.
+3. Keep one-click rollback to the self-built build; until the bar is met, live stays on the self-built mc-bot.
 
-目前狀態：(1) 已通過（見測試輸出）；(2) **未執行**，不得宣稱線上成功。
+Current status: (1) passed (see test output); (2) **not run yet** — do not claim live success.

@@ -1,19 +1,19 @@
-# 排程範例
+# Schedule examples
 
-排程分兩類：遊戲 VM 的 systemd 服務負責常駐程序；Muse 主機的排程負責 planner、審計、彈幕備援與知識更新。建立排程前先向使用者說明頻率、用途與停止方式，不要自行建立付費服務或外部 LLM API。
+Schedules come in two kinds: systemd services on the game VM run the resident processes; schedules on the Muse host handle the planner, audit, danmaku backup, and knowledge updates. Before creating a schedule, explain its frequency, purpose, and how to stop it to the user; never create paid services or external LLM APIs on your own.
 
-## 遊戲 VM（systemd）
+## Game VM (systemd)
 
-範例在 `deploy/systemd/`：`mc-server`（Paper）、`mc-bot`（bot）、`mc-viewer`（直播入口）、`mc-cam`（可選真實畫面）、`mc-replay`（回放錄製）、`mc-vision`（可選視覺）。複製到 `/etc/systemd/system/` 前，先把 `<user>`、工作目錄與 `.env` 路徑改成自己的值，再 `systemctl daemon-reload` 並逐一啟動驗證。
+Examples live in `deploy/systemd/`: `mc-server` (Paper), `mc-bot` (bot), `mc-viewer` (livestream entry), `mc-cam` (optional real view), `mc-replay` (replay recording), `mc-vision` (optional vision). Before copying them to `/etc/systemd/system/`, change `<user>`, the working directory, and the `.env` path to your own values, then `systemctl daemon-reload` and start and verify them one by one.
 
-## Muse 主機（建議頻率）
+## Muse host (suggested frequencies)
 
-| 排程 | 建議頻率 | 用途 | 停止／降頻條件 |
+| Schedule | Suggested frequency | Purpose | Stop / slow-down condition |
 |---|---|---|---|
-| planner 喚醒 | 事件觸發＋10 分鐘備援 | 任務邊界、佇列低水位、死亡／低血時規劃下一批任務 | 佇列健康且無事件時不喚醒 |
-| 主動審計 | 每 30 分鐘 | 截圖／錄影、log、死亡與重複失敗檢查，修好就部署 | 連續多輪無 P0/P1 時建議降頻，等使用者決定 |
-| 攻略／知識更新 | 每小時 | 依目前階段補技巧與知識庫，不為知識更新重啟 bot | 無新價值時靜默結束 |
-| 彈幕備援 | 每小時 | watcher 漏接時補回覆，維持 FIFO 與去重 | 無逾期留言時快速結束 |
-| 狀態／任務空間刷新 | 每小時 | 同步死亡、成就、腦日誌、留言與架構狀態 | 無變化時不重寫 |
+| Planner wake-up | Event-triggered + 10-minute backup | Plan the next batch at task boundaries, low queue watermark, death/low health | Do not wake when the queue is healthy and there are no events |
+| Proactive audit | Every 30 minutes | Screenshots/recordings, logs, death and repeated-failure checks; deploy fixes as they land | After several rounds with no P0/P1, suggest slowing down and wait for the user |
+| Guide/knowledge updates | Hourly | Add techniques and knowledge for the current stage; never restart the bot for a knowledge update | End silently when there is nothing new of value |
+| Danmaku backup | Hourly | Catch up replies the watcher missed, keeping FIFO and dedupe (replies follow each comment's language; Chinese comments get Chinese replies) | Finish fast when no comments are overdue |
+| State/task-space refresh | Hourly | Sync deaths, advancements, brain log, comments, and architecture status | Do not rewrite when nothing changed |
 
-cron 格式範例見 `deploy/cron.example`；實際指令路徑、時區與 Muse 排程工具依你的環境調整。排程不得保存 token、密碼或真實主機資訊在 repo 內。
+See `deploy/cron.example` for cron format examples; adjust actual command paths, timezone, and Muse scheduling tools to your environment. Schedules must not store tokens, passwords, or real host information in the repo.

@@ -1,59 +1,58 @@
-# 技能參考（給規劃者，KradleBench 式積木清單 43+27）
+# Skill reference (for the planner, KradleBench-style block list 43+27)
 
-技能是積木不是策略：規劃者組裝任務鏈（plan-queue.json，≤6），bot 執行。
-安全閘門：白名單 43、參數夾限（n）、2 小時新鮮度、連續失敗 2 次熔斷、
-夜晚只允許 sleep/cookFood/eat/organizeInventory/placeTorch/unstuck/returnBase/nightShelter/sealShelter/equipArmor/discardJunk/chestStore/craftTorches/collectDrops/scanSurroundings/escapeWater/returnBed。
-state.json 每 3 秒含 blocks43 清單與 world 27 查詢結果；核准技能 ctx.world 可呼叫查詢函式。
+Skills are building blocks, not strategy: the planner assembles task chains (plan-queue.json, ≤6) and the bot executes them.
+Safety gates: allowlist of 43, parameter clamping (n), 2-hour freshness, circuit breaker after 2 consecutive failures, and at night only sleep/cookFood/eat/organizeInventory/placeTorch/unstuck/returnBase/nightShelter/sealShelter/equipArmor/discardJunk/chestStore/craftTorches/collectDrops/scanSurroundings/escapeWater/returnBed are allowed.
+state.json every 3 seconds includes the blocks43 list and the 27 world query results; approved skills can call query functions via ctx.world.
 
 ## Skills 43
-| 任務 id | requires | provides |
+| Task id | requires | provides |
 |---|---|---|
-| gatherWood | 附近有樹 | 原木 |
-| craftChain | 原木/木板/鵝卵石 | 工具與工作台 |
-| mineStone | 木鎬以上 | 鵝卵石 |
-| huntFood | 附近有動物 | 食物 |
-| getWoolBed | 羊或羊毛3+木板3 | 床與重生點 |
-| cookFood | 熔爐+生肉+燃料 | 熟食 |
-| mineIron | 石鎬+露天鐵礦 | 生鐵 |
-| smeltIron | 熔爐+生鐵+燃料 | 鐵錠 |
-| craftIronGear | 鐵錠+木棍/木板 | 鐵鎬/鐵劍/盾 |
-| escapeEnclosed | 白天 | 離開封閉空間 |
-| nightShelter | 方塊或天然掩體 | 安全過夜 |
-| explore | 白天 | 新地形資訊 |
-| staircaseMine | 石鎬+食物+火把 | 地下鐵礦/煤炭 |
-| farmStart | 種子+鋤+水邊泥土 | 小麥農場 |
-| animalPen | 柵欄12+ | 動物圈 |
-| treehouse | 木板40+ | 樹屋平台主結構 |
-| organizeInventory | 背包有物品 | 盔甲穿戴+快捷欄配置+堆疊整理+箱子存取 |
-| farmCycle | 農場+成熟作物 | 收割+重種+食物 |
-| breedAnimals | 同種動物2隻+飼料 | 繁殖幼體 |
-| tradeVillager | 村民+綠寶石或交易物 | 村民交易物資 |
-| enchantGear | 附魔台+青金石+經驗等級 | 附魔裝備 |
-| mineCoal | 石鎬+露天煤礦 | 煤炭燃料/火把 |
-| placeTorch | 火把或煤+木棍 | 照明 |
-| collectSeeds | 草叢 | 小麥種子 |
-| buildNetherPortal | 黑曜石10+打火石 | 地獄門框 |
-| unstuck | 被困/地下 | 脫困回地表 |
-| returnBase | 基地/床座標記憶 | 回到基地 |
-| pillarUp | 墊高方塊 | 柱高脫困/瞭望 |
-| bridgeSneak | 方塊+安全血量 | 潛行搭橋前進 |
-| scanVillage | 村莊附近 | 村民/工作站/床座標記憶 |
-| farmAutomation | 農場 | 照明+圍欄檢查後收割 |
-| dragonFight | 弓+箭32+緩降+hp18 | 終界龍戰鬥（門檻未達拒絕） |
-| eat | 背包有食物 | 飽食回復 |
-| sleep | 床可達+夜晚 | 跳夜+重生點 |
-| collectDrops | 附近有掉落物 | 撿拾掉落物進背包 |
-| equipArmor | 背包有盔甲/盾 | 穿戴最佳盔甲+副手盾 |
-| discardJunk | 背包有過量垃圾 | 釋放背包空間 |
-| chestStore | 基地箱子可達 | 存貴重/取備份 |
-| escapeWater | 在水中 | 游出水面/上岸 |
-| scanSurroundings | 無 | 周遭實體/方塊掃描記憶 |
-| returnBed | 床座標記憶 | 回到床邊 |
-| sealShelter | 墊高方塊 | 封閉庇護所 |
-| craftTorches | 煤/木炭+木棍 | 火把補給 |
-| （核准技能） | 見 skills-approved metadata | 見 provides |
+| gatherWood | Trees nearby | Logs |
+| craftChain | Logs/planks/cobblestone | Tools and crafting table |
+| mineStone | Wooden pickaxe or better | Cobblestone |
+| huntFood | Animals nearby | Food |
+| getWoolBed | Sheep, or 3 wool + 3 planks | Bed and respawn point |
+| cookFood | Furnace + raw meat + fuel | Cooked food |
+| mineIron | Stone pickaxe + exposed iron ore | Raw iron |
+| smeltIron | Furnace + raw iron + fuel | Iron ingots |
+| craftIronGear | Iron ingots + sticks/planks | Iron pickaxe/iron sword/shield |
+| escapeEnclosed | Daytime | Leave enclosed space |
+| nightShelter | Blocks or natural cover | Safe night |
+| explore | Daytime | New terrain information |
+| staircaseMine | Stone pickaxe + food + torches | Underground iron ore/coal |
+| farmStart | Seeds + hoe + dirt near water | Wheat farm |
+| animalPen | 12+ fences | Animal pen |
+| treehouse | 40+ planks | Treehouse platform main structure |
+| organizeInventory | Items in inventory | Armor worn + hotbar layout + stack organizing + chest access |
+| farmCycle | Farm + mature crops | Harvest + replant + food |
+| breedAnimals | 2 animals of one species + feed | Bred babies |
+| tradeVillager | Villager + emeralds or trade goods | Villager trade goods |
+| enchantGear | Enchanting table + lapis + experience levels | Enchanted gear |
+| mineCoal | Stone pickaxe + exposed coal ore | Coal fuel/torches |
+| placeTorch | Torches, or coal + sticks | Lighting |
+| collectSeeds | Grass | Wheat seeds |
+| buildNetherPortal | 10 obsidian + flint and steel | Nether portal frame |
+| unstuck | Trapped/underground | Escape back to the surface |
+| returnBase | Base/bed coordinates in memory | Back at base |
+| pillarUp | Pillaring blocks | Pillar up to escape/look out |
+| bridgeSneak | Blocks + safe health | Sneak-bridge forward |
+| scanVillage | Near a village | Villager/workstation/bed coordinates in memory |
+| farmAutomation | Farm | Harvest after lighting/fence check |
+| dragonFight | Bow + 32 arrows + slow falling + hp18 | Ender Dragon fight (refused below thresholds) |
+| eat | Food in inventory | Hunger restored |
+| sleep | Reachable bed + night | Skip night + respawn point |
+| collectDrops | Drops nearby | Drops picked into inventory |
+| equipArmor | Armor/shield in inventory | Best armor worn + shield in offhand |
+| discardJunk | Excess junk in inventory | Inventory space freed |
+| chestStore | Reachable base chest | Store valuables / retrieve spares |
+| escapeWater | In water | Swim to surface / ashore |
+| scanSurroundings | None | Surrounding entity/block scan in memory |
+| returnBed | Bed coordinates in memory | Back beside the bed |
+| sealShelter | Pillaring blocks | Sealed shelter |
+| craftTorches | Coal/charcoal + sticks | Torch resupply |
+| (approved skills) | See skills-approved metadata | See provides |
 
-## World 查詢 27（state.world）
+## World queries 27 (state.world)
 - `getPosition`
 - `getHealth`
 - `getFood`
@@ -82,13 +81,13 @@ state.json 每 3 秒含 blocks43 清單與 world 27 查詢結果；核准技能 
 - `getMemoryAnchors`
 - `getThreat`
 
-## World 觀察（state.json schemaVersion 2）
-- 自身：pos/yaw/pitch/velocity/onGround/dimension/biome、hp/food、xp、heldItem、weather、time/phase/day/isNight
-- 背包：inventory、slots 46、equipment、hotbar、freeSlots
-- 環境：nearbyEntities、nearbyBlocks、threat、world 27 查詢結果
-- 任務：goal、queue、recentFailures/Completed、failureBreaker、milestones、advancements、blocks43
-- 事件與評測：recentEvents、metrics、eventBus
+## World observation (state.json schemaVersion 2)
+- Self: pos/yaw/pitch/velocity/onGround/dimension/biome, hp/food, xp, heldItem, weather, time/phase/day/isNight
+- Inventory: inventory, 46 slots, equipment, hotbar, freeSlots
+- Environment: nearbyEntities, nearbyBlocks, threat, 27 world query results
+- Tasks: goal, queue, recentFailures/Completed, failureBreaker, milestones, advancements, blocks43
+- Events and evaluation: recentEvents, metrics, eventBus
 
-## 其他介面檔案（遊戲 VM <MC_HOME>/bot/）
+## Other interface files (game VM <MC_HOME>/bot/)
 - events.json / planner-trigger.json / metrics.json / rules.json / experience.json / planner-notes.md / turn-history.json
-- plan-queue.json / plan-result.json：規劃任務佇列與執行結果
+- plan-queue.json / plan-result.json: planner task queue and execution results

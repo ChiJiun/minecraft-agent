@@ -1,74 +1,63 @@
-# Muse 主線通關打龍 → 全成就挑戰（目標體系）
+# Muse main-line dragon kill → all-advancements challenge (goal system)
 
-**2026-12-14 定案：先通關打龍為重要主線，殺龍後才全成就清掃。**
-終極目標全成就 105 不變，但排序主線優先：鐵→鑽附魔→下界要塞→終界之眼→殺龍。
-支線（農業/村民/建築/紅石/清單/挑戰）只順路或填等待，不專程拖慢主線。
-HUD 顯示「主線通關打龍｜全成就挑戰 Day X｜成就 n/105｜當前目標」。
+**Decided 2026-12-14: beating the game and killing the dragon is the important main line first; all-advancements cleanup only after the dragon dies.**
+The ultimate goal of all 105 advancements is unchanged, but ordering is main-line first: iron → diamond/enchanting → Nether fortress → Eyes of Ender → dragon kill. Side lines (farming/villagers/building/redstone/checklists/challenges) only in passing or filling waits, never dedicated trips that slow the main line.
+The HUD shows "Main-line dragon kill | All-advancements challenge Day X | Advancements n/105 | Current goal" (rendered in Chinese on stream).
 
-## 多線里程碑樹（依前置排序，規劃者依此選任務）
+## Multi-line milestone tree (ordered by prerequisites; the planner picks tasks from this)
 
-### 線 A 生存裝備（story 主幹）
-石工具 → 鐵錠 → 鐵盔甲/盾 → 鐵鎬 → 鑽石盔甲 → 附魔 → 終界之眼 → 入終界
-- 前置：床、食物庫存、火把照明是所有線的底線，保命優先於成就。
+### Line A: Survival gear (story trunk)
+Stone tools → iron ingots → iron armor/shield → iron pickaxe → diamond armor → enchanting → Eyes of Ender → enter the End
+- Prerequisites: bed, food stock, and torch lighting are every line's floor; survival outranks advancements.
 
-### 線 B 建築基地
-庇護所 → 樹屋主屋（樺木森林主題）→ 倉庫/箱子 → 照明圍欄 → 燈塔瞭望塔 → 地圖牆
-- 服務成就：sleep_in_bed、summon_iron_golem、hero_of_the_village（村莊防禦）。
+### Line B: Building and base
+Shelter → treehouse main house (birch-forest theme) → storage/chests → lighting and fencing → lighthouse lookout → map wall
+- Serves advancements: sleep_in_bed, summon_iron_golem, hero_of_the_village (village defense).
 
-### 線 C 農場與農業（husbandry）
-小麥田 plant_seed → 繁殖 breed_an_animal → 馴服 → 釣魚 → 蜂蜜 → 兩兩繁殖/完整目錄/均衡飲食
-- 動物欄、甘蔗/胡蘿蔔/馬鈴薯田先行，食物自給後才擴大。
+### Line C: Farm and agriculture (husbandry)
+Wheat field plant_seed → breeding breed_an_animal → taming → fishing → honey → breed every pair / complete catalogue / balanced diet
+- Animal pen and sugarcane/carrot/potato fields first; expand only after food self-sufficiency.
 
-### 線 D 紅石與自動化
-紅石燈 light_up → 合成器 crafters → 自動農場（鐵/經驗）→ 信標 create_beacon/full_beacon
-- 前置：鐵器、紅石粉供應、基地成形。機關先小後大，可驗證才擴建。
+### Line D: Redstone and automation
+Redstone lamp light_up → crafters → automatic farms (iron/experience) → beacon create_beacon/full_beacon
+- Prerequisites: iron gear, redstone dust supply, a formed base. Mechanisms small first, then big; expand only what is verifiable.
 
-### 線 E 下界（nether）
-傳送門 → 要塞/堡壘 → 烈焰桿/凋零骷髏頭 → 釀造 → 召喚凋零 → 獄髓盔甲 → 探索全生態域
-- 前置：鑽石裝、盾、食物、抗火。死亡成本高，裝備不齊不進。
+### Line E: Nether
+Portal → fortress/bastion → blaze rods/wither skeleton skulls → brewing → summon the Wither → netherite armor → explore all biomes
+- Prerequisites: diamond gear, shield, food, fire resistance. Death is expensive; do not enter under-geared.
 
-### 線 F 終界與打龍（end）
-終界之眼定位 → 入終界 → 殺龍 kill_dragon → 龍蛋/龍息 → 終界城/鞘翅 → 重生龍
-- 前置：附魔鑽石裝、弓箭、緩降、終界珍珠。**打龍是第一主線終點，殺龍後切全成就清掃。**
+### Line F: End and dragon fight
+Eye of Ender location → enter the End → kill_dragon → dragon egg/breath → End city/elytra → respawn the dragon
+- Prerequisites: enchanted diamond gear, bow and arrows, slow falling, ender pearls. **The dragon fight is the first main line's endpoint; after the kill, switch to all-advancements cleanup.**
 
-### 線 G 附魔與村民
-附魔台 → 村民交易 trade → 治癒殭屍村民 → 村莊英雄 → 圖書管理員交易鏈
-- 服務所有線：經驗、附魔書、綠寶石經濟。
+### Line G: Enchanting and villagers
+Enchanting table → villager trade → cure a zombie villager → hero of the village → librarian trade chain
+- Serves every line: experience, enchanted books, emerald economy.
 
-### 線 H 冒險與挑戰（adventure）
-殺怪/射箭/弩 → 圖騰 → 怪物獵人全殺 → 冒險時光全生態域 → 試煉密室/重錘
-- 挑戰型（challenge 框）排在裝備齊全後，不為成就送死。
+### Line H: Adventure and challenges
+Kill mobs/shoot bow/crossbow → totem → monster hunter (kill every mob) → adventurous time (all biomes) → trial chambers/mace
+- Challenge-frame advancements come after full gear; never die for an advancement.
 
-## 成就資料與顯示
+## Advancement data and display
 
-- 資料源：伺服器 `world/advancements/<muse uuid>.json`，bot 每 30 秒讀取，
-  寫入 state.json `advancements`（done/doneCount/total/byTab/recent/next/recipesDone），
-  status.json 同步給直播頁。配方成就（recipes/*）不計入 105，另計 recipesDone。
-- 成就定義（分類/父節點/圖示/框型/中文名描述）在直播頁內嵌，
-  與 bot 的 ADV_IDS 清單一致，改清單兩邊同步。
-- 面板：L 鍵/🏆 按鈕，原版佈局——分類分頁（Minecraft/下界/終界/冒險/農業）、
-  成就樹連線、普通方框/目標圓框/挑戰星框、完成打勾變亮、hover 名稱描述、唯讀。
+- Data source: the server's `world/advancements/<muse uuid>.json`; the bot reads it every 30 seconds and writes state.json `advancements` (done/doneCount/total/byTab/recent/next/recipesDone), synced to status.json for the livestream page. Recipe advancements (recipes/*) do not count toward the 105 and are counted separately as recipesDone.
+- Advancement definitions (category/parent/icon/frame/name and description) are embedded in the livestream page, consistent with the bot's ADV_IDS list; keep both sides in sync when the list changes.
+- Panel: L key / 🏆 button, vanilla layout — category tabs (Minecraft/Nether/End/Adventure/Husbandry), advancement-tree connectors, normal square/goal round/challenge star frames, completed entries checked and lit, hover name/description, read-only.
 
-攻略策略（階段門檻、礦物高度、村民/下界/打龍打法、已套用與待套用）
-見 `references/strategy-guide.md`，規劃者排課程前先讀。
+Guide strategy (stage thresholds, ore heights, villager/Nether/dragon tactics, applied vs pending) is in `references/strategy-guide.md`; the planner reads it before scheduling the curriculum.
 
-## 規劃原則
+## Planning principles
 
-- curriculum 以通關打龍為主線：主線推進評分壓過成就解鎖數，
-  支線只順路/填等待；保命/床/食物/工具缺口永遠插隊。
-- 工程（蓋房/自動化/紅石/農場）排程時註明服務哪個成就，
-  完成以成就解鎖或 log 證據驗證，不以「蓋了」為準。
-- 每個工程拆可驗證小任務，材料先算，連續做完；死了背包全空就不酷。
+- The curriculum's main line is beating the game and killing the dragon: main-line progress scoring outranks advancement unlock counts, side lines only in passing/filling waits; survival/bed/food/tool gaps always jump the queue.
+- When scheduling projects (building/automation/redstone/farming), state which advancement they serve; completion is verified by advancement unlock or log evidence, never by "it was built".
+- Split every project into verifiable small tasks, compute materials first, and finish continuously; dying with a full inventory is not cool.
 
-全成就依賴圖、批次順序、風險成本評分與下一批任務鏈見
-`references/advancement-route.md`，規劃者排課程先讀該檔重排 next 候選。
+The all-advancements dependency graph, batch order, risk/cost scoring, and next task chains are in `references/advancement-route.md`; the planner reads that file first to re-rank next candidates before scheduling the curriculum.
 
-## YouTube 直播：已放棄（2026-12-14 使用者決定）
+## YouTube livestream: abandoned (user decision, 2026-12-14)
 
-- 使用者 2026-12-14 決定放棄 YouTube 直播：無 GPU，軟體渲染無法維持推流穩定。
-- 不再排程推流、不安裝 mc-yt.service、不索取串流金鑰；原 2026-12-14 22:40
-  直播權限確認排程（mc-yt-live-enable）已移除/封存，不會執行。
-- RTMP 原型（yt-push.sh 本地 sink 實測）僅保留為歷史紀錄，不列入待辦/里程碑。
-- 直播主力維持 <viewer-host> 絲滑 viewer（預設）＋真實畫面備選。
-- 除非使用者重新明確要求，任何規劃/審計/空間刷新都不得把 YouTube 推流
-  列為待辦、nextSteps 或「待上線」狀態；任務空間 YT 狀態固定顯示「已放棄」。
+- The user decided on 2026-12-14 to abandon YouTube streaming: no GPU, and software rendering cannot keep the push stream stable.
+- No more stream-push scheduling, no mc-yt.service installation, no stream-key requests; the original 2026-12-14 22:40 livestream-permission check schedule (mc-yt-live-enable) is removed/archived and will not run.
+- The RTMP prototype (yt-push.sh local sink test) is kept as historical record only, not a TODO or milestone.
+- The livestream mainstay remains the smooth <viewer-host> viewer (default) plus the real-view option.
+- Unless the user explicitly asks again, no planning/audit/space refresh may list YouTube streaming as a TODO, nextStep, or "awaiting launch" state; the task-space YT status permanently shows "abandoned" (in Chinese).

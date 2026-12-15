@@ -29,39 +29,39 @@ function buildBrief (input = {}) {
   const risks = []
   const opps = []
 
-  facts.push(`位置 ${fmtPos(s.pos)}${s.dimension && s.dimension !== 'overworld' ? ` (${safe(s.dimension, 20)})` : ''}，血 ${s.hp ?? '?'}/20，飽食 ${s.food ?? '?'}/20${s.biome ? `，${safe(s.biome, 24)}` : ''}`)
-  if (s.isNight) facts.push('現在是夜晚')
-  else if (s.secondsToSpawn != null) facts.push(`離怪物生成約 ${Math.round(s.secondsToSpawn)} 秒`)
+  facts.push(`Position ${fmtPos(s.pos)}${s.dimension && s.dimension !== 'overworld' ? ` (${safe(s.dimension, 20)})` : ''}, hp ${s.hp ?? '?'}/20, food ${s.food ?? '?'}/20${s.biome ? `, ${safe(s.biome, 24)}` : ''}`)
+  if (s.isNight) facts.push('It is night')
+  else if (s.secondsToSpawn != null) facts.push(`Hostile spawning in about ${Math.round(s.secondsToSpawn)}s`)
 
   const t = input.threat
   if (t && t.level !== 'safe') {
-    const top = (t.top || []).slice(0, 3).map(m => `${m.name}@${Math.round(m.d)}${m.reachable ? '' : '(到不了)'}`).join(', ')
-    risks.push(`威脅 ${t.level}：${top}${t.secondsToDeath != null && t.secondsToDeath < 60 ? `，照目前掉血約 ${Math.round(t.secondsToDeath)} 秒會死` : ''}`)
+    const top = (t.top || []).slice(0, 3).map(m => `${m.name}@${Math.round(m.d)}${m.reachable ? '' : '(unreachable)'}`).join(', ')
+    risks.push(`threat ${t.level}: ${top}${t.secondsToDeath != null && t.secondsToDeath < 60 ? `, at current damage rate death in about ${Math.round(t.secondsToDeath)}s` : ''}`)
   }
-  if (s.inWater && s.oxygen != null && s.oxygen < 15) risks.push(`在水裡，氧氣 ${s.oxygen}/20`)
+  if (s.inWater && s.oxygen != null && s.oxygen < 15) risks.push(`In water, oxygen ${s.oxygen}/20`)
   const hz = input.hazardHere
-  if (hz && hz.score >= 4) risks.push(`附近有已知危險：${hz.hits.slice(0, 3).map(h => h.kind).join(', ')}`)
+  if (hz && hz.score >= 4) risks.push(`Known hazards nearby:  ${hz.hits.slice(0, 3).map(h => h.kind).join(', ')}`)
   const f = input.feasibility
-  if (f && f.ok === false) risks.push(`目前任務不划算：${f.reasons.map(r => r.code).join(', ')}，建議 ${f.alternative}`)
+  if (f && f.ok === false) risks.push(`Current task is poor value: ${f.reasons.map(r => r.code).join(', ')}, suggested ${f.alternative}`)
   const r = input.rules
-  if (r && r.blocked) risks.push(`規則 ${r.blocked.id} 擋下：${safe(r.blocked.text, 70)}`)
-  if (r && r.warnings && r.warnings.length) risks.push(`規則提醒：${r.warnings.slice(0, 2).map(w => w.id).join(', ')}`)
+  if (r && r.blocked) risks.push(`Rule ${r.blocked.id} blocks: ${safe(r.blocked.text, 70)}`)
+  if (r && r.warnings && r.warnings.length) risks.push(`Rule warnings: ${r.warnings.slice(0, 2).map(w => w.id).join(', ')}`)
 
   const nb = input.nearby || {}
-  for (const a of (nb.food || []).slice(0, 2)) opps.push(`已知 ${a.species} 約 ${Math.round(a.dist)} 格`)
-  for (const x of (nb.resources || []).slice(0, 3)) opps.push(`已知 ${x.kind} 約 ${Math.round(x.dist)} 格`)
+  for (const a of (nb.food || []).slice(0, 2)) opps.push(`Known ${a.species} about ${Math.round(a.dist)} blocks`)
+  for (const x of (nb.resources || []).slice(0, 3)) opps.push(`Known ${x.kind} about ${Math.round(x.dist)} blocks`)
 
   const lines = []
-  lines.push('# 局勢簡報 (自動產生，只含 bot 自己的感測)')
+  lines.push('# Situation brief (auto-generated, bot sensors only)')
   lines.push(...facts.map(x => `- ${x}`))
-  if (risks.length) { lines.push('風險:'); lines.push(...risks.map(x => `- ${x}`)) }
-  if (opps.length) { lines.push('機會:'); lines.push(...opps.map(x => `- ${x}`)) }
+  if (risks.length) { lines.push('Risks:'); lines.push(...risks.map(x => `- ${x}`)) }
+  if (opps.length) { lines.push('Opportunities:'); lines.push(...opps.map(x => `- ${x}`)) }
 
   const g = input.goals
-  if (g && g.length) lines.push(`目標排序: ${g.slice(0, 4).map(x => `${x.goal}(${x.score})`).join(' > ')}${input.currentGoal ? `，正在做 ${input.currentGoal}` : ''}`)
+  if (g && g.length) lines.push(`Goal ranking: ${g.slice(0, 4).map(x => `${x.goal}(${x.score})`).join(' > ')}${input.currentGoal ? `, currently doing ${input.currentGoal}` : ''}`)
 
   for (const e of (input.experience || []).slice(0, 2)) {
-    if (e && e.n >= 3) lines.push(`經驗: 類似情況下 ${e.task} 成功率 ${Math.round(e.rate * 100)}% (${e.n} 次)${e.advice ? `，建議改用 ${e.advice}` : ''}`)
+    if (e && e.n >= 3) lines.push(`Experience: in similar situations ${e.task} success rate ${Math.round(e.rate * 100)}% (${e.n} runs)${e.advice ? `, consider switching to ${e.advice}` : ''}`)
   }
 
   // Prediction check: did the last plan deliver what it said it would?
@@ -69,18 +69,18 @@ function buildBrief (input = {}) {
   if (lp && lp.expect && input.inventoryCounts) {
     const miss = Object.entries(lp.expect).filter(([k, v]) => (input.inventoryCounts[k] || 0) < v)
     lines.push(miss.length
-      ? `上個計畫 ${safe(lp.task, 30)} 沒達到預期：缺 ${miss.map(([k, v]) => `${k} ${input.inventoryCounts[k] || 0}/${v}`).join(', ')}`
-      : `上個計畫 ${safe(lp.task, 30)} 達成預期`)
+      ? `Last plan ${safe(lp.task, 30)} missed its expectation: short ${miss.map(([k, v]) => `${k} ${input.inventoryCounts[k] || 0}/${v}`).join(', ')}`
+      : `Last plan ${safe(lp.task, 30)} met its expectation`)
   }
 
   // What changed since the previous brief.
   const prev = input.prev
   if (prev) {
     const ch = []
-    if (prev.hp != null && s.hp != null && s.hp - prev.hp <= -4) ch.push(`血少了 ${prev.hp - s.hp}`)
-    if (prev.threatLevel && t && prev.threatLevel !== t.level) ch.push(`威脅 ${prev.threatLevel}→${t.level}`)
-    if (prev.isNight != null && prev.isNight !== !!s.isNight) ch.push(s.isNight ? '入夜了' : '天亮了')
-    if (ch.length) lines.push(`變化: ${ch.join('，')}`)
+    if (prev.hp != null && s.hp != null && s.hp - prev.hp <= -4) ch.push(`hp dropped by ${prev.hp - s.hp}`)
+    if (prev.threatLevel && t && prev.threatLevel !== t.level) ch.push(`threat ${prev.threatLevel}→${t.level}`)
+    if (prev.isNight != null && prev.isNight !== !!s.isNight) ch.push(s.isNight ? 'night fell' : 'dawn broke')
+    if (ch.length) lines.push(`Changes: ${ch.join(', ')}`)
   }
 
   const text = lines.slice(0, 18).join('\n') + '\n'

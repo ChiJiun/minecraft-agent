@@ -1,37 +1,37 @@
-# Minecraft 遊玩學習筆記
+# Minecraft play learning notes
 
-來源整理於 2026-12-13。外部 skill 與記憶可以導入方法與知識，但第三方程式碼要先審查、固定版本，不直接執行來路不明的套件。
+Compiled 2026-12-13. External skills and memory may contribute methods and knowledge, but third-party code is audited and version-pinned first; never run unknown packages directly.
 
-## Voyager 方法
+## The Voyager method
 
-- 自動課程：依目前狀態（背包、裝備、附近方塊與生物、生態域、時間、血量飢餓、位置）與已完成/失敗任務，提出下一個可行且有進展的任務。
-- 技能庫：成功行為存成可重用 JavaScript 函式加自然語言描述，之後檢索組合。技能是學習單位，不是單一按鍵動作。
-- 迭代修正：執行後用環境回饋、錯誤訊息與自我驗證判斷是否真的完成，失敗就修正再試，次數有上限，之後換任務或拆小任務。
-- 落地方式：bot 行為函式標明 requires（前置條件）與 provides（產出），執行後驗證背包/位置/方塊變化，成功才記錄進技能庫與長期記憶。
+- Automatic curriculum: from current state (inventory, gear, nearby blocks and mobs, biome, time, health/hunger, position) and completed/failed tasks, propose the next feasible task that makes progress.
+- Skill library: successful behaviors are stored as reusable JavaScript functions with natural-language descriptions, later retrieved and composed. A skill is the unit of learning, not a single keypress.
+- Iterative correction: after execution, use environment feedback, error messages, and self-verification to judge whether it truly completed; on failure, fix and retry up to a cap, then switch tasks or split into smaller ones.
+- How it lands here: bot behavior functions declare requires (preconditions) and provides (outputs); after execution, verify inventory/position/block changes, and only record successes into the skill library and long-term memory.
 
-## 生存反射層與規劃層分離
+## Survival reflex layer vs planning layer
 
-- 反射層自動處理保命：飢餓低自動進食、敵對生物接近時依武器與血量決定戰鬥或逃跑、夜晚加低血量加無武器時挖洞躲藏。
-- 規劃層負責長期進程：確保背包有食物與武器、工具升級、庇護所、食物經濟。反射層不要跟規劃層搶目標，緊急事件結束後回到原任務。
-- 死亡代價最高：重生背包全空。保命優先於任何採集或建造，貴重物品要存箱，床是重生點與跳過夜晚的關鍵物品。
+- The reflex layer handles survival automatically: eat at low hunger, fight or flee approaching hostiles based on weapon and health, dig in at night with low health and no weapon.
+- The planning layer owns long-term progression: keep food and weapons in the inventory, upgrade tools, shelter, food economy. The reflex layer must not fight the planning layer for goals; after an emergency, return to the original task.
+- Death costs the most: respawn with an empty inventory. Survival outranks any gathering or building; valuables go in chests, and the bed is the key item for respawn point and skipping the night.
 
-## 開局關鍵路徑（1.21.x）
+## Opening critical path (1.21.x)
 
-- 熟練玩家開局約 10 分鐘有床、石工具與食物，30 分鐘鐵鎬與盾，60 分鐘全套鐵裝。先經濟後建築，不要石器時代蓋大建築。
-- 開局順序：砍 4 個原木、做木板、工作台、木棍，只做 1 把木鎬，挖 3 個鵝卵石做石鎬，再挖鵝卵石做石劍、石斧、熔爐。
-- 只做一把木鎬，其餘工具直接石製。不要徒手挖石頭或礦物，沒有掉落又浪費時間。
-- 隨身帶工作台、木棍與鵝卵石，能隨時補做石工具。熔爐數量與燃料順序影響冶煉速度，燃料優先煤炭、木炭、木板，不要燒原木。
-- 床是最有價值的早期物品：跳過夜晚、設定重生點。夜晚死亡占早期死亡大宗，要有明確夜晚政策。
-- 移動預設走路不要全程疾跑，疾跑耗飢餓。食物經濟靠釣魚、農耕與畜牧規劃，不要在動物稀少生態域盲目打獵。
-- 礦物高度用 1.18 之後的新規則，鑽石最佳約 y -59，不要用舊攻略數字。
+- A practiced player has a bed, stone tools, and food in about 10 minutes, an iron pickaxe and shield in 30, and full iron armor in 60. Economy before building; no grand structures in the stone age.
+- Opening order: chop 4 logs, make planks, crafting table, sticks, only 1 wooden pickaxe, mine 3 cobblestone for a stone pickaxe, then mine cobblestone for a stone sword, stone axe, and furnace.
+- Make only one wooden pickaxe; the rest of the tools go straight to stone. Never mine stone or ores by hand — no drops and wasted time.
+- Carry a crafting table, sticks, and cobblestone to remake stone tools anytime. Furnace count and fuel order affect smelting speed; fuel priority is coal, charcoal, planks — never burn logs.
+- The bed is the most valuable early item: skip the night, set the respawn point. Night deaths dominate early deaths, so the night policy must be explicit.
+- Default movement is walking, not sprinting everywhere; sprinting burns hunger. The food economy relies on planned fishing, farming, and livestock — do not hunt blindly in animal-poor biomes.
+- Ore heights follow the post-1.18 rules; diamonds are best around y -59. Do not use old-guide numbers.
 
-## 操作連貫性規則
+## Operational coherence rules
 
-- 同一時間只有一個主任務。任務要做完、明確失敗或遇到緊急事件才切換，不要每幾秒換目標。
-- 目標切換要有遲滯：新目標明顯更重要或更接近才換，避免在兩個目標之間來回。
-- 動作順序固定：看向目標、移動到可互動距離、裝備正確工具、執行動作、驗證結果、撿拾掉落物。不要邊走邊亂轉頭或未到距離就挖掘。
-- 採集整棵樹或一簇礦要連續做完，不要挖一格就跑去做別的事。合成鏈一次走完：補材料、放工作台、合成、核對背包。
-- 探索要有目的與範圍，記錄去過的位置與基地座標。探索完成要以實際移動與新資訊為準，不能原地宣布完成。
-- 夜晚在庇護所等待時保持安靜警戒，不要反覆進出或切換目標。敵對生物在掩體外且無法進入時，不要放棄庇護所逃跑。
-- 長期記憶記錄基地位置、床與箱子位置、已完成/失敗任務、技能庫函式與驗證條件。重啟後先讀記憶恢復上下文，不要從零亂猜。
-- log 記錄每次目標切換的原因，讓不連貫可以被檢查與修正。
+- Only one main task at a time. Switch only when the task is done, clearly failed, or an emergency hits — not every few seconds.
+- Goal switches need hysteresis: switch only when the new goal is clearly more important or closer, avoiding oscillation between two goals.
+- Fixed action order: look at the target, move into interaction range, equip the right tool, execute, verify the result, pick up drops. Do not spin the head while walking or mine from out of range.
+- Finish a whole tree or an ore cluster continuously; do not mine one block and run off. Run crafting chains in one pass: gather materials, place the table, craft, check the inventory.
+- Exploration needs a purpose and a range, and records visited places and base coordinates. Exploration completion is judged by actual movement and new information, never declared while standing still.
+- Waiting out the night in shelter: stay quiet and alert; do not repeatedly go in and out or switch goals. If hostiles are outside the cover and cannot get in, do not abandon the shelter to flee.
+- Long-term memory records base location, bed and chest locations, completed/failed tasks, skill-library functions, and verification conditions. After restart, read memory to restore context instead of guessing from zero.
+- Log the reason for every goal switch so incoherence can be inspected and fixed.

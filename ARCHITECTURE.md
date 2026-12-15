@@ -1,131 +1,109 @@
 # Architecture
 
-minecraft-agent 以 Mindcraft 為主體：Mindcraft 的 Agent、ActionManager、modes、SelfPrompter、MemoryBank、commands、skills 即時運行 bot（底層 Mineflayer）；Muse 經 provider 檔案佇列回答非即時規劃（planner/reviewer/critic 皆 Muse）。自建生存優點（食物/夜間/任務承諾/副手/彈幕等）整合進 Mindcraft 原生架構（intent 仲裁、modes、commands），不是外掛一層平行控制迴圈。
+minecraft-agent is built on Mindcraft: Mindcraft's Agent, ActionManager, modes, SelfPrompter, MemoryBank, commands, and skills run the bot in real time (Mineflayer underneath), while Muse answers non-real-time planning requests (planner/reviewer/critic, all Muse) through a provider file queue. The self-built survival strengths (food, night behavior, task commitment, offhand use, danmaku, etc.) are integrated into Mindcraft's native architecture (intent arbitration, modes, commands) rather than bolted on as a parallel control loop.
 
 ```mermaid
 flowchart LR
-    subgraph L1["Muse planner (provider 佇列)"]
-        A[目標樹 / 里程碑]
-        B[失敗歸因 DEPS-style]
-        C[經驗檢索 JARVIS-style]
+    subgraph L1["Muse planner (provider queue)"]
+        A[Goal tree / milestones]
+        B[Failure attribution, DEPS-style]
+        C[Experience retrieval, JARVIS-style]
     end
-    subgraph L2["Mindcraft 主體 (Node.js)"]
+    subgraph L2["Mindcraft core (Node.js)"]
         D[mainLoop]
-        E[任務佇列]
-        F[runSkill 承諾+驗證+熔斷]
-        G[modes 反射]
+        E[Task queues]
+        F[runSkill: commitment + verification + circuit breaker]
+        G[modes reflexes]
         H[(memory.json)]
     end
-    subgraph L3["Mineflayer (Mindcraft 之下)"]
-        I[技能原語 Voyager-style]
-        J[modes Mindcraft-style]
-        K[插件: pathfinder/collectblock/pvp/...]
+    subgraph L3["Mineflayer (under Mindcraft)"]
+        I[Skill primitives, Voyager-style]
+        J[modes, Mindcraft-style]
+        K[Plugins: pathfinder/collectblock/pvp/...]
     end
     A --> E
     B --> E
     H --> C --> A
     D --> E --> F --> I --> K
-    G -.搶占.-> F
-    J -.自動反射.-> K
+    G -.preempts.-> F
+    J -.auto-reflex.-> K
     F --> H
 ```
 
-## 1. Muse planner（非即時）
+## 1. Muse planner (non-real-time)
 
-- **目標樹**：主線是通關（木 → 石 → 鐵 → 鑽石 → 地獄 → 終界），之後是全部進度。里程碑以「前置條件 → 產出」表達，靈感來自 Plan4MC 的 skill dependency graph：能用圖搜尋解決的依賴就不詢問 Muse，省 token 也更穩定。
-- **失敗歸因**：任務失敗時先分類（缺前置、目標不存在、路徑失敗、反射中斷、政策延後、部分進度），再決定重試、換策略或排前置任務——DEPS 的 Describe → Explain → Plan → Select 迴圈的 clean-room 實作。
-- **經驗記憶**：成功與失敗的（場景摘要＋計畫＋結果）存成可檢索紀錄，規劃時引用相關經驗——JARVIS-1 memory-augmented planning 的 clean-room 實作；GITM 的三層分解（Decomposer → Planner → Interface）與 text memory 同樣只借鑑概念。
-- **觀眾留言**：留言先經審核（回覆與採納分離：回覆不代表採納），採納的建議只對應到白名單任務 id 進入佇列，永遠不直接執行任意指令或程式碼。
+- **Goal tree**: the main line is beating the game (wood → stone → iron → diamond → Nether → End), then all advancements. Milestones are expressed as "preconditions → outputs", inspired by Plan4MC's skill dependency graph: dependencies that graph search can resolve are never asked of Muse, saving tokens and improving stability.
+- **Failure attribution**: a failed task is classified first (missing precondition, target absent, path failure, reflex interruption, policy deferral, partial progress), then retried, re-strategized, or given prerequisite tasks — a clean-room implementation of the DEPS Describe → Explain → Plan → Select loop.
+- **Experience memory**: successes and failures (scene summary + plan + outcome) are stored as retrievable records and cited during planning — a clean-room implementation of JARVIS-1 memory-augmented planning. GITM's three-layer decomposition (Decomposer → Planner → Interface) and text memory are likewise borrowed as concepts only.
+- **Viewer comments**: comments are reviewed first (replying and adopting are separate: a reply does not mean adoption). Adopted suggestions map only to allowlisted task ids entering the queue; arbitrary commands or code are never executed directly. Replies to viewer comments follow the comment's language — Chinese comments get Chinese replies (see the danmaku docs, DANMAKU_LANG_V1).
 
-## 2. Mindcraft 主體（即時）
+## 2. Mindcraft core (real time)
 
 ### mainLoop
 
-唯一的主任務派發者，優先序大致為：
+The single dispatcher of main tasks, roughly in this priority order:
 
-1. 反射檢查（水中逃生、戰鬥、進食）——保命優先
-2. 中斷任務恢復（pendingResume）
-3. Muse planner 計畫佇列與觀眾採納佇列
-4. 夜間政策（回基地、睡覺、夜間室內工作）
-5. 自主里程碑分支（依背包與進度推導下一步）
+1. Reflex checks (escape water, combat, eating) — survival first
+2. Resuming interrupted tasks (pendingResume)
+3. Muse planner queue and adopted viewer-suggestion queue
+4. Night policy (return to base, sleep, indoor night work)
+5. Autonomous milestone branches (next step derived from inventory and progress)
 
-### 任務佇列
+### Task queues
 
-| 佇列 | 性質 |
+| Queue | Nature |
 |---|---|
-| 預覽佇列（planQueue） | 依狀態同步推導未來數步，僅供顯示；承諾中的任務釘在首位 |
-| 規劃佇列 | Muse planner 寫入的任務序列，執行前逐項做 preflight 重驗（前置條件、距離、風險） |
-| 採納佇列 | 觀眾建議經審核後對應的白名單任務，去重且限量 |
-| 延後清單 | 夜間或政策因素延後的任務，條件滿足後恢復 |
+| Preview queue (planQueue) | Next few steps derived synchronously from state, display only; the committed task is pinned first |
+| Planner queue | Task sequence written by the Muse planner; each item is re-validated with preflight (preconditions, distance, risk) before running |
+| Adopted queue | Allowlisted tasks mapped from reviewed viewer suggestions, deduplicated and capped |
+| Deferred list | Tasks deferred by night or policy, resumed once conditions are met |
 
-### runSkill：任務承諾與驗證
+### runSkill: task commitment and verification
 
-每個任務都經過同一個邊界：
+Every task passes through the same boundary:
 
-- **承諾（commitment）**：記錄任務 id、開始時間、最小執行時間、嘗試次數與開始時背包快照；一般任務與觀眾建議不得覆蓋承諾中的任務，只能排隊或等中斷後恢復。
-- **驗證（verification）**：以背包增量（delta）與遊戲狀態判定成功，不接受「函式回傳 true」就當成功；瞬間完成且無位移／背包變化視為假成功。
-- **熔斷（circuit breaker）**：連續失敗進入冷卻並改走備案，避免在同一個失敗點無限重試。
-- **Checkpoint**：中斷（反射、死亡、政策延後）時保存位置、血量、背包快照與失敗分類；恢復前做 preflight，情境已失效（如死亡掉裝）就不盲目重跑。
-- **失敗分類**：`missing_precondition`、`transient_target_missing`、`transient_path_or_target_moved`、`interrupted_reflex`、`policy_deferred`、`partial_progress`、`unsafe_context`、`failed_retryable`。政策延後與反射中斷不消耗重試次數。
+- **Commitment**: records task id, start time, minimum run time, attempt count, and an inventory snapshot at start. Ordinary tasks and viewer suggestions may not overwrite a committed task; they queue or wait for an interruption and resume.
+- **Verification**: success is judged by inventory delta and game state, never by "the function returned true". Instant completion with no movement or inventory change counts as a false success.
+- **Circuit breaker**: repeated failures enter cooldown and switch to a fallback, avoiding infinite retries at the same failure point.
+- **Checkpoint**: on interruption (reflex, death, policy deferral), save position, health, inventory snapshot, and failure class. Preflight before resuming; if the situation is no longer valid (e.g. gear lost on death), do not blindly rerun.
+- **Failure classes**: `missing_precondition`, `transient_target_missing`, `transient_path_or_target_moved`, `interrupted_reflex`, `policy_deferred`, `partial_progress`, `unsafe_context`, `failed_retryable`. Policy deferrals and reflex interruptions do not consume retry attempts.
 
-### modes 反射
+### modes reflexes
 
-並行監聽事件並搶占主任務：受傷／低血／敵對生物接近（戰鬥或逃跑）、溺水（逃出水面）、防繞圈 watchdog（長時間無淨位移就換策略）、死亡（世代計數使進行中任務失效）。中斷靠旗標輪詢加清除 pathfinder 目標實現；主任務被中斷後由 checkpoint 恢復，不遺失進度。
+Listen to events in parallel and preempt the main task: damage / low health / nearby hostiles (fight or flee), drowning (escape to the surface), an anti-loop watchdog (no net displacement for a long time means switch strategy), and death (a generation counter invalidates in-flight tasks). Interruption works via flag polling plus clearing the pathfinder goal; the main task then resumes from its checkpoint without losing progress.
 
-### 記憶
+### Memory
 
-`memory.json` 保存基地／床／箱子位置、里程碑旗標、任務成敗紀錄、熔斷狀態與待恢復承諾；原子寫入（tmp + rename）並保留備份。狀態快照另外輸出供直播畫面與 planner 讀取。記憶檔含世界座標等個人遊玩資料，**不進公開 repo**（見 `.gitignore`）。
+`memory.json` stores base/bed/chest locations, milestone flags, task success/failure records, circuit-breaker state, and pending commitments; writes are atomic (tmp + rename) with a backup kept. A state snapshot is exported separately for the livestream view and the planner. The memory file contains personal play data such as world coordinates and **does not go into the public repo** (see `.gitignore`).
 
-## 3. Mineflayer（Mindcraft 之下）
+## 3. Mineflayer (under Mindcraft)
 
-- **技能原語**：`goto`、`digBlock`、`craft`、`placeAt`、`equipBest`、`collectDrops` 等基礎原語，向上組成約數十個技能（採木、挖石、狩獵、烹飪、挖礦、農場、基地建造、探索……）。原語設計參考 Voyager control primitives（MIT）。
-- **Modes**：Mindcraft 原生自動反射模式（self-preservation、unstuck、item-collecting 等），自建生存規則也譯入 modes/intent。
-- **插件載入順序**：pathfinder 先載入 → pvp / collectblock（collectblock 會自行補載 pathfinder 與 tool）→ tool、armor-manager、hawkeye。版本全部 pin 死（見 `package.json`），舊插件在新版 mineflayer 出問題時能歸因。
-- **進食**：自行實作，不使用 `mineflayer-auto-eat`（其傳遞依賴含 GPL-3.0，見 THIRD_PARTY_NOTICES.md）。
-- **直播畫面**：prismarine-viewer 提供第一／第三人稱可切換畫面，加上 HUD（血量、飢餓、背包、目前目標與任務佇列）。
+- **Skill primitives**: `goto`, `digBlock`, `craft`, `placeAt`, `equipBest`, `collectDrops`, and similar basics compose into a few dozen skills (chop wood, mine stone, hunt, cook, mine ores, farm, build a base, explore, ...). Primitive design follows Voyager control primitives (MIT).
+- **Modes**: Mindcraft's native auto-reflex modes (self-preservation, unstuck, item-collecting, etc.); self-built survival rules are also translated into modes/intent.
+- **Plugin load order**: pathfinder first → pvp / collectblock (collectblock loads pathfinder and tool itself) → tool, armor-manager, hawkeye. All versions are pinned (see `package.json`) so problems with old plugins on newer mineflayer can be attributed.
+- **Eating**: implemented in-house; `mineflayer-auto-eat` is not used (its transitive dependencies include GPL-3.0; see THIRD_PARTY_NOTICES.md).
+- **Livestream view**: prismarine-viewer provides a switchable first-/third-person view plus a HUD (health, hunger, inventory, current goal, and task queue).
 
-## 4. 資料流與邊界
+## 4. Data flow and boundaries
 
-- Muse planner 與 Mindcraft 主體以檔案佇列（JSON）溝通：planner 寫計畫、主體寫狀態快照與事件紀錄；任一邊重啟不影響另一邊。
-- 所有外部輸入（觀眾留言、planner 輸出）都視為不可信：任務 id 必須在白名單內、參數做型別與範圍檢查。
-- 憑證只經環境變數或本機登入快取進入程序，不寫入 log、狀態快照或直播畫面。
+- The Muse planner and the Mindcraft core communicate through a file queue (JSON): the planner writes plans; the core writes state snapshots and event records. Either side can restart without affecting the other.
+- All external input (viewer comments, planner output) is untrusted: task ids must be allowlisted, and parameters are type- and range-checked.
+- Credentials enter the process only via environment variables or a local login cache, and are never written to logs, state snapshots, or the livestream view.
 
-## Mindcraft 為主體
+## Mindcraft as the core
 
-主體為 vendored Mindcraft（MIT，`src/mindcraft/`）；Muse 是唯一模型
-（檔案佇列 provider，無外部 API）。自建優點（直播/HUD/副手/彈幕佇列/
-食物夜間/任務承諾）整合進 Mindcraft 原生 intent 仲裁、modes 與 commands，
-經單一執行槽派發，不另起平行控制迴圈。覆蓋清單：docs/coverage-checklist.md。
+The core is vendored Mindcraft (MIT, `src/mindcraft/`); Muse is the only model (file-queue provider, no external API). Self-built strengths (livestream/HUD/offhand/danmaku queue/food and night behavior/task commitment) are integrated into Mindcraft's native intent arbitration, modes, and commands, dispatched through a single execution slot, with no parallel control loop. Coverage list: docs/coverage-checklist.md.
 
-## VM 常駐 + Muse 只接 LLM（2026-12-14）
+## Resident on the VM + Muse only serves the LLM (2026-12-14)
 
-全部常駐流程跑遊戲 VM：`mc-harness`（彈幕 FIFO/注入防護/採納/planner
-觸發/回覆發送）、Mindcraft 原生 ActionManager 單一 dispatch 佇列
-（承諾/checkpoint/brain log/audit/lag）、surv modes（食物/夜間/副手）、
-MemoryBank 生存記憶、agent.update native flows（viewer/HUD/佇列消費）。
-Muse 主機只透過 LLM 檔案佇列回答 planner/reviewer/critic/newAction。
-詳見 docs/vm-harness.md。
+All resident processes run on the game VM: `mc-harness` (danmaku FIFO / prompt-injection defense / adoption / planner triggering / reply sending), Mindcraft's native ActionManager single dispatch queue (commitment/checkpoint/brain log/audit/lag), surv modes (food/night/offhand), MemoryBank survival memory, and agent.update native flows (viewer/HUD/queue consumption). The Muse host only answers planner/reviewer/critic/newAction through the LLM file queue. See docs/vm-harness.md.
 
-## EXEC_SINGLE_V3 卡死修復（2026-12-14）
+## EXEC_SINGLE_V3 freeze fix (2026-12-14)
 
-三次 Mindcraft 卡死根因：reflex 繞過序列佇列平行執行、mode await
-長技能堵住 agent.update、autopilot 與 mode 平行跑技能、同步 publish/
-snapshot 阻塞。修復：ActionManager 與 bot runtime 共用單一執行槽
-（AsyncLocalStorage 巢狀內聯、reflex 只插隊不平行、dedupe reservation、
-佇列上限）、mode fire-and-forget、heartbeat 2 秒 + publish 10 秒、
-snapshot 非同步原子寫、scan/look 節流讓步。外部 watchdog
-（scripts/mindcraft-watchdog.sh + systemd timer）heartbeat 逾 60 秒
-先 SIGUSR2 診斷報告再重啟，30 分鐘內第二次卡死回滾 mc-bot；
-mc-mindcraft CPUQuota 150%、MemoryMax 1G。壓力測試
-tests/test-exec-single.mjs 驗證 maxConcurrent=1 與 event-loop lag。
+Root causes of three Mindcraft freezes: reflexes bypassing the serial queue and running in parallel, modes awaiting long skills and blocking agent.update, autopilot and modes running skills in parallel, and synchronous publish/snapshot blocking. Fixes: ActionManager and the bot runtime share a single execution slot (AsyncLocalStorage nested inlining, reflexes jump the queue but never run in parallel, dedupe reservation, queue cap), fire-and-forget modes, 2-second heartbeat + 10-second publish, asynchronous atomic snapshot writes, and throttled scan/look with yielding. An external watchdog (scripts/mindcraft-watchdog.sh + systemd timer) sends SIGUSR2 for a diagnostic report then restarts if the heartbeat is stale over 60 seconds, and rolls back to mc-bot on a second freeze within 30 minutes; mc-mindcraft has CPUQuota 150% and MemoryMax 1G. Stress test tests/test-exec-single.mjs verifies maxConcurrent=1 and event-loop lag.
 
-## 現況（2026-12-15）
+## Current state (2026-12-15)
 
-- **線上 executor 是 Mindcraft 整合版**（2026-12-15 切回為主體）：INTENT 單一執行槽下跨夜運行未再凍結，架構故障才回滾自建版；生存推進（食物/基地/鐵裝）仍在持續審計修復。
-- **食物危機未解**：熟食儲備曾長期 0（隨身目標 8 + 箱子 16），collectFood 成功率低；
-  這是主線推進的瓶頸，修復方向是就近獵食/釣魚/烹煮閉環 + 增量驗證，不要長距離遠征找食物。
-- **直播 loading**：誠實 loading（地形 mesh 真就緒才消失、平行 preload、背包圖示名稱 fallback）
-  加上 LOADING_CACHE_V1（`blocksStates/<版本>.json` immutable 長快取、worker.js SWR、
-  sw.js v2 cache-first 重資產、front.js gzip 預壓 + ETag）。冷載入仍受 worker.js
-  （約 63MB、含多版本資料，壓縮後約 1.8MB）與 blocksStates（12MB JSON）解析成本限制；
-  若經 Cloudflare，`.json` 預設不進 CDN 快取，需另設 Cache Rule 才會 HIT（需站長授權）。
+- **The live executor is the Mindcraft-integrated build** (switched back as the core on 2026-12-15): it ran across the night under the INTENT single execution slot without freezing again; rollback to the self-built build happens only for architecture faults. Survival progress (food/base/iron gear) is still under continuous audit and repair.
+- **The food crisis is unresolved**: cooked-food reserves sat at 0 for a long time (target 8 carried + 16 in chest) and collectFood has a low success rate. This is the bottleneck for main-line progress; the fix direction is a nearby hunt/fish/cook loop with delta verification, not long expeditions for food.
+- **Livestream loading**: honest loading (the indicator disappears only when terrain meshes are truly ready, parallel preload, inventory icon name fallback) plus LOADING_CACHE_V1 (`blocksStates/<version>.json` immutable long cache, worker.js SWR, sw.js v2 cache-first for heavy assets, front.js gzip pre-compression + ETag). Cold load is still bound by parsing worker.js (about 63MB including multi-version data, about 1.8MB compressed) and blocksStates (12MB JSON); behind Cloudflare, `.json` does not enter the CDN cache by default and needs a Cache Rule to HIT (requires site-owner authorization).

@@ -1,23 +1,17 @@
-# 運作層：審計、腦日誌、任務空間
+# Operations layer: audit, brain log, task space
 
-這些是 Muse 主機側流程（不在遊戲 VM bot 內），與 Mindcraft 主體並存：
+These are Muse-host-side flows (not inside the game-VM bot), coexisting with the Mindcraft core:
 
-## 主動審計
-- 每 30 分鐘巡檢：直播截圖/錄影（第一/三人稱、HUD、背包、手機）、bot log
-  重複失敗/死亡/停頓/目標亂跳、連線與重啟次數、里程碑。
-- 發現問題分級（P0/P1/P2），能修就修：靜態檔不重啟、bot 修復走
-  `scripts/deploy-guard.sh` 互斥部署、備份、語法檢查、直播 200 與畫面驗證。
-- 連續多輪新問題明顯減少才建議降低頻率，由使用者決定。
+## Proactive audit
+- Patrol every 30 minutes: livestream screenshots/recordings (first/third person, HUD, inventory, mobile), bot logs for repeated failures/deaths/stalls/goal thrashing, connection and restart counts, milestones.
+- Grade problems (P0/P1/P2) and fix what can be fixed: static files without restart; bot fixes through `scripts/deploy-guard.sh` with mutex deployment, backup, syntax check, livestream 200, and visual verification.
+- Suggest lowering the frequency only after several consecutive rounds with clearly fewer new problems; the user decides.
 
-## 腦日誌
-- Muse planner 分 light（任務邊界/佇列低水位，約 60–180 秒）與 full
-  （死亡/低血/里程碑/連續失敗）兩級；hook 每 5 秒檢查 state.json 觸發。
-- 記錄每輪觸發原因、hp/food/成就/死亡、決策佇列、結果與間隔，
-  顯示於任務空間；成功率低自動提高頻率，穩定則降低。
+## Brain log
+- The Muse planner has two tiers: light (task boundaries / low queue watermark, about every 60–180 seconds) and full (death/low health/milestone/repeated failures); a hook checks state.json every 5 seconds to trigger.
+- Each round records the trigger reason, hp/food/advancements/deaths, decision queue, outcome, and interval, shown in the task space; low success rates raise the frequency automatically, stability lowers it.
 
-## 任務空間
-- 顯示直播狀態、主線階段、成就/死亡、審計趨勢、架構比較、腦日誌，
-  以及觀眾留言原文（僅遮蔽憑證/高度敏感個資）與採納/沉澱判定。
-- 內部計票/採納狀態只在任務空間，不顯示於直播。
-- 採納建議經白名單轉成 adopted-queue.json，複雜建議送 planner；
-  回覆與採納分離，留言永遠不能直接執行程式碼。
+## Task space
+- Shows livestream status, main-line stage, advancements/deaths, audit trends, architecture comparison, brain log, and raw viewer comments (masking only credentials/highly sensitive personal data) with adoption/settlement judgments.
+- Internal vote counts/adoption status live only in the task space, never on the livestream.
+- Adopted suggestions become adopted-queue.json through the allowlist; complex suggestions go to the planner. Replying and adopting are separate, and comments can never execute code directly. Replies to viewer comments follow each comment's language; Chinese comments get Chinese replies.

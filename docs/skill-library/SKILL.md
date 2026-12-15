@@ -1,99 +1,99 @@
 # Minecraft Play and Livestream
 
-## 環境與邊界
+## Environment and boundaries
 
-- 遊戲跑在 遊戲 VM VM（Ubuntu 22.04 ARM64，4 核 24 GB），伺服器是 Paper 1.21.4，路徑 `<MC_HOME>/server`，只聽 127.0.0.1:25565，離線模式，版本固定 1.21.4，不要升級。
+- The game runs on the game VM (Ubuntu 22.04 ARM64, 4 cores, 24 GB). The server is Paper 1.21.4 at `<MC_HOME>/server`, listening only on 127.0.0.1:25565, offline mode, version pinned at 1.21.4 — do not upgrade.
 
-- bot 在 `<MC_HOME>/bot/bot.js`，用 mineflayer 4.39.1、mineflayer-pathfinder、prismarine-viewer 1.33.0，username 是 muse，不要改名，改名會變成新玩家並失去背包與位置。
+- The bot is at `<MC_HOME>/bot/bot.js`, using mineflayer 4.39.1, mineflayer-pathfinder, and prismarine-viewer 1.33.0. Its username is muse; do not rename it — a rename creates a new player and loses inventory and position.
 
-- Node 22 在 `/opt/node/bin`，用這個，不要另外安裝全域 Node。插件只裝在 `<MC_HOME>/bot` 內並固定版本，先確認與 1.21.4 相容。
+- Node 22 is in `/opt/node/bin`; use it and do not install a global Node. Plugins install only inside `<MC_HOME>/bot` at pinned versions; confirm 1.21.4 compatibility first.
 
-- 直播是 prismarine-viewer，port 固定 3007，公開網址 https://<viewer-host> ，改 port 直播就斷。預設第一人稱，視角可切換，流暢優先於延遲。
+- The livestream is prismarine-viewer on fixed port 3007, public URL https://<viewer-host> ; changing the port breaks the stream. First person by default, switchable view, smoothness over latency.
 
-- 遊戲 VM 若與其他服務共用主機，只操作 Minecraft 目錄與服務，不讀取、不修改、不重啟其他服務、防火牆、SSH 或其他使用者目錄。
+- If the game VM is shared with other services, operate only on the Minecraft directory and services; do not read, modify, or restart other services, the firewall, SSH, or other users' directories.
 
-- 需要新的對外網址或 port，先問使用者，不要自己改 Cloudflare 或防火牆。只動 `<MC_HOME>` 和 mc-bot、mc-server 兩個服務。
+- A new public URL or port needs the user's approval first; do not change Cloudflare or the firewall yourself. Touch only `<MC_HOME>` and the mc-bot and mc-server services.
 
-## 連線與部署
+## Connection and deployment
 
-- Muse 的 VM 原始 TCP 對外被擋，直接 SSH 到公開 IP 連不上。先確認 Tailscale 已連線，再用 ProxyCommand 經 Tailscale tunnel 連 遊戲 VM。
+- Raw outbound TCP from Muse's VM is blocked, so direct SSH to a public IP does not connect. Confirm Tailscale is connected, then use ProxyCommand through the Tailscale tunnel to reach the game VM.
 
-- SSH 連線使用環境變數 placeholder（見 docs/deployment-ssh.md），不要把真實主機、key 路徑或 proxy 內容寫進 repo。
+- SSH connections use environment-variable placeholders (see docs/deployment-ssh.md); never write real hosts, key paths, or proxy contents into the repo.
 
-- 改 bot.js 前先備份，原始隨機走動範本備份是 `bot.js.bak-20261213`，保留它。寫入前用 `/opt/node/bin/node --check` 驗證語法。
+- Back up bot.js before editing it; the original random-walk template backup is `bot.js.bak-20261213` — keep it. Validate syntax with `/opt/node/bin/node --check` before writing.
 
-- **修好就部署（2026-12-13 使用者明確指示，取代先前 30 分鐘冷卻）**：
-  - 每次東西有修就部署，不要累積等待冷卻。使用者接受重啟時直播短暫中斷約 30 秒。
-  - 靜態檔（viewer 的 index.html/index.js bundle 等）只上傳檔案、**不重啟 mc-bot**，用 cache-bust 驗證即可。
-  - bot.js 修改驗證通過（node --check、備份）後立即部署重啟；仍避免多個 agent 同時部署，用 deploy-guard 互斥鎖協調，部署前確認 bot 非戰鬥/非低血危險時刻。
-  - 部署一律走 `<workspace>/minecraft/deploy-guard.sh`，不要手打 restart。
-  - 真的部署後等 log 出現進入世界與 viewer port 3007，再確認 https://<viewer-host> 回 200，才算完成；並在報告註明本次重啟次數與理由。
+- **Deploy as soon as fixed (explicit user instruction, 2026-12-13, replacing the earlier 30-minute cooldown)**:
+  - Deploy every fix; do not accumulate changes waiting out a cooldown. The user accepts a roughly 30-second livestream interruption on restart.
+  - Static files (viewer index.html/index.js bundle, etc.) are uploaded only, **without restarting mc-bot**; verify with cache-busting.
+  - Once a bot.js change passes validation (node --check, backup), deploy and restart immediately. Still avoid simultaneous deployments by multiple agents: coordinate with the deploy-guard mutex, and confirm the bot is not in combat or in low-health danger before deploying.
+  - Deployment always goes through `<workspace>/minecraft/deploy-guard.sh`; never restart by hand.
+  - After a real deployment, wait for the log to show world entry and viewer port 3007, then confirm https://<viewer-host> returns 200 before calling it done; note the restart count and reason in the report.
 
-- 看狀態用 `journalctl -u mc-bot -n 50 --no-pager` 與 `systemctl is-active mc-bot mc-server`。bot log 應定期輸出座標、血量、飢餓、遊戲時間、目前目標與背包摘要，判斷進度以 log 證據為準，不要捏造。
+- Check status with `journalctl -u mc-bot -n 50 --no-pager` and `systemctl is-active mc-bot mc-server`. The bot log should periodically output coordinates, health, hunger, game time, current goal, and an inventory summary; judge progress by log evidence, never fabricate.
 
-## 生存遊玩
+## Survival play
 
-- bot 要長期自主運作，不是一次性 session。行為迴圈依進程推進，採集木頭與基礎材料、合成木板木棍工作台與木製工具、找食物、建庇護所、工具升級、探索與挖礦。
+- The bot runs autonomously long-term, not as a one-off session. The behavior loop advances through progression: gather wood and basic materials, craft planks/sticks/crafting table/wooden tools, find food, build shelter, upgrade tools, explore, and mine.
 
-- 保命優先。天黑前要有庇護或挖洞躲藏，血量低避戰，飢餓低先找食物。不要用 creative 或作弊指令改進度。
+- Survival first. Have shelter or dig in before dark, avoid combat at low health, find food first at low hunger. Never use creative mode or cheat commands to change progress.
 
-- 每個行為都要有逾時與錯誤處理。卡住就重試或換目標，死亡重生後繼續，斷線交給 systemd 重啟。避免無意義原地打轉與重複失敗同一個目標。
+- Every behavior needs a timeout and error handling. If stuck, retry or switch goals; after death and respawn, keep going; disconnects are handled by systemd restart. Avoid meaningless spinning in place and repeatedly failing the same goal.
 
-- 採集時走到目標方塊旁、看著方塊再挖掘，挖掘後確認掉落物進背包。合成後確認背包物品變化，失敗就記錄原因並換路徑。
+- When gathering, walk beside the target block, look at it, then mine; after mining, confirm the drops entered the inventory. After crafting, confirm the inventory change; on failure, record the reason and take another path.
 
-- 用 Voyager 的技能庫方法累積能力。把驗證成功的行為整理成可重用函式，記錄前置條件與驗證方式，更新到這個 skill 或 bot 的行為模組，而不是安裝來路不明的第三方 skill 或 MCP。
+- Accumulate capability with Voyager's skill-library method: turn verified behaviors into reusable functions, record preconditions and verification, and update this skill or the bot's behavior modules — rather than installing unknown third-party skills or MCPs.
 
-- 外部 Minecraft MCP 與 skill 幾乎都是 Mineflayer 包裝，核心與現有 stack 相同。若要採用，先審原始碼、固定版本、評估依賴，不要直接執行 npx latest。研究筆記在 `<workspace>/minecraft/research-skill-mcp.md`。
+- External Minecraft MCPs and skills are almost all Mineflayer wrappers with the same core as the current stack. To adopt one, audit the source, pin the version, and assess dependencies first; never run npx latest directly. Research notes: `<workspace>/minecraft/research-skill-mcp.md`.
 
-- 可評估的成熟插件有 mineflayer-collectblock、mineflayer-tool、mineflayer-auto-eat、mineflayer-armor-manager、mineflayer-pvp。加插件前先確認版本相容與必要性，一次加一個並驗證。
+- Mature plugins worth evaluating: mineflayer-collectblock, mineflayer-tool, mineflayer-auto-eat, mineflayer-armor-manager, mineflayer-pvp. Before adding a plugin, confirm version compatibility and necessity; add one at a time and verify.
 
-## 直播視角與流暢度
+## Livestream view and smoothness
 
-- 第一人稱靠 viewer 選項 `firstPerson: true`。client 收到帶 pitch 的 position packet 就進第一人稱並停用 OrbitControls，頁面內切不回來，所以切換要在 server 端改 packet 是否帶 pitch，再讓頁面重新載入。
+- First person comes from the viewer option `firstPerson: true`. Once the client receives a position packet with pitch it enters first person and disables OrbitControls, and the page cannot switch back — so switching must change on the server whether packets carry pitch, then reload the page.
 
-- 視角切換按鈕加在直播頁上，同 port 3007，不開新對外 port。預設第一人稱。切換必須在 client 本機瞬間完成，不 reload、不重連 socket、不重新載入 chunk，兩種視角共用同一份世界資料只換相機控制。靠 reload 切換會重新接收 chunk 並重建 mesh，使用者已明確表示太慢，不要用那種方案。
+- The view-switch button lives on the livestream page, same port 3007, no new public port. First person by default. Switching must complete instantly on the client — no reload, no socket reconnect, no chunk reload; both views share the same world data and only swap camera control. Reload-based switching re-receives chunks and rebuilds meshes; the user has explicitly said that is too slow, so do not use it.
 
-- 首次載入也要快，靜態資源給長快取，載入中有明確 loading 畫面，不要白屏或半成品地形。
+- First load must also be fast: long cache headers for static assets, a clear loading screen while loading, no blank screen or half-built terrain.
 
-- patch 過的 prismarine-viewer 檔案另外保存在 `<MC_HOME>/bot/viewer-patch/`，附說明記錄改了什麼與 npm 重裝後如何套回。改 node_modules 前先備份原檔。
+- Patched prismarine-viewer files are kept separately in `<MC_HOME>/bot/viewer-patch/`, with notes on what changed and how to reapply after an npm reinstall. Back up originals before editing node_modules.
 
-- 流暢優先、延遲可犧牲。轉頭用分段插值與限速，不要瞬間甩頭。移動時視線平順朝向移動方向或目標，挖掘與互動時看著目標，避免長時間盯著地面或天空。
+- Smoothness first, latency can be sacrificed. Turn with segmented interpolation and rate limits, never snap the head. While moving, look smoothly toward the movement direction or target; while mining or interacting, look at the target; avoid staring at the ground or sky for long.
 
-- viewDistance 影響觀眾端渲染負擔與區塊載入卡頓，寧可適度縮小換幀率。確認 socket.io 走 websocket 而非 polling，被降級時在不改 Cloudflare 與防火牆的前提下找原因。
+- viewDistance affects viewer-side rendering load and chunk-loading stutter; shrink it moderately in exchange for frame rate. Confirm socket.io uses websocket rather than polling; if it degrades, find the cause without changing Cloudflare or the firewall.
 
-- 畫面可以故意緩衝零點幾秒做插值，把網路抖動抹平。瓶頸判斷分開看觀眾裝置 WebGL 渲染、網路抖動、區塊載入與 bot 轉頭方式，回報時說明實際調整了什麼。
+- The view may deliberately buffer a few tenths of a second for interpolation to smooth out network jitter. Judge bottlenecks separately across viewer-device WebGL rendering, network jitter, chunk loading, and how the bot turns its head, and report what was actually adjusted.
 
-- 直播頁要有 HUD 疊加，底部 9 格快捷欄含物品圖示、數量與選中格高亮，加上血量、飢餓、經驗條、中央準星與目前目標小字。資料由 bot 經同 port 3007 的 socket 事件或 status 端點送出，物品圖示優先用 viewer 已有的 1.21.4 textures，找不到就用名稱文字 fallback，不要破圖。
+- The livestream page needs a HUD overlay: a 9-slot hotbar at the bottom with item icons, counts, and selected-slot highlight, plus health, hunger, experience bar, center crosshair, and the current goal in small text. Data comes from the bot via socket events or a status endpoint on the same port 3007; item icons prefer the viewer's existing 1.21.4 textures, falling back to name text — never broken images.
 
-- 觀看體驗是最高優先，延遲不限。client 端用位置與視角插值緩衝換連續平滑，延遲 300 到 1000ms 可接受。需要時重建 viewer client bundle 或寫自訂前端，保留 socket 協定相容並備份原檔。視角切換能做到每位觀眾本機切換就優先這樣做。
+- Viewing experience is the top priority; latency is unlimited. The client uses position/view interpolation buffering for continuous smoothness; 300–1000ms of latency is acceptable. Rebuild the viewer client bundle or write a custom frontend when needed, keeping socket-protocol compatibility and backing up originals. If view switching can be per-viewer on the client, prefer that.
 
-- 第一人稱沒有手部模型，鏡頭在眼睛高度跟著 yaw 與 pitch。跟使用者說明限制時講清楚，不要過度承諾沉浸感。
+- First person has no hand model; the camera sits at eye height following yaw and pitch. Explain this limit clearly to the user and do not overpromise immersion.
 
-## 操作連貫性
+## Operational coherence
 
-- 先讀 `references/playbook.md`，裡面整理了 Voyager 技能庫方法、生存反射層、開局關鍵路徑與連貫性規則。外部 skill 與記憶導入方法與知識，第三方程式碼先審查固定版本。
+- Read `references/playbook.md` first: it collects the Voyager skill-library method, the survival reflex layer, the opening critical path, and coherence rules. External skills and memory may contribute methods and knowledge; third-party code is audited and version-pinned first.
 
-- 同一時間只有一個主任務。做完、明確失敗或緊急事件才切換，目標切換要有遲滯與 log 原因，不要每幾秒換目標或原地宣布探索完成。
+- Only one main task at a time. Switch only when it is done, clearly failed, or an emergency hits; goal switches need hysteresis and a logged reason — no switching goals every few seconds or declaring exploration complete while standing still.
 
-- 反射層與規劃層分離。自動進食、戰鬥或逃跑、夜晚躲藏是反射，緊急結束後回到原任務。規劃層依開局關鍵路徑推進，床、石工具、食物優先，先經濟後建築。
+- Reflex layer and planning layer are separate. Auto-eating, combat or fleeing, and night shelter are reflexes; after the emergency, return to the original task. The planning layer follows the opening critical path: bed, stone tools, and food first; economy before building.
 
-- 動作順序固定，看向目標、移動到距離內、裝備正確工具、執行、驗證、撿拾。採集與合成鏈連續做完，不要挖一格就換事做。
+- Fixed action order: look at the target, move into range, equip the right tool, execute, verify, pick up drops. Gathering and crafting chains run to completion; do not mine one block then wander off.
 
-- 長期記憶記錄基地、床、箱子位置、已完成與失敗任務、技能庫函式的前置條件與驗證方式。重啟後先恢復上下文。
+- Long-term memory records base, bed, and chest locations, completed and failed tasks, and skill-library functions' preconditions and verification. Restore context after restart.
 
-## 成本守衛
+## Cost guard
 
-- 規劃與審計頻率依任務風險與可用額度調整；額度不足時降低非緊急規劃頻率，不影響反射層保命。
-- 不在 repo 保存額度、帳號或主機狀態。
+- Planning and audit frequency follow task risk and available quota; when quota is short, reduce non-urgent planning frequency without affecting reflex-layer survival.
+- Do not store quota, account, or host status in the repo.
 
-## 回報
+## Reporting
 
-- 回報遊玩進度時給證據，座標、血量、飢餓、背包物品、目前目標與 log 摘錄。分清楚已驗證、進行中與未確認。
-- 驗證直播或任何網站畫面時，必須實際截圖並親眼看圖影內容，必要時連續截圖或錄影看流暢度。HTTP 200、DOM 或 log 不能證明畫面正常，全黑畫面就是這樣漏掉的。
-- 直播同時在線人數要設上限，避免超過每月 10TB 出站流量。滿員顯示友善提示並自動重試，閒置釋放名額，記錄流量用量，接近額度自動降級。
+- Report play progress with evidence: coordinates, health, hunger, inventory items, current goal, and log excerpts. Distinguish verified, in progress, and unconfirmed.
+- When verifying the livestream or any web view, actually screenshot it and look at the image/video content yourself; take consecutive screenshots or record video to judge smoothness when needed. HTTP 200, DOM, or logs cannot prove the view is correct — that is how a fully black screen slipped through.
+- Cap simultaneous livestream viewers to stay within the 10TB/month outbound traffic budget. When full, show a friendly notice with automatic retry, release slots when idle, record traffic usage, and degrade automatically near the quota.
 
-- 使用者想看的是順利遊玩的第一人稱畫面。部署或切換後請使用者重新整理直播頁確認，並說明現在 bot 在做什麼。
+- What the user wants to see is smooth first-person play. After deploying or switching, ask the user to refresh the livestream page to confirm, and explain what the bot is doing now.
 
-- 不要使用使用者的 Minecraft 或 Microsoft 帳號、密碼或驗證碼。bot 在離線模式本機伺服器遊玩，不需要使用者帳號。
+- Do not use the user's Minecraft or Microsoft account, password, or verification codes. The bot plays on a local offline-mode server and needs no user account.
 
-- **夜晚風險定義 NIGHT_RISK_V1（2026-12-14 使用者：會生怪才有風險）**：不以黃昏時鐘一刀切。地表敵對首刷晴 tod13188、雨12969、雷雨12648，末刷晴22812/雨23031/雷雨23352；黃昏光照安全可續作，只依回床/庇護距離+封洞預留 lead（`state.nightRisk.level=dusk/return/spawn/hostile`、`secondsToSpawn`、`leadSeconds`）。地下/陰影方塊光=0 且內部光<=7 白天也算刷怪風險，火把方塊光>0 腳下不刷；附近敵對<=16、低血提前。真正刷怪黑暗才依 tier：有床先睡、tier2 照明基地工作、tier3 有限夜行、不足封洞。
+- **Night risk definition NIGHT_RISK_V1 (2026-12-14, user: risk exists only if mobs can spawn)**: no dusk-clock cutoff. First surface hostile spawns: clear tod13188, rain 12969, thunderstorm 12648; last spawns: clear 22812 / rain 23031 / thunderstorm 23352. Dusk light is safe to keep working; judge only by distance back to bed/shelter plus sealing-in lead time (`state.nightRisk.level=dusk/return/spawn/hostile`, `secondsToSpawn`, `leadSeconds`). Underground/shadowed blocks with block light 0 and internal light <=7 are a spawn risk even in daytime; torch block light >0 means no spawn underfoot; nearby hostiles <=16 or low health move the deadline earlier. Only in true spawn darkness, act by tier: sleep if there is a bed, tier2 work in a lit base, tier3 limited night travel, otherwise seal in.

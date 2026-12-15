@@ -1,66 +1,66 @@
-# Roadmap / 整合待辦
+# Roadmap / Integration TODOs
 
-## 分支定位
+## Branch roles
 
-- `main`：**外部專案整合版**。以 Mindcraft 為主體，模型呼叫換成 Muse，疊加直播、彈幕、安全、食物、夜間、副手、回放等必要流程。
-- `self-built`：**自建完整版**。完整保存自建技能、知識／記憶、planner、審計、彈幕、viewer、部署與架構文件，作為搬移來源與對照版本。
+- `main`: **the external-project integration build**. Mindcraft is the core, model calls are replaced by Muse, and the necessary flows are layered on top: livestream, danmaku, safety, food, night behavior, offhand, replay.
+- `self-built`: **the complete self-built build**. It fully preserves the self-built skills, knowledge/memory, planner, audit, danmaku, viewer, deployment, and architecture docs, as the migration source and reference version.
 
-整合方向是把 `self-built` 的自建模組逐項接成 `main` 的 Mindcraft modes／commands／overlay，驗證後保留；不是整包覆蓋。參與方式見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+The integration direction is to wire `self-built` modules one by one into `main` as Mindcraft modes/commands/overlays and keep them once verified — not to overwrite wholesale. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to participate.
 
-## 已完成
+## Done
 
-- [x] Mindcraft vendored 為主體，保留 MIT 授權；外部 LLM provider 移除，改 Muse 檔案佇列 provider。
-- [x] `!newAction` 任意寫碼停用；不接外部 LLM API。
-- [x] 自建 bot、viewer、frontend、danmaku、cam、replay、scripts、data 與部署文件公開版整理。
-- [x] 任務承諾、delta critic、checkpoint、失敗分類、經驗記憶、preflight 與 skill graph 概念整合。
-- [x] 食物核心（熟食身上 8＋箱子 16）、夜間刷怪風險、副手情境切換、彈幕 FIFO、流量保護與回放保存。
-- [x] 架構比較、覆蓋矩陣、複製指南與 SSH 部署說明（placeholder，無私人主機資訊）。
+- [x] Mindcraft vendored as the core with its MIT license kept; external LLM providers removed in favor of the Muse file-queue provider.
+- [x] `!newAction` arbitrary code writing disabled; no external LLM API.
+- [x] Public-release cleanup of the self-built bot, viewer, frontend, danmaku, cam, replay, scripts, data, and deployment docs.
+- [x] Task commitment, delta critic, checkpoint, failure classification, experience memory, preflight, and skill-graph concepts integrated.
+- [x] Food core (8 cooked food carried + 16 in chest), night mob-spawn risk, context-based offhand switching, danmaku FIFO, traffic protection, and replay saving.
+- [x] Architecture comparison, coverage matrix, replication guide, and SSH deployment notes (placeholders, no private host information).
 
-## 進行中：自建技能接進 Mindcraft 主體
+## In progress: wiring self-built skills into the Mindcraft core
 
-- [ ] 生存 commands／modes 全覆蓋盤點：採集、合成、食物、封洞、逃水、戰鬥、挖礦、儲存、建造。
-- [ ] 每個技能補前置條件、成功 delta、失敗分類、重試上限、checkpoint 恢復與自動測試。
-- [ ] planner 佇列與 Mindcraft SelfPrompter／ActionManager 對齊，確保單一 active task、不覆蓋小目標。
-- [ ] 彈幕採納白名單與 Mindcraft commands 對齊，維持 FIFO、去重、SLA 與安全閘。
-- [ ] viewer/HUD 狀態來源統一，避免自建 bot 與 Mindcraft overlay 欄位漂移。
-- [ ] 短暫切換到 Mindcraft 主體實機驗證：登入、移動、採集、夜間、彈幕、HUD、重連；失敗可回滾自建版。
-- [ ] 切換驗證通過後，`main` 標記為正式整合版，`self-built` 繼續保存自建完整版。
+- [ ] Full coverage inventory of survival commands/modes: gathering, crafting, food, sealing in, escaping water, combat, mining, storage, building.
+- [ ] For each skill: preconditions, success delta, failure classification, retry cap, checkpoint resume, and automated tests.
+- [ ] Align the planner queue with Mindcraft SelfPrompter/ActionManager: a single active task, never overwriting the current subgoal.
+- [ ] Align the danmaku adoption allowlist with Mindcraft commands, keeping FIFO, dedupe, SLA, and safety gates.
+- [ ] Unify viewer/HUD state sources so self-built bot and Mindcraft overlay fields do not drift.
+- [ ] Briefly switch to the Mindcraft core for live verification: login, movement, gathering, night, danmaku, HUD, reconnect; roll back to the self-built build on failure.
+- [ ] Once the switch verifies, mark `main` as the official integration build; `self-built` keeps preserving the complete self-built version.
 
-## 生存與主線待驗證
+## Survival and main line to verify
 
-- [ ] 熟食實際收入與儲備：身上 8、箱子 16，含狩獵／烹飪／農場／釣魚自然驗證。
-- [ ] 床、小型基地、箱子儲存與死亡恢復包實際建成並截圖驗證。
-- [ ] 鐵盾重製與鐵甲全套、鐵鎬、附魔路線。
-- [ ] 夜間能力分級自然驗證：睡床、照明基地工作、有限夜行、封洞。
-- [ ] 副手自然驗證：盾格擋、火把放置、低血進食、圖騰。
-- [ ] 戰鬥自然驗證：多怪撤退、苦力怕拉距、骷髏掩體、終界使者逃離。
-- [ ] 主線：鐵器 → 鑽石／附魔 → 地獄要塞 → 終界之眼 → 終界龍；全成就為通關後清理。
+- [ ] Actual cooked-food income and reserves: 8 carried, 16 in chest, including natural verification of hunting/cooking/farming/fishing.
+- [ ] Bed, small base, chest storage, and a death-recovery kit actually built and verified by screenshot.
+- [ ] Iron shield remade, full iron armor, iron pickaxe, enchanting route.
+- [ ] Natural verification of night capability tiers: sleep in a bed, work in a lit base, limited night travel, seal in.
+- [ ] Natural offhand verification: shield blocking, torch placement, eating at low health, totem.
+- [ ] Natural combat verification: retreat from multiple mobs, kiting creepers, skeleton cover, escaping endermen.
+- [ ] Main line: iron gear → diamond/enchanting → Nether fortress → Eyes of Ender → Ender Dragon; all advancements are post-game cleanup.
 
-## Viewer／彈幕／回放
+## Viewer / danmaku / replay
 
-- [ ] viewer 桌面／手機／重連／載入的定期截圖回歸檢查。
-- [ ] 彈幕回覆延遲累積新樣本，驗證 p95 目標與品質標記下降。
-- [ ] 回放完整播放器：跳轉死亡／成就、匯出、長期保存策略。
-- [ ] 流量保護壓測與觀眾上限提示驗證。
+- [ ] Periodic screenshot regression checks for viewer desktop/mobile/reconnect/loading.
+- [ ] Accumulate new danmaku reply-latency samples; verify the p95 target and declining quality flags.
+- [ ] Full replay player: jump to deaths/advancements, export, long-term retention policy.
+- [ ] Traffic-protection load test and viewer-cap notice verification.
 
-## 文件與社群
+## Docs and community
 
-- [x] CONTRIBUTING、issue／PR 模板、roadmap 與 good first issue 說明。
-- [ ] CI：語法檢查、單元測試、秘密掃描、文件連結檢查。
-- [ ] 範例設定與最小可跑 demo：Paper＋bot＋viewer，不含私人主機資訊。
-- [ ] 模組搬移狀態表自動產生，避免 roadmap 與程式碼漂移。
+- [x] CONTRIBUTING, issue/PR templates, roadmap, and good-first-issue notes.
+- [ ] CI: syntax checks, unit tests, secret scanning, docs link checks.
+- [ ] Example config and a minimal runnable demo: Paper + bot + viewer, with no private host information.
+- [ ] Auto-generated module-migration status table so the roadmap does not drift from the code.
 
 ## Good first issues
 
-`good first issue` 適合第一次貢獻：範圍小、檔案明確、不用碰部署或帳號、驗收可自動化。認領前先在 issue 留言；完成後 PR 連結 issue 並附測試證據。
+A `good first issue` suits a first contribution: small scope, clear files, no deployment or account access, automatable acceptance. Comment on the issue to claim it first; the PR should link the issue and attach test evidence.
 
-| 範例 | 範圍 | 驗收 |
+| Example | Scope | Acceptance |
 |---|---|---|
-| 補一個技能的失敗分類測試 | `tests/`＋對應 command | `npm test` 通過，涵蓋缺前置／無進展／危險中斷 |
-| 文件連結與 placeholder 檢查 | `README.md`、`docs/` | 無死連結、無真實主機資訊 |
-| HUD 欄位缺值 fallback | `src/frontend/` | 桌面／手機截圖，無破圖或溢出 |
-| 知識庫條目去重與格式驗證 | `data/knowledge.json`＋測試 | JSON 合法、類別計數正確 |
-| 彈幕去重邊界案例 | `src/danmaku/`＋測試 | 相似留言合併、不同語意不誤刪 |
-| 範例任務佇列補齊 | `examples/`＋文件 | 範例可被解析，白名單任務名稱正確 |
+| Add failure-classification tests for one skill | `tests/` + the matching command | `npm test` passes, covering missing precondition / no progress / dangerous interruption |
+| Docs link and placeholder check | `README.md`, `docs/` | No dead links, no real host information |
+| HUD missing-field fallback | `src/frontend/` | Desktop/mobile screenshots, no broken images or overflow |
+| Knowledge-base dedupe and format validation | `data/knowledge.json` + tests | Valid JSON, correct category counts |
+| Danmaku dedupe edge cases | `src/danmaku/` + tests | Similar comments merged, different meanings not wrongly dropped |
+| Fill in example task queues | `examples/` + docs | Examples parse; allowlisted task names are correct |
 
-不適合 good first issue 的工作：切換正式 bot、改部署／防火牆／公開 port、處理帳號憑證、整包搬移未授權外部程式碼、需要私人主機資訊才能驗證的修改。
+Not suitable as good first issues: switching the production bot, changing deployment/firewall/public ports, handling account credentials, bulk-copying unauthorized external code, or changes that need private host information to verify.

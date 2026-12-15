@@ -17,5 +17,5 @@ assert(checks.length>=12,checks.length);assert(checks[0].score>=checks[checks.le
 assert(checks.some(c=>c.id==='iron-shield-first'));assert(checks.some(c=>c.id==='skeleton-cover'))
 const all=kbExecutableChecks({hp:10,food:10,cooked:0,rawFood:2,iron:1,coal:0,torches:4,wood:8,seeds:4,hostiles:['zombie','skeleton','creeper','enderman'],hasWeapon:true,inWater:true,oxygen:8,blocks:8,dark:true,isNight:true,secondsToSpawn:60,nearOre:true,needSmallCraft:true,tablesNearby:3,woolSame:3,dropHeight:10,digTargetHigh:true,leavesBlocking:true,surplus:8,strategyDeath:true,emptyInventory:true,stockGap:10,homeIncomplete:true})
 assert(all.length>=28,'about 30 checks, got '+all.length)
-citeKnowledge('escapeWater');assert(logs.some(l=>l.includes('檢查')),'checks in log');assert(knowledgeBriefLine().includes('可執行檢查'))
+citeKnowledge('escapeWater');assert(logs.some(l=>l.includes('checks')),'checks in log');assert(knowledgeBriefLine().includes('Executable checks'))
 console.log('test-kb-checks PASS cats='+Object.keys(cats).length+' rules='+rules.length+' checks='+all.length)

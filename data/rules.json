@@ -373,8 +373,8 @@
       "id": "R37-hunt-near-stale-breaker",
       "condition": "huntFood planning at hp<1 with humanOpening near distances but no animal in nearbyEntities<=32, or hunt breaker cooldown active",
       "prediction": "huntFood fails no-animal/circuit_breaker, cook/eat fail, food drops",
-      "actualEvidence": "2026-12-14T05:34Z plan1334 hunt 32格無動物 pig42/cow40 stale; 05:36Z plan1336 hunt circuit_breaker",
-      "rule": "Trust nearbyEntities/hunt 32格 check over humanOpening near; explore to new bucket and verify breaker cooldownUntil expired before queueing huntFood; do not queue cook/eat until raw meat delta",
+      "actualEvidence": "2026-12-14T05:34Z plan1334 hunt found no animals within 32 blocks, pig42/cow40 stale; 05:36Z plan1336 hunt circuit_breaker",
+      "rule": "Trust nearbyEntities/hunt 32-block check over humanOpening near; explore to new bucket and verify breaker cooldownUntil expired before queueing huntFood; do not queue cook/eat until raw meat delta",
       "hits": 1
     }
   ],

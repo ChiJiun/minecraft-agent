@@ -4998,117 +4998,6 @@ async function retreatToBed () {
   return false
 }
 
-
-// HUNT_CRIT_RETRIEVE_V1 (2026-12-15 使用者:殺動物用斧頭或刀跳+攻擊爆擊;死掉復活不去拿物資)
-// 武器表:斧單擊傷高(石斧9/木斧7)爆擊x1.5可一擊牛豬(10hp);劍冷卻短(650ms)斧1250ms。
-// 狩獵選武器=擊殺所需下數最少,其次總耗時;舊版只裝石劍優先且不分冷卻每650ms揮斧(傷害被冷卻打折),鐵/鑽武器不在清單。
-const WEAPON_STATS = { netherite_axe:{dmg:10,cd:1000}, diamond_axe:{dmg:9,cd:1000}, iron_axe:{dmg:9,cd:1100}, stone_axe:{dmg:9,cd:1250}, golden_axe:{dmg:7,cd:1000}, wooden_axe:{dmg:7,cd:1250}, netherite_sword:{dmg:8,cd:625}, diamond_sword:{dmg:7,cd:625}, iron_sword:{dmg:6,cd:625}, stone_sword:{dmg:5,cd:625}, golden_sword:{dmg:4,cd:625}, wooden_sword:{dmg:4,cd:625}, iron_pickaxe:{dmg:4,cd:833}, stone_pickaxe:{dmg:3,cd:833}, wooden_pickaxe:{dmg:2,cd:833} }
-const ANIMAL_HP = { cow:10, pig:10, sheep:8, chicken:4, rabbit:3 }
-function huntWeaponDecision (invNames, animal) {
-  const hp = ANIMAL_HP[animal] || 10
-  const cands = [...new Set(invNames || [])].filter(n => WEAPON_STATS[n]).map(n => {
-    const w = WEAPON_STATS[n]; const crit = w.dmg * 1.5
-    const hits = Math.max(1, Math.ceil(hp / crit))
-    return { name:n, dmg:w.dmg, crit, cd:w.cd, hits, killMs:(hits-1)*w.cd, score: crit*2 - hits*3 - w.cd/1000 }
-  }).sort((a,b) => (a.hits-b.hits) || (a.killMs-b.killMs) || (a.cd-b.cd) || (b.crit-a.crit))
-  const bare = { name:null, dmg:1, crit:1.5, cd:250, hits:Math.ceil(hp/1.5), killMs:99999, score:-20 }
-  return { best: cands[0] || null, candidates:cands, bare, animalHp:hp,
-    reason: cands[0] ? cands[0].name+' 爆擊'+cands[0].crit+' 約'+cands[0].hits+'下擊殺'+animal+'('+hp+'hp) 冷卻'+cands[0].cd+'ms' : '無武器:徒手爆擊1.5需'+bare.hits+'下,動物恐慌逃跑幾乎必丟,先做武器效用高於裸追' }
-}
-// 重生取物資連續效用:撿屍(價值x時限內到達機率-旅行-風險) vs 取箱(已知內容價值-旅行) vs 重建。
-// 舊版意外死亡只記lastDeath不排取回,佇列直接砍樹重建;策略死亡存箱才有retrievePending。
-function respawnRetrieveDecision (s = {}) {
-  const opts = []
-  if (s.deathPos && (s.deathValue||0) > 0) {
-    const dist = s.deathDist ?? 999, minsLeft = s.deathMinsLeft ?? 0
-    const etaMin = dist / 220 // 約疾跑+地形折扣 格/分
-    const arriveP = minsLeft <= 0 ? 0 : Math.max(0, Math.min(0.95, (minsLeft - etaMin) / Math.max(1, minsLeft) + 0.35))
-    const risk = (s.night?6:0) + Math.max(0, 16-(s.hostileDist??999))*0.8 + (s.deathInWater?8:0) + Math.max(0, Math.abs(s.deathDy||0)-8)*0.3
-    opts.push({ action:'death_drops', pos:s.deathPos, dist:Math.round(dist), value:+(s.deathValue).toFixed(1), arriveP:+arriveP.toFixed(2), utility:+(s.deathValue*arriveP - dist*0.06 - risk).toFixed(2), reason:'掉落物價值'+(+s.deathValue).toFixed(1)+' 距'+Math.round(dist)+' 剩'+minsLeft.toFixed(1)+'分 到達機率'+arriveP.toFixed(2)+' 風險'+risk.toFixed(1) })
-  }
-  if (s.chestPos && (s.chestUseful||0) > 0) {
-    const dist = s.chestDist ?? 999
-    const risk = (s.night && dist>24 ? 5:0) + Math.max(0, 12-(s.hostileDist??999))*0.6
-    opts.push({ action:'chest', pos:s.chestPos, dist:Math.round(dist), value:+(s.chestUseful).toFixed(1), utility:+(s.chestUseful*0.9 - dist*0.06 - risk).toFixed(2), reason:'箱內需求物價值'+(+s.chestUseful).toFixed(1)+' 距'+Math.round(dist)+' 風險'+risk.toFixed(1) })
-  }
-  opts.sort((a,b)=>b.utility-a.utility)
-  const best = opts[0] || null
-  // 重建基準:砍樹做木鎬約2-3分鐘;效用>2才值得先取回,否則重建順路再拿
-  return { action: best && best.utility > 2 ? best.action : 'rebuild', best, options:opts,
-    reason: best ? best.reason+' 效用'+best.utility+(best.utility>2?' 先取回再重建':' 不划算先重建') : '無已知掉落/箱子物資,重建' }
-}
-async function attackWithCrit (target, weapon) {
-  // 跳劈爆擊:停疾跑(疾跑攻擊是擊退非爆擊),跳起後下落(vy<0,離地)才揮,爆擊x1.5
-  const cd = weapon?.cd || 650
-  bot.setControlState('sprint', false); bot.pathfinder.setGoal(null)
-  let crit = false
-  if (bot.entity.onGround && !eyeInWater()) {
-    const head = bot.blockAt(bot.entity.position.floored().offset(0,2,0))
-    if (!head || head.boundingBox !== 'block') {
-      bot.setControlState('jump', true); await sleep(120); bot.setControlState('jump', false)
-      for (let i=0;i<12;i++) { await sleep(50); const vy = bot.entity.velocity?.y ?? 0; if (!bot.entity.onGround && vy < -0.05) { crit = true; break } if (bot.entity.onGround && i>3) break }
-    }
-  }
-  try { await lookAtSmooth(target.position.offset(0,(target.height||1)*0.7,0)) } catch {}
-  handUseBusy = 'attack'; try { await bot.attack(target) } catch {} finally { if (handUseBusy==='attack') handUseBusy='' }
-  log('[狩獵爆擊]', target.name, weapon?.name || '徒手', crit?'跳劈爆擊x1.5':'普通攻擊', '冷卻', cd+'ms')
-  return crit
-}
-async function retrieveRespawnSupplies (dec) {
-  const best = dec.best; if (!best) return false
-  const pos = new Vec3(best.pos.x, best.pos.y, best.pos.z)
-  setGoal(best.action==='death_drops' ? '重生先撿死亡掉落物資' : '重生先取箱子物資')
-  log('[重生取物資]', dec.action, dec.reason, '目標', JSON.stringify(best.pos), posStr())
-  const before = invStr()
-  for (let seg=0; seg<8 && bot.entity.position.distanceTo(pos)>3; seg++) {
-    const cur=bot.entity.position, d=cur.distanceTo(pos), t=Math.min(1,16/d)
-    const wp=new Vec3(cur.x+(pos.x-cur.x)*t, cur.y+(pos.y-cur.y)*t, cur.z+(pos.z-cur.z)*t)
-    const b=d; await gotoNear(wp,2,45000)
-    if (b-bot.entity.position.distanceTo(pos)<2) break
-    if (nearestHostile(10)) { log('[重生取物資] 敵對接近中止,交反射'); return false }
-  }
-  if (best.action==='death_drops') { await collectDrops(18); await sleep(400); await collectDrops(18) }
-  else {
-    const block=bot.blockAt(pos)
-    if (block && ['chest','trapped_chest','barrel'].includes(block.name)) {
-      try { const chest=await withTimeout(bot.openContainer(block),10000,'重生取箱')
-        const items=[...chest.containerItems()].sort((a,b)=>strategyItemImportance(b.name)-strategyItemImportance(a.name))
-        for (const ci of items) { if (['dirt','cobblestone','gravel'].includes(ci.name)) continue; try{ await chest.withdraw(ci.type,null,ci.count); log('[重生取箱]',ci.name,'x'+ci.count)}catch(e){log('[重生取箱失敗]',ci.name,e.message)} await sleep(60) }
-        try{ const ci2=chest.containerItems(); recordChestContents(best.pos,Object.fromEntries([...new Set(ci2.map(i=>i.name))].map(n=>[n,ci2.filter(j=>j.name===n).reduce((a,j)=>a+j.count,0)]))) }catch{}
-        try{chest.close()}catch{}
-      } catch(e){ log('[重生取箱] 開箱失敗',e.message); return false }
-    } else { log('[重生取箱] 箱子不存在', block&&block.name); return false }
-  }
-  const gained = invStr()!==before
-  log('[重生取物資完成]', dec.action, '背包', before,'->',invStr())
-  return gained
-}
-function respawnRetrieveInfo () {
-  try {
-    const ld = memory.lastDeath
-    let deathValue=0, deathDist=999, deathMinsLeft=0, deathDy=0
-    if (ld?.pos) {
-      const items = ld.items || String(ld.inv||'').split(/\s+/).filter(Boolean).map(t=>{const m=t.match(/^(.+)x(\d+)$/);return m?{name:m[1],count:+m[2]}:{name:t,count:1}})
-      deathValue = deathCostDecision(items).itemValue
-      const dp=new Vec3(ld.pos.x,ld.pos.y,ld.pos.z); deathDist=bot.entity.position.distanceTo(dp); deathDy=ld.pos.y-bot.entity.position.y
-      deathMinsLeft = ld.recoverBy ? (Date.parse(ld.recoverBy)-Date.now())/60000 : 0
-    }
-    // 箱子:已知內容中需求物價值(工具/食物/盾/火把/煤鐵)
-    let chestBest=null
-    try { const needs={}; const want=(names,w,weight)=>{for(const n of names) if(w>0) needs[n]={want:w,weight}}
-      want(COOKED_FOODS,Math.max(0,8-countAny(COOKED_FOODS)),3); want(['coal','charcoal'],8,1.2); want(['torch'],16,0.8)
-      if(!inv().some(i=>i.name.endsWith('_pickaxe'))) want(['stone_pickaxe','iron_pickaxe','wooden_pickaxe'],1,6)
-      if(!inv().some(i=>i.name.endsWith('_sword')||i.name.endsWith('_axe'))) want(['stone_axe','iron_axe','stone_sword','iron_sword','wooden_axe'],1,5)
-      if(!has('shield')) want(['shield'],1,6)
-      const d=chestRetrieveDecision(chestEntriesMerged(),needs,bot.entity.position); if(d.best) chestBest=d.best
-    } catch {}
-    const h=nearestHostile(32)
-    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy,
-      chestPos:chestBest?{x:chestBest.x,y:chestBest.y,z:chestBest.z}:null, chestUseful:chestBest?chestBest.useful:0, chestDist:chestBest?chestBest.dist:999,
-      night:!!nightRisk().mustShelter, hostileDist:h?bot.entity.position.distanceTo(h.position):999 })
-  } catch(e){ return {action:'rebuild',best:null,options:[],reason:'評估失敗'+e.message} }
-}
-
 async function hunt (prefer = null, approachedFar = false) {
   // NO_THRESHOLD:狩獵夜間門刪除
   // 審計1355 死亡#40:48格內無動物是環境缺料不是技能失敗,舊版0秒失敗進熔斷→explore低血亂走入水。
@@ -5152,14 +5041,7 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length) { setGoal(prefer ? `附近無${prefer}，換區找` : '附近無動物，換區找食物'); log('[狩獵取消] 附近48格無', prefer || '動物', '環境缺料不計熔斷,90秒後再查'); globalThis.__policyCancel = true; return false } // NO_THRESHOLD 無動物是物理資訊,無冷卻 // 審計2355 goal誤顯示;審計1355不計熔斷
   const target = animals[0]
   setGoal(`狩獵 ${target.name} 取得食物`)
-  const _wd = huntWeaponDecision(inv().map(i=>i.name), target.name) // HUNT_CRIT_RETRIEVE_V1
-  log('[狩獵武器]', _wd.reason, '候選', _wd.candidates.map(c=>c.name+'爆'+c.crit+'/'+c.hits+'下').join(' ')||'無')
-  if (!_wd.best) { // 空背包裸追證據2026-12-15 15:01追cow20s距離2.4放棄零進帳;先做武器再獵
-    if (countAny(PLANKS)>=3 && count('stick')>=2) { log('[狩獵武器] 有材料先合成斧/劍再獵'); await ensureBasics() }
-    const _wd2 = huntWeaponDecision(inv().map(i=>i.name), target.name)
-    if (!_wd2.best) { log('[狩獵取消] 無武器不裸追', target.name, _wd.reason, '先砍樹合成武器'); globalThis.__policyCancel=true; return false }
-    await equipBest([_wd2.best.name]); globalThis.__huntWeapon=_wd2.best
-  } else { await equipBest([_wd.best.name]); globalThis.__huntWeapon=_wd.best }
+  await equipBest(['stone_sword', 'stone_axe', 'wooden_sword', 'wooden_axe'])
   const start = Date.now(); const startY = bot.entity.position.y
   let bestDist = 999; let lastProgress = Date.now(); let gaveUp = false; let duskAbort = false
   while (Date.now() - start < 45000 && target.isValid && bot.health > 1.5) { // 審計2355:被動動物不反擊,hp3.7舊門檻>6永不攻擊永遠沒食物
@@ -5177,8 +5059,9 @@ async function hunt (prefer = null, approachedFar = false) {
       bot.pathfinder.setGoal(new goals.GoalFollow(target, 2), true)
       await sleep(700)
     } else {
-      await attackWithCrit(target, globalThis.__huntWeapon) // HUNT_CRIT_RETRIEVE_V1 跳劈爆擊
-      await sleep(globalThis.__huntWeapon?.cd || 650) // 依武器冷卻,斧1250不亂揮打折
+      bot.pathfinder.setGoal(null); bot.setControlState('sprint', false)
+      try { await bot.attack(target) } catch {}
+      await sleep(650)
     }
   }
   bot.pathfinder.setGoal(null); bot.setControlState('sprint', false)
@@ -8515,7 +8398,6 @@ async function mainLoop () {
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] 重生後回實際存入箱取回物資'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
-      if (memory.respawnRetrievePending && bot.health>0 && !nearestHostile(10) && Date.now()-(globalThis.__respawnRetrieveAt||0)>30000) { globalThis.__respawnRetrieveAt=Date.now(); const _rd=respawnRetrieveInfo(); log('[重生取物資決策]', _rd.action, _rd.reason, '選項', JSON.stringify(_rd.options)); if (_rd.action!=='rebuild') { const _ok=await runSkill('collectDrops',()=>retrieveRespawnSupplies(_rd),()=>true); memory.respawnRetrievePending=false; saveMemory(); if(_ok) continue } else { memory.respawnRetrievePending=false; saveMemory() } } // HUNT_CRIT_RETRIEVE_V1 意外死亡也評估撿屍/取箱,不直接重建
       if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() - ((memory.strategyDeath && memory.strategyDeath.abortAt) || 0) > 600000) // audit2155:重置中止後10分鐘冷卻,先取回物資覓食不立刻重觸發存箱-中止循環 { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
@@ -8851,7 +8733,7 @@ bot.on('death', () => {
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
   try { if (bot.entity) aw().recordDeath(_awPos(), String(currentGoal || '')) } catch {} // AWARENESS_V1: death spot becomes a 24h hazard for direction choice
   memory.lessons = memory.lessons || []
-  memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), items: inv().map(i=>({name:i.name,count:i.count})), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
+  memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
   memory.lessons = memory.lessons.slice(-20); saveMemory()
   sheltered = false; memory.nightsHp15 = 0
@@ -8860,7 +8742,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[死亡重置] 任務失敗計數與熔斷已清,重生後可立即 recovery')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); if (!(memory.strategyDeath&&memory.strategyDeath.retrievePending)) memory.respawnRetrievePending = true; learnRespawnPosition(); saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { memory.lastRespawnAtMs = Date.now(); learnRespawnPosition(); saveMemory(); if (bot.vehicle) { log('[下船] 重生清除殘留 vehicle 狀態(伺服器死亡已下船)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? '維度變化→' + _dim : '重生 hp=' + bot.health + ' food=' + bot.food + ' 背包=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return

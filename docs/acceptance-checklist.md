@@ -1,34 +1,34 @@
-# 複製專案驗收清單
+# Replication acceptance checklist
 
-別人只丟 repo 連結給 Muse 時，用這份清單驗收是否真的複製成功。每一項都要有證據；HTTP 200、log 或文件存在不能單獨證明畫面與行為正常。
+When someone hands Muse only the repo link, use this checklist to verify the replication actually succeeded. Every item needs evidence; an HTTP 200, a log line, or a document existing does not by itself prove the view and behavior are correct.
 
 ## Fresh clone
 
-- [ ] `git clone https://github.com/ChiJiun/minecraft-agent.git` 成功，分支定位正確：`main` 外部整合版、`self-built` 自建完整版。
-- [ ] `bash scripts/bootstrap-check.sh --test` 通過（Muse 主機不需 Java；遊戲 VM 用 `BOOTSTRAP_ROLE=game bash scripts/bootstrap-check.sh --test` 強制檢查 Java ≥21）。
-- [ ] `.env` 由 `.env.example` 建立，值是自己的設定；repo diff 無 token、密碼、session、世界存檔或真實主機資訊。
-- [ ] Node.js、Java、Paper 1.21.4 與依賴版本符合文件；外部程式碼授權已讀 `THIRD_PARTY_NOTICES.md`。
+- [ ] `git clone https://github.com/ChiJiun/minecraft-agent.git` succeeds, with the right branch roles: `main` is the external integration build, `self-built` is the complete self-built build.
+- [ ] `bash scripts/bootstrap-check.sh --test` passes.
+- [ ] `.env` is created from `.env.example` with your own values; the repo diff has no tokens, passwords, sessions, world saves, or real host information.
+- [ ] Node.js, Java, Paper 1.21.4, and dependency versions match the docs; external-code licenses have been read in `THIRD_PARTY_NOTICES.md`.
 
-## VM／Paper／bot
+## VM / Paper / bot
 
-- [ ] Paper 只聽 localhost 或私人網路；offline-mode 未公開到網際網路。
-- [ ] online-mode 使用自己的合法 Minecraft 帳號；憑證快取只在本機。
-- [ ] bot 登入、移動、採集、合成、進食、夜間保命、重連有 log／狀態證據。
-- [ ] 任務承諾、delta 驗證、失敗分類、checkpoint 恢復至少各驗證一次；未自然觸發者標待驗證。
+- [ ] Paper listens only on localhost or a private network; offline-mode is not exposed to the internet.
+- [ ] online-mode uses your own legitimate Minecraft account; the credential cache stays local.
+- [ ] Bot login, movement, gathering, crafting, eating, night survival, and reconnect have log/state evidence.
+- [ ] Task commitment, delta verification, failure classification, and checkpoint resume are each verified at least once; anything not naturally triggered is marked awaiting verification.
 
-## Viewer／彈幕／回放
+## Viewer / danmaku / replay
 
-- [ ] viewer 第一／第三人稱、HUD、快捷欄、副手格、背包、手機版面截圖正常。
-- [ ] 載入、重連、觀眾上限與流量保護驗證完成。
-- [ ] 冷/暖快取 loading 量測 terrain-ready 秒數（目標暖快取 <5 秒）；未達要給實測數字與卡點（如 CDN Cache Rule 未設）。
-- [ ] `blocksStates/<版本>.json` 回 immutable 長快取、`sw.js`/`index.html` 回 no-cache；背包圖示全載入或顯示名稱 fallback，無破圖。
-- [ ] socket.io client 載入失敗時頁面不黑屏（io 防護），console 無 `io is not defined`。
-- [ ] 彈幕留言只進建議佇列；官方回覆 FIFO、去重、白名單採納與安全閘驗證完成。
-- [ ] 回放錄製與離線重渲染至少驗證一段；長期保存與磁碟上限已說明。
+- [ ] Viewer first/third person, HUD, hotbar, offhand slot, inventory, and mobile layout look correct in screenshots.
+- [ ] Loading, reconnect, viewer cap, and traffic protection are verified.
+- [ ] Cold/warm-cache loading measured to terrain-ready in seconds (target: warm cache <5s); if missed, report measured numbers and the blocker (e.g. CDN Cache Rule not set).
+- [ ] `blocksStates/<version>.json` returns an immutable long cache, `sw.js`/`index.html` return no-cache; inventory icons all load or show name fallbacks, no broken images.
+- [ ] If the socket.io client fails to load, the page does not go black (io guard) and the console has no `io is not defined`.
+- [ ] Danmaku comments only enter the suggestion queue; official replies (following each comment's language; Chinese comments get Chinese replies) are FIFO, deduplicated, allowlist-adopted, and safety-gated, all verified.
+- [ ] Replay recording and offline re-rendering verified for at least one segment; long-term retention and disk cap explained.
 
-## 排程與營運
+## Schedules and operations
 
-- [ ] systemd 服務範例已改成自己的 user／路徑，逐一啟動並看 log。
-- [ ] planner、審計、彈幕備援、知識更新排程頻率與停止方式已向使用者說明，見 [schedules.md](schedules.md)。
-- [ ] 部署有備份、語法檢查、互斥鎖與回滾；不在戰鬥、低血或夜間暴露時重啟。
-- [ ] 回報分開已驗證、待自然驗證、未完成，附 commit、測試、log 與截圖。
+- [ ] systemd unit examples are adapted to your own user/paths, started one by one, and their logs checked.
+- [ ] Planner, audit, danmaku backup, and knowledge-update schedule frequencies and how to stop them are explained to the user; see [schedules.md](schedules.md).
+- [ ] Deployment has backups, syntax checks, a mutual-exclusion lock, and rollback; no restarts during combat, at low health, or while exposed at night.
+- [ ] The report separates verified, awaiting natural verification, and unfinished, with commits, tests, logs, and screenshots.

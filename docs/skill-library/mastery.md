@@ -1,51 +1,50 @@
-# 成為高手的訓練計畫
+# Training plan to become an expert
 
-目標不是讀完攻略，而是用可驗證的里程碑證明變強。方法採 Voyager：依狀態規劃任務、成功行為存技能庫、執行後自我驗證、失敗寫檢討並修行為。
+The goal is not to finish reading guides, but to prove improvement with verifiable milestones. The method follows Voyager: plan tasks from state, store successful behaviors in the skill library, self-verify after execution, and write a review plus behavior fix after failure.
 
-## 已學會並實作
+## Learned and implemented
 
-- 開局關鍵路徑：砍樹、工作台、木鎬、挖石、石工具，任務鏈已跑通。
-- 反射層：進食、戰鬥或逃跑、夜晚庇護、水中自救、防摔、enderman 永遠逃跑。
-- 單一主任務狀態機、目標遲滯、長期記憶 memory.json。
-- 死亡檢討迴圈：溺水、庇護攻破、摔傷、誤戰 enderman 四次死亡都已修成規則。
+- Opening critical path: chop tree, crafting table, wooden pickaxe, mine stone, stone tools — the task chain runs end to end.
+- Reflex layer: eating, combat or fleeing, night shelter, self-rescue in water, fall prevention, always flee endermen.
+- Single-main-task state machine, goal hysteresis, long-term memory in memory.json.
+- Death-review loop: four deaths — drowning, shelter breached, fall damage, mistakenly fighting an enderman — are all fixed into rules.
 
-## 還不是高手的證據
+## Evidence of not being an expert yet
 
-- 死了 4 次才學會基本保命，血量曾低到 4.9。
-- 床還沒做出，食物經濟未建立，鐵器未達成，基地未成形。
-- 合成偶爾產出未進背包，探索路徑偶爾失敗。
+- Died 4 times learning basic survival; health once dropped to 4.9.
+- No bed yet, food economy not established, iron gear not reached, base not formed.
+- Crafting sometimes produces items that never enter the inventory; exploration paths sometimes fail.
 
-## 2026-12-13 教練輪進度
+## 2026-12-13 coaching-round progress
 
-- 速成匯入完成：Voyager trial3 55 技能、Mindcraft 9 反射、科技樹/礦物高度/怪物規則進 knowledge.json，bot 啟動載入。登記在 references/imported-skills.md。
-- 修復：合成鏈閘門（石斧/熔爐/床做不出）、低血量進食回血、探索遞迴無限迴圈、被庇護所困住脫困、失敗退避。
-- 新增技能：mineOre、smeltGeneric、cookFood、getWoolBed、placeBedAndSleep、escapeIfEnclosed、鐵器合成。
-- 里程碑狀態：1 進行中（活過夜晚但血量低），2 未達成（床與食物），3 部分（石劍有，石鎬合成逾時待修），4 已備技能未達成。
+- Crash-course import done: Voyager trial3's 55 skills, Mindcraft's 9 reflexes, tech tree/ore heights/mob rules into knowledge.json, loaded at bot startup. Registered in references/imported-skills.md.
+- Fixes: crafting-chain gates (stone axe/furnace/bed could not be made), eating to heal at low health, infinite exploration recursion, escaping when trapped in the shelter, failure backoff.
+- New skills: mineOre, smeltGeneric, cookFood, getWoolBed, placeBedAndSleep, escapeIfEnclosed, iron-gear crafting.
+- Milestone status: 1 in progress (survives the night but health is low), 2 not reached (bed and food), 3 partial (stone sword yes, stone pickaxe crafting timeout to fix), 4 skills ready, not reached.
 
-## 里程碑課程
+## Milestone curriculum
 
-1. 連續活過 3 個夜晚不死亡，血量維持 15 以上。
-2. 做出床並設定重生點，食物庫存維持 10 份以上。
-3. 全套石工具加熔爐，煤炭與火把供應穩定。
-4. 挖到鐵並做鐵鎬、鐵劍、盾牌。
-5. 農場與動物圈建立，食物自給。
-6. 樹屋基地主體完成，倉庫、照明、圍欄齊全。
-7. 下礦到鑽石層並安全返回，鑽石工具。
-8. 附魔與村民交易。
-9. 地獄探索並安全返回。
-10. 終界龍與凋零。
+1. Survive 3 consecutive nights without dying, health kept at 15+.
+2. Make a bed and set the respawn point; keep 10+ food in stock.
+3. Full stone tools plus furnace; stable coal and torch supply.
+4. Mine iron and make an iron pickaxe, iron sword, and shield.
+5. Farm and animal pen established; food self-sufficient.
+6. Treehouse base main structure done, with storage, lighting, and fencing.
+7. Mine down to diamond level and return safely; diamond tools.
+8. Enchanting and villager trading.
+9. Explore the Nether and return safely.
+10. Ender Dragon and Wither.
 
-## 訓練規則
+## Training rules
 
-- 每次死亡或任務失敗，寫檢討進技能庫：原因、新規則、驗證方式。同樣死法不准死第二次。
-- 每個里程碑達成要附 log 證據與座標、背包狀態。
-- 新行為先小範圍驗證再部署，部署批次化，減少直播中斷。
-- 定期回顧 log，找目標亂跳、原地不動、重複失敗的模式並修。
-- 參考外部專案時審查來源、固定版本，不整包亂裝。
+- After every death or task failure, write a review into the skill library: cause, new rule, verification method. The same death must never happen twice.
+- Every milestone reached needs log evidence plus coordinates and inventory state.
+- Verify new behaviors at small scale before deploying; batch deployments to reduce livestream interruptions.
+- Review logs regularly for goal thrashing, standing still, and repeated-failure patterns, and fix them.
+- When referencing external projects, audit the source and pin versions; never bulk-install blindly.
 
-## 全成就主線（2026-12-13 定案）
+## All-advancements main line (decided 2026-12-13)
 
-核心目標改全成就解鎖（105 非配方成就），里程碑課程 1-10 是成就樹
-story/nether/end 主幹的前段；完整多線樹見 projects.md。
-當前進度：6/105（story 3、adventure 2、husbandry 1；配方成就另計 137）。
-下一批：smelt_iron、obtain_armor、iron_tools、kill_a_mob、plant_seed、breed_an_animal。
+The core goal is now unlocking all advancements (105 non-recipe advancements); curriculum milestones 1–10 are the front section of the story/nether/end trunk of the advancement tree. See projects.md for the full multi-line tree.
+Current progress: 6/105 (story 3, adventure 2, husbandry 1; recipe advancements counted separately, 137).
+Next batch: smelt_iron, obtain_armor, iron_tools, kill_a_mob, plant_seed, breed_an_animal.

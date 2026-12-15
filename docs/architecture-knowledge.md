@@ -1,67 +1,67 @@
-# Muse Minecraft 架構：檔案與決策（2026-12-15）
+# Muse Minecraft architecture: files and decisions (2026-12-15)
 
-## 一句話
+## In one line
 
-知識庫以前沒用，不是內容錯，是**沒接進決策**：616 條攻略只被 planner 讀摘要，bot 本體從不查（`techniqueFor()` 定義了從未被呼叫）。KB_RETRIEVAL_V1 把它接上：每個技能開始時依當下局面檢索最相關的約 8 條，寫進 log、state 與 planner 簡報，並計數使用次數，成效可量測。
+The knowledge base was useless before not because its content was wrong, but because it was **not wired into decisions**: 616 guide entries were only read as a summary by the planner, and the bot itself never consulted them (`techniqueFor()` was defined but never called). KB_RETRIEVAL_V1 wires it in: at the start of each skill it retrieves the roughly 8 most relevant entries for the current situation, writes them to the log, state, and planner brief, and counts usage so effectiveness is measurable.
 
-## 檔案架構（誰存什麼）
+## File architecture (who stores what)
 
-| 檔案 | 位置 | 存什麼 | 誰寫 | 誰讀 |
+| File | Location | Stores | Written by | Read by |
 |---|---|---|---|---|
-| `knowledge.json` 知識庫 | 遊戲 VM bot 目錄（repo `data/`） | 63 類 / 616 條人類技巧、科技樹、怪物規則、食物/裝備優先序、策略階段 | 攻略搜尋每小時新增（建議改新局面才新增） | bot 啟動載入；KB 檢索；planner 摘要 |
-| 技能庫（程式） | `bot.js` 內約 46 個技能 + Mindcraft modes/commands | 「手」：砍樹、挖礦、狩獵、烹飪、蓋家、逃水、戰鬥、存箱等可執行函式 | Muse 開發部署 | 決策層派發 |
-| 技能庫（文件） | skill references：playbook / strategy-guide / planner-loop / advancement-route | 人類開局、主線路線、規劃規則 | Muse 維護 | planner LLM 每輪 |
-| `memory.json` 經驗記憶 | 遊戲 VM（不進 repo） | 任務成敗、教訓 lessons、taskExperience、技能統計、死亡、基地/箱子錨點、knowledgeUse 引用計數 | bot 執行後結算 | 規劃與失敗歸因 |
-| `info-memory.json` 資訊記憶 | 遊戲 VM（不進 repo） | 自己有什麼、東西在哪：背包、裝備耐久、進度、家/床/箱子座標與內容、資源/動物/危險點、庫存缺口 | 事件驅動：一動就更新（250ms 合併） | agent 決策、planner 簡報、重生取物 |
-| `awareness.json` 空間意識 | 遊戲 VM runtime | 資源/動物/危險/死亡點空間記憶、威脅模型、目標評分 | 每 tick 感知 | 目標選擇、規則警告 |
-| `state.json` + `situation-brief.txt` | 遊戲 VM | 即時狀態快照 + 給 planner 的局勢簡報（含夜間權衡、備料、資訊記憶、相關攻略） | bot 每約 3 秒 | planner、審計、直播 HUD |
-| 彈幕佇列 / LLM 佇列 | 遊戲 VM harness ↔ Muse 主機 | 留言 FIFO 回覆、採納任務、架構修復請求 | harness | reviewer / planner |
+| `knowledge.json` knowledge base | Game VM bot directory (repo `data/`) | 63 categories / 616 human techniques, tech tree, mob rules, food/gear priorities, strategy stages | Guide search adds hourly (should switch to adding only for new situations) | Bot loads at startup; KB retrieval; planner summary |
+| Skill library (code) | About 46 skills in `bot.js` + Mindcraft modes/commands | The "hands": executable functions to chop wood, mine, hunt, cook, build a home, escape water, fight, store in chests, etc. | Muse development/deployment | Decision layer dispatch |
+| Skill library (docs) | skill references: playbook / strategy-guide / planner-loop / advancement-route | Human opening, main-line route, planning rules | Maintained by Muse | Planner LLM each round |
+| `memory.json` experience memory | Game VM (not in repo) | Task success/failure, lessons, taskExperience, skill stats, deaths, base/chest anchors, knowledgeUse citation counts | Bot settles after execution | Planning and failure attribution |
+| `info-memory.json` information memory | Game VM (not in repo) | What you have and where things are: inventory, gear durability, progress, home/bed/chest coordinates and contents, resource/animal/danger points, stock gaps | Event-driven: updates on every change (250ms coalescing) | Agent decisions, planner brief, retrieving gear after respawn |
+| `awareness.json` spatial awareness | Game VM runtime | Spatial memory of resources/animals/dangers/death points, threat model, goal scores | Perception every tick | Goal selection, rule warnings |
+| `state.json` + `situation-brief.txt` | Game VM | Live state snapshot + situation brief for the planner (night tradeoff, stockpiling, information memory, relevant guides) | Bot every ~3 seconds | Planner, audit, livestream HUD |
+| Danmaku queue / LLM queue | Game VM harness ↔ Muse host | Comment FIFO replies, adopted tasks, architecture repair requests | harness | reviewer / planner |
 
-分工原則：**知識庫教怎麼做、技能庫是手、經驗記憶記經歷、資訊記憶記現況、決策大腦決定做什麼。** 實際遊戲記憶（座標/背包/死亡）不進 GitHub，只有格式範例。
+Division of labor: **the knowledge base teaches how, the skill library is the hands, experience memory records what happened, information memory records the current situation, and the decision brain decides what to do.** Actual game memory (coordinates/inventory/deaths) never goes to GitHub, only format examples.
 
-## 決策架構（誰決定、多久一次）
+## Decision architecture (who decides, how often)
 
 ```
-觀眾留言 ──審核(FIFO先回覆)──► 採納佇列(白名單任務) ──┐
-                                                        ▼
-Muse planner(分鐘級,讀brief) ──任務佇列──► 意圖仲裁 INTENT(單一執行槽)
-                                                        ▲
-bot 本地局勢判斷(秒級)                                │
-  envTaskScores 環境評分 / goalScorer 目標評分          │
-  nightTradeoff 夜間權衡 / deathCost 死亡成本 ──────────┤
-                                                        ▼
-Mindcraft modes 反射(毫秒~秒,保命優先) ──搶占──► runSkill(承諾+增量驗證+結算)
-  逃水98 > 戰鬥96 > 封洞94 > 夜間90 > 睡眠88            │
-  > 飢餓80 > 食物60 > 指令50 > 副手40 > 採納35          ▼
-  > 規劃30 > 自動20                              Mineflayer 技能原語
-                                                        │
-        結算寫回 memory.json(經驗) + info-memory.json(資訊,事件驅動)
+Viewer comments ──review (FIFO reply first)──► adopted queue (allowlisted tasks) ──┐
+                                                                                  ▼
+Muse planner (minute-scale, reads brief) ──task queue──► intent arbitration INTENT (single execution slot)
+                                                                                  ▲
+Bot local situation judgment (second-scale)                                       │
+  envTaskScores environment scoring / goalScorer goal scoring                     │
+  nightTradeoff / deathCost ──────────────────────────────────────────────────────┤
+                                                                                  ▼
+Mindcraft modes reflexes (ms~s, survival first) ──preempt──► runSkill (commitment + delta verification + settlement)
+  escape water 98 > combat 96 > seal in 94 > night 90 > sleep 88                  │
+  > hunger 80 > food 60 > commands 50 > offhand 40 > adopted 35                   ▼
+  > planner 30 > auto 20                                                    Mineflayer skill primitives
+                                                                                  │
+        Settlement writes back memory.json (experience) + info-memory.json (information, event-driven)
 ```
 
-- **決策分工**：Mindcraft modes 反射（即時保命，不等 LLM）、bot 本地評分（秒級，依環境/庫存/距離/晝夜連續評分，無硬門檻，agent 權衡）、Muse planner（分鐘級，讀 situation-brief 排任務佇列）。留言只能經審核變成白名單任務，不能直接控制。
-- **單一執行槽**：所有意圖經 INTENT 仲裁排隊，保命意圖不被搶占，避免多個迴圈同時搶 bot（早期卡死主因）。
-- **技能結算**：runSkill 開始記承諾與背包快照，結束以實際增量驗證成功/失敗，寫入經驗記憶；失敗只記錄學習，不熔斷擋執行（NO_THRESHOLD）。
+- **Decision split**: Mindcraft modes reflexes (real-time survival, never waiting on the LLM), bot local scoring (second-scale, continuous scoring by environment/stock/distance/day-night, no hard thresholds — the agent weighs it), Muse planner (minute-scale, reads the situation-brief and queues tasks). Comments can only become allowlisted tasks through review; they cannot control the bot directly.
+- **Single execution slot**: all intents queue through INTENT arbitration; survival intents are not preempted, avoiding multiple loops fighting over the bot (the main cause of early freezes).
+- **Skill settlement**: runSkill records the commitment and an inventory snapshot at start, verifies success/failure by actual delta at the end, and writes experience memory; failures are recorded for learning only and never circuit-break execution (NO_THRESHOLD).
 
-## 知識庫怎麼變有用（KB_RETRIEVAL_V1）
+## How the knowledge base becomes useful (KB_RETRIEVAL_V1)
 
-1. **局面標籤**：技能名 + 即時狀態（水中/低氧/低血/無熟食/夜間/地下/下雨/無鎬/無床/附近怪種）→ 標籤集。
-2. **檢索**：標籤經 reflexIndex 對到分類（+10 分），再以中文關鍵字對 616 條規則評分（命中 +2）；門檻式舊規則（hp<12 不迎戰類）與快照型資訊（tod=/座標）降權，因為與「無門檻、agent 判斷」方向衝突。
-3. **只取約 8 條**：每類最多 2 條、去重，避免簡報被攻略淹沒。
-4. **三個出口**：`[知識檢索]` log（引用證據）、`state.knowledgeRetrieval`（審計可查）、situation-brief「相關攻略」行（planner 每輪真的讀到）。
-5. **成效量測**：`memory.knowledgeUse` 計引用總數與分類分布；審計對照引用後技能成敗，才能回答「攻略有沒有用」而不是憑感覺。
+1. **Situation tags**: skill name + live state (in water / low oxygen / low health / no cooked food / night / underground / raining / no pickaxe / no bed / nearby mob types) → tag set.
+2. **Retrieval**: tags map through reflexIndex to categories (+10 points), then keyword scoring over the 616 rules (hit +2). Threshold-style old rules (e.g. "don't fight below hp<12") and snapshot-type info (tod=/coordinates) are down-weighted because they conflict with the "no thresholds, agent judgment" direction.
+3. **Only about 8 entries**: at most 2 per category, deduplicated, so the brief is not flooded with guides.
+4. **Three outlets**: the `[knowledge retrieval]` log (citation evidence), `state.knowledgeRetrieval` (auditable), and the "relevant guides" line in the situation-brief (the planner actually reads it every round).
+5. **Effectiveness measurement**: `memory.knowledgeUse` counts total citations and category distribution; the audit compares skill outcomes after citation, so "are the guides helping?" can be answered with data instead of gut feeling.
 
-實測（單測，repo 51 類快照）：escapeWater + 低血/低氧/夜間/殭屍局面，引用的是溺水時限、瀕死覓食排序、回血成本、水中低血先上岸等——正是當下需要的，不是隨機攻略。
+Measured (unit test, repo snapshot of 51 categories): for escapeWater + low health/low oxygen/night/zombie, it cited the drowning time limit, near-death foraging order, healing cost, and getting ashore first at low health in water — exactly what the moment needed, not random guides.
 
-## 還沒做的（建議順序）
+## Not done yet (suggested order)
 
-1. 停掉每小時固定 +11 條配額新增，改「新局面/新死亡才新增」，並合併重疊類（食物至少 8 類、夜晚/敵對至少 8 類）。
-2. 把最有用約 30 條轉成可執行檢查（像 AIM_CLEAR 的挖掘距離 4.5 格那樣直接寫進技能），攻略文字只當備援。
-3. 清門檻式舊規則（約 148 條）與快照型條目，或標記降權（已降權，未刪除）。
-4. repo 知識庫落後線上 12 類（51 vs 63），同步時只推知識不推遊戲記憶。
-5. 引用成效閉環：技能結算時記錄「本次引用了哪些攻略、結果如何」，累積後自動降權沒用的條目。
+1. Stop the fixed hourly +11-entry quota; add entries only for new situations/new deaths, and merge overlapping categories (food has at least 8, night/hostiles at least 8).
+2. Turn the ~30 most useful entries into executable checks (written directly into skills, like AIM_CLEAR's 4.5-block mining reach); guide text stays as backup.
+3. Clean out threshold-style old rules (~148 entries) and snapshot-type entries, or mark them down-weighted (down-weighted already, not deleted).
+4. The repo knowledge base lags the live one by 12 categories (51 vs 63); when syncing, push knowledge only, never game memory.
+5. Citation-effectiveness loop: at skill settlement, record "which guides were cited this time and how it turned out", then auto-down-weight useless entries as data accumulates.
 
-## 誠實限制
+## Honest limits
 
-- 檢索是關鍵字評分，不是語意理解；標籤沒覆蓋的局面可能引不到對的條目。
-- 引用 ≠ 執行：攻略進了簡報與 log，planner/agent 仍可能不照做；要靠成效量測與可執行化逐步收斂。
-- 部署與自然 log 驗證狀態見回報；未出現 `[知識檢索]` 自然 log 前，不宣稱實戰成效。
+- Retrieval is keyword scoring, not semantic understanding; situations the tags do not cover may not cite the right entries.
+- Citation ≠ execution: guides entering the brief and log does not mean the planner/agent follows them; convergence relies on effectiveness measurement and making entries executable.
+- Deployment and natural-log verification status are in the reports; do not claim real-combat effectiveness before a natural `[knowledge retrieval]` log appears.
