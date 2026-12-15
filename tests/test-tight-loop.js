@@ -17,13 +17,16 @@ assert.ok(bot.includes('!globalThis.__digInBusy'), 'digIn interrupt guard');
 assert.ok(bot.includes("currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex"), 'combat interrupt only in skill, never interrupts water escape (audit0355)');
 assert.ok(bot.includes('await new Promise(r => setTimeout(r, 50))'), 'mainLoop idle raw sleep');
 
-// 3. daytime skeleton = barrierFlee, not digIn (combatDecision unit via extract)
+// 3. COMBAT_TRY_V2: skeleton with weapon = approachFight (barrier then close), no weapon = watch/flee, never digIn daytime
 const m = bot.match(/function combatDecision \(s\) \{[\s\S]*?\n\}/);
 assert.ok(m, 'combatDecision extract');
 const _wc = bot.match(/const MOB_STATS = \{[^\n]*\}\nfunction combatWinChance \(s, h\) \{[\s\S]*?\n\}/);
 const combatDecision = eval('(() => { ' + (_wc ? _wc[0] : '') + ' return (' + m[0].replace('function combatDecision', 'function') + '); })()');
-assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: false, nightTier: 0, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
-assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
+assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: false, nightTier: 0, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'approachFight');
+assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, weaponName: 'stone_sword', weaponDps: 5, nightExposed: true, nightTier: 1, hostiles: [{ name: 'zombie', d: 20 }] }).action, 'approachFight');
+assert.strictEqual(combatDecision({ hp: 20, armor: 0, shield: false, weapon: false, nightExposed: false, hostiles: [{ name: 'zombie', d: 20 }] }).action, 'watch');
+assert.strictEqual(combatDecision({ hp: 20, armor: 0, shield: false, weapon: true, weaponName: 'wooden_sword', weaponDps: 4, nightExposed: false, hostiles: [{ name: 'zombie', d: 5 }] }).action, 'fight');
+assert.strictEqual(combatDecision({ hp: 20, armor: 0, shield: false, weapon: true, weaponName: 'stone_sword', weaponDps: 5, nightExposed: false, hostiles: [{ name: 'zombie', d: 20, dy: -19 }] }).action, 'watch');
 assert.ok(bot.includes('nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })()'), 'snapshot nightExposed = spawn-risk only, not daytime hostileClose (audit0325)');
 
 // 4. every while(true) body yields (await) within first 12 lines

@@ -3598,6 +3598,7 @@ async function ensureBasics () {
       if (count('stone_pickaxe') < 2 && !has('iron_pickaxe') && countAny(['cobblestone', 'cobbled_deepslate']) >= 12 && count('stick') >= 4) await craft('stone_pickaxe', 1, table) // 審計修復:備用石鎬,挖礦中斷鎬不致無鎬
       if (countAny(['cobblestone', 'cobbled_deepslate']) >= 3 && has('stone_pickaxe') && !has('stone_axe') && count('stick') >= 2) await craft('stone_axe', 1, table) // 材料保留：石鎬優先，鎬未成不耗鵝卵石做斧
       if (countAny(['cobblestone', 'cobbled_deepslate']) >= 2 && !has('stone_sword') && count('stick') >= 1) await craft('stone_sword', 1, table)
+      if (!['stone_sword','iron_sword','wooden_sword','stone_axe','wooden_axe'].some(n => has(n)) && countAny(PLANKS) >= 2 && count('stick') >= 1) { await craft('wooden_sword', 1, table); if (has('wooden_sword')) log('[戰鬥試打] 木劍已合成,有武器可試打單隻怪') } // COMBAT_TRY_V2
       if (countAny(['cobblestone', 'cobbled_deepslate']) >= 8 && !has('furnace')) await craft('furnace', 1, table)
       const wool = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
       const bedName = ['white_bed','orange_bed','magenta_bed','light_blue_bed','yellow_bed','lime_bed','pink_bed','gray_bed','light_gray_bed','cyan_bed','purple_bed','blue_bed','brown_bed','green_bed','red_bed','black_bed'].find(n => bot.recipesFor(bot.registry.itemsByName[n]?.id, null, 1, table).length)
@@ -4718,9 +4719,9 @@ async function raiseShield (ms = 900) {
 async function combatLoop (h) {
   // COMBAT_SURVIVAL_V4:無盾+甲不主動打怪,苦力怕/骷髏/末影人/女巫永不近戰
   const dec = combatDecision(combatSnapshot())
-  if (dec.action !== 'fight' || dec.target !== h.name) { log('[戰鬥保命] 拒絕迎戰', h.name, '判定=', dec.action, dec.reason); return false }
+  if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[戰鬥保命] 拒絕迎戰', h.name, '判定=', dec.action, dec.reason); return false }
   await equipBestArmor()
-  await equipBest(['iron_sword','stone_sword','stone_axe','iron_axe']); if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
+  await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe']); // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
   const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0
   log('[技巧-戰鬥] 走位冷卻迎戰', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) { // COMBAT_WINCHANCE:判定勝算已決定迎戰,迴圈只守hp<=4底線(舊版hp>=14與判定hp>=10不一致,10-13血揮0下)
@@ -4833,22 +4834,20 @@ function combatWinChance (s, h) {
   const chance = 1 / (1 + Math.exp(-2.2 * Math.log(ratio)))
   return { chance: +chance.toFixed(2), ttk: +ttk.toFixed(1), ttd: +ttd.toFixed(1), ratio: +ratio.toFixed(2) }
 }
-function combatDecision (s) {
-  const hs = (s.hostiles || []).filter(h => h.d < 16).sort((a, b) => a.d - b.d)
+function combatDecision (s) { // COMBAT_TRY_V2:有武器遇單隻怪主動接近試打,不再被動等怪貼身
+  const hs = (s.hostiles || []).filter(h => h.d < 24).sort((a, b) => a.d - b.d)
   if (!hs.length) return { action: 'none', reason: '無敵對' }
   const h = hs[0]
   const wc = combatWinChance(s, h)
-  const geared = s.weapon && ((s.shield && s.armor >= 1) || s.armor >= 3)
   if (s.hp <= 4) return { action: s.nightExposed ? 'digIn' : 'fleeEat', target: h.name, winChance: wc.chance, reason: 'hp<=4保命底線撤退進食,勝算' + wc.chance }
   if (h.name === 'creeper') return { action: h.d < 8 ? 'flee' : 'barrierFlee', target: h.name, winChance: wc.chance, reason: '苦力怕爆炸機制風險,拉距不近戰' }
   if (['enderman', 'witch'].includes(h.name)) return { action: 'flee', target: h.name, winChance: wc.chance, reason: h.name + '機制高危(傳送/藥水)勝算模型不適用,撤退' }
-  if (['zombie', 'husk', 'drowned', 'spider', 'cave_spider', 'zombie_villager'].includes(h.name) && (h.d >= 10 || (Math.abs(h.dy || 0) >= 4 && h.d >= 6))) return { action: 'watch', target: h.name, winChance: wc.chance, reason: '近戰怪遠距或高低差隔離' }
-  // 勝算判斷:>=0.55 試打;0.4-0.55 有掩體/墊高優勢才打;其餘拉距/封洞。遠程怪需貼近才打。
+  if (!s.weapon) return { action: h.d < 10 ? (s.nightExposed ? 'digIn' : 'flee') : 'watch', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 無武器/工具不空手打,先做木劍/石劍' }
+  if (Math.abs(h.dy || 0) >= 4 && h.d >= 6) return { action: 'watch', target: h.name, winChance: wc.chance, reason: '高低差隔離,怪下不來不追' }
   const ranged = ['skeleton', 'stray', 'pillager'].includes(h.name)
-  if (ranged && h.d >= 8) return { action: 'barrierFlee', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 遠程怪先掩體接近再打,勝算' + wc.chance }
-  if (hs.length >= 3) return { action: 'flee', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 多怪先拉距逐隻打,勝算' + wc.chance }
-  if (!ranged || h.d < 8) return { action: 'fight', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)agent 試打學習', record: true }
-  return { action: s.nightExposed ? 'digIn' : (h.name === 'zombie' || h.name === 'husk' ? 'pillarOrFlee' : 'barrierFlee'), target: h.name, winChance: wc.chance, reason: '勝算' + wc.chance + '不足,拉距/墊高不硬打' }
+  if (hs.length >= 3) return { action: 'flee', target: h.name, winChance: wc.chance, reason: '多怪先拉距逐隻打,勝算' + wc.chance }
+  if (h.d >= 10 || (ranged && h.d >= 8)) return { action: 'approachFight', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 有武器(' + (s.weaponName || 'tool') + ')主動接近單隻' + h.name + '試打,勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)', record: true }
+  return { action: 'fight', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)agent 試打學習', record: true }
 }
 function hostilesWithin (r = 16) {
   return Object.values(bot.entities)
@@ -4861,12 +4860,13 @@ function combatSnapshot () {
   return {
     hp: bot.health, armor,
     shield: has('shield') || bot.inventory.slots[45]?.name === 'shield',
-    weapon: ['iron_sword', 'stone_sword', 'iron_axe', 'stone_axe'].some(n => has(n)),
-    weaponDps: has('iron_sword') ? 6 : has('stone_axe') || has('iron_axe') ? 6.5 : has('stone_sword') ? 5 : 1,
+    weapon: ['diamond_sword', 'iron_sword', 'stone_sword', 'iron_axe', 'stone_axe', 'wooden_sword', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'].some(n => has(n)), // COMBAT_TRY_V2
+    weaponName: ['diamond_sword', 'iron_sword', 'stone_sword', 'iron_axe', 'stone_axe', 'wooden_sword', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'].find(n => has(n)) || null,
+    weaponDps: has('diamond_sword') ? 7 : has('iron_sword') ? 6 : has('stone_axe') || has('iron_axe') ? 6.5 : has('stone_sword') ? 5 : has('wooden_sword') || has('wooden_axe') ? 4 : has('iron_pickaxe') ? 4 : has('stone_pickaxe') ? 3.5 : has('wooden_pickaxe') ? 2.5 : 1,
     cooked: (() => { try { return foodReserve().carryCooked } catch { return 0 } })(),
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), // audit0325死亡#57:mustShelter含白天hostileClose,白天骷髏/殭屍被判夜間暴露挖洞封閉,封好又天亮脫困,骷髏5.5格射死;白天只掩體/墊高/拉距逃跑
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
-    hostiles: hostilesWithin(16).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y }))
+    hostiles: hostilesWithin(24).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y }))
   }
 }
 async function placeBarrierToward (h) {
@@ -4919,7 +4919,7 @@ async function fleeOrFight () {
     const softBelow = belowB && belowB.boundingBox === 'block' && !['bedrock', 'lava', 'water'].includes(belowB.name) && !belowB.name.endsWith('_leaves') && underB && underB.boundingBox === 'block' && !['lava', 'water'].includes(underB.name) && (!['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(belowB.name) || inv().some(i => i.name.endsWith('_pickaxe')))
     if (softBelow) { log('[庇護被突破] 封閉內往下挖脫離', belowB.name, posStr()); if (await digBlock(belowB, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'stone_axe'])) { await sleep(500); try { await collectDrops(4) } catch {}; await sealShelter(); return true } }
   }
-  const h = nearestHostile(16)
+  const h = nearestHostile(24) // COMBAT_TRY_V2 有武器主動接近24格內單隻怪
   if (!h) return false
   const d = bot.entity.position.distanceTo(h.position)
   if (physicallyInWater()) { log('[戰鬥保命] 水中敵對', h.name, '距', d.toFixed(1), '不之字陸地逃跑,改水中封隔/朝岸游泳'); if (waterReflexBusy) return true; return await escapeWater() } // audit1455:barrierFlee水中移動0.4格無效
@@ -4938,12 +4938,23 @@ async function fleeOrFight () {
     else if (await digInNow('敵對接近:' + h.name)) { await eatIfNeeded(); return true }
     log('[戰鬥保命] 封洞失敗,改拉距逃跑後再挖')
   }
-  if (dec.action === 'fight') {
+  if (dec.action === 'approachFight') { // COMBAT_TRY_V2 主動接近試打
+    setGoal(`主動迎戰 ${h.name}`)
+    await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe'])
+    log('[戰鬥試打] 主動接近', h.name, '距離', d.toFixed(1), '武器', snap.weaponName, '勝算', dec.winChance, posStr())
+    if (['skeleton','stray','pillager'].includes(h.name) && d >= 8) await placeBarrierToward(h)
+    await gotoNear(h.position, 2, 9000)
+    const d2 = h.isValid ? bot.entity.position.distanceTo(h.position) : 99
+    log('[戰鬥試打] 接近後距離', d2.toFixed(1), '目標存活=', !!h.isValid, 'hp=', bot.health.toFixed(1))
+    if (!h.isValid || d2 > 10) return true // 追不到就回主任務,不無限追
+    // 落入下方 fight 流程
+  }
+  if (dec.action === 'fight' || dec.action === 'approachFight') {
     setGoal(`迎戰 ${h.name}`)
     const _hp0 = bot.health; const _mob = h.name // COMBAT_TRY_V1 記錄勝負學習
-    await combatLoop(h)
-    memory.combatRecord = memory.combatRecord || {}; const _cr = memory.combatRecord[_mob] = memory.combatRecord[_mob] || { attempts: 0, wins: 0, losses: 0 }
-    _cr.attempts++; if (bot.health <= 0) _cr.losses++; else if (!hostilesWithin(8).some(x => x.name === _mob)) _cr.wins++; _cr.lastHpDelta = +(bot.health - _hp0).toFixed(1); saveMemory()
+    const _hits = await combatLoop(h)
+    memory.combatRecord = memory.combatRecord || {}; const _cr = memory.combatRecord[_mob] = memory.combatRecord[_mob] || { attempts: 0, wins: 0, losses: 0, draws: 0 }
+    _cr.attempts++; if (bot.health <= 0 || bot.health <= 4) _cr.losses++; else if (_hits && !h.isValid) _cr.wins++; else _cr.draws = (_cr.draws || 0) + 1; _cr.lastHpDelta = +(bot.health - _hp0).toFixed(1); _cr.lastAt = new Date().toISOString(); saveMemory() // COMBAT_TRY_V2 只有真的揮中且怪死才算贏
     log('[戰鬥學習]', _mob, JSON.stringify(_cr), 'hp', _hp0.toFixed(1), '->', bot.health.toFixed(1))
     if (bot.health < 16) await eatIfNeeded()
     return true
