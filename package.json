@@ -32,7 +32,7 @@
   "name": "minecraft-agent",
   "scripts": {
     "start": "node src/bot/bot.js",
-    "test": "node tests/test-integration.js && node tests/test-source-port.js && node tests/test-mindcraft.js && node tests/test-survival-commands.js && node tests/test-newaction.js && node tests/test-sandbox.js && node tests/test-injection.js && node tests/test-harness.js && node tests/test-native.mjs && node tests/test-exec-single.mjs && node tests/test-tight-loop.js && node tests/test-no-block.mjs && node tests/test-fast-find-blocks.js && node tests/test-fast-fail-breaker.js && node tests/test-atomic-write.js && node tests/test-live-regressions.js && SOAK_MS=15000 node tests/test-soak-compressed.mjs",
+    "test": "node tests/test-integration.js && node tests/test-source-port.js && node tests/test-mindcraft.js && node tests/test-survival-commands.js && node tests/test-newaction.js && node tests/test-sandbox.js && node tests/test-injection.js && node tests/test-harness.js && node tests/test-native.mjs && node tests/test-exec-single.mjs && node tests/test-tight-loop.js && node tests/test-no-block.mjs && node tests/test-fast-find-blocks.js && node tests/test-fast-fail-breaker.js && node tests/test-atomic-write.js && node tests/test-live-regressions.js && node tests/test-resume-null.mjs && node tests/test-intent-arbiter.mjs && node tests/test-freeze-repro.mjs && node tests/test-regression-deaths.mjs && node tests/soak-mindcraft.mjs && SOAK_MS=15000 node tests/test-soak-compressed.mjs",
     "start:mindcraft": "node src/mindcraft/main.js",
     "test:soak": "SOAK_MS=${SOAK_MS:-600000} node --expose-gc tests/test-soak-compressed.mjs",
     "prof": "node --cpu-prof --cpu-prof-dir=./prof src/mindcraft/main.js"
