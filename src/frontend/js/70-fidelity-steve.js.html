@@ -210,11 +210,23 @@
         if (!pos) return
         if (pos.count === 0) { o.visible = false; o.frustumCulled = false; o.userData.duetGeoChecked = true; window.__duetGeoGuard.empty++; return }
         const a = pos.array
+        // RENDER_CLIP_BLACK_V1：全掃（舊版每 997 抽樣漏檢），NaN 頂點的三角形直接剔除，
+        // 否則 NaN 面被拉成橫跨畫面的黑/穿模多邊形。只動 index，不動其餘 section。
         let bad = false
-        for (let i = 0; i < a.length; i += 997) { if (!Number.isFinite(a[i])) { bad = true; break } }
+        for (let i = 0; i < a.length; i++) { if (!Number.isFinite(a[i])) { bad = true; break } }
         if (bad) {
-          o.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 32)
-          o.frustumCulled = false; window.__duetGeoGuard.nan++
+          const idx = o.geometry.index
+          if (idx) {
+            const ia = idx.array; const keep = []
+            const okV = v => Number.isFinite(a[v * 3]) && Number.isFinite(a[v * 3 + 1]) && Number.isFinite(a[v * 3 + 2])
+            for (let t = 0; t + 2 < ia.length; t += 3) {
+              if (okV(ia[t]) && okV(ia[t + 1]) && okV(ia[t + 2])) keep.push(ia[t], ia[t + 1], ia[t + 2])
+            }
+            o.geometry.setIndex(keep)
+            window.__duetGeoGuard.trianglesRemoved = (window.__duetGeoGuard.trianglesRemoved || 0) + (ia.length - keep.length) / 3
+          } else { o.visible = false }
+          o.geometry.computeBoundingSphere()
+          window.__duetGeoGuard.nan++
         }
         o.userData.duetGeoChecked = true
       })
@@ -331,8 +343,11 @@
     const sunDir = new THREE.Vector3(-Math.sin(sf.f * Math.PI * 2), Math.cos(sf.f * Math.PI * 2), 0)
     const daylight = clamp01(sf.h)
     const sunrise = V.sunriseColor(sf.f)
-    // 亮度：原版選項 50%（預設）；增亮模式 = 原版「明亮」100%
-    const vp = V.update(scene, tod, gammaBright ? 1.0 : 0.5)
+    // 黑暗度：地下全暗、夜間依日光；白天地表 0（增亮不改白天畫面）
+    const underground = !!(status && status.pos && status.pos.y < 62)
+    const darkness = underground ? 1 : clamp01((0.35 - daylight) / 0.35)
+    // 亮度：原版選項 50%（預設）；增亮模式 = 原版「明亮」100% + 黑暗時 shader 下限拉高
+    const vp = V.update(scene, tod, gammaBright ? 1.0 : 0.5, darkness)
 
     // 天空：上方為生態域天空色 × 亮度，地平線為霧色；日出日落疊橙色天際
     const zen = C.tmp.setRGB(sf.sky[0], sf.sky[1], sf.sky[2])
@@ -352,10 +367,8 @@
     fog.near = tf.near; fog.far = tf.far
     if (renderer && renderer.setClearColor) renderer.setClearColor(fog.color)
 
-    // 增亮模式額外的 CSS 提亮（地下/夜晚）；原版模式不加
-    const underground = !!(status && status.pos && status.pos.y < 62)
-    const darkness = underground ? 1 : clamp01((0.35 - daylight) / 0.35)
-    const targetFactor = gammaBright ? 1 + darkness * 0.35 : 1
+    // 增亮模式額外的 CSS 提亮（地下/夜晚）；原版模式不加。舊上限 1.35 實測仍近黑，拉到 1.55。
+    const targetFactor = gammaBright ? 1 + darkness * 0.55 : 1
     const curFactor = window.__duetBrightFactor == null ? targetFactor : window.__duetBrightFactor
     const brightFactor = curFactor + (targetFactor - curFactor) * Math.min(1, dt * 1.5)
     if (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null) {
@@ -364,10 +377,14 @@
       document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.35).toFixed(3))
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
+    // 標籤每幀校正（舊版只在倍率變化時更新，第一人稱曾出現增亮中卻看不到標籤）
+    const bl2 = document.getElementById('bright-label')
+    if (bl2) { const want = brightFactor > 1.05 ? 'block' : 'none'; if (bl2.style.display !== want) bl2.style.display = want }
     // 實體光照（原版 Lighting.setupLevel）：環境 0.4 + 兩道固定方向光 0.6，再乘位置的 lightmap。
     // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
     const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)
-    const lmv = (lm[0] + lm[1] + lm[2]) / 3
+    // 增亮+黑暗時實體(Steve/怪物)光照下限，避免世界亮了人還是黑的
+    const lmv = Math.max((lm[0] + lm[1] + lm[2]) / 3, gammaBright ? 0.35 + darkness * 0.45 : 0)
     if (ambient) { ambient.intensity = 0.4 * lmv; ambient.color.setRGB(1, 1, 1) }
     if (directional) {
       directional.intensity = 0.6 * lmv
@@ -466,7 +483,7 @@
       const off = status && status.slots ? status.slots[45] : null
       const third = window.__duetViewMode && window.__duetViewMode() === 'third'
       const basePos = botExact || (status && status.pos ? { x: status.pos.x, y: status.pos.y, z: status.pos.z } : null)
-      if (off && third && basePos) {
+      if (off && third && basePos && camFrame.dist >= 1.2) {
         if (off.name !== offhandWorldName) {
           offhandWorldName = off.name
           if (off.name === 'shield') {
@@ -571,59 +588,82 @@
     renderer.render = function (s, c) {
       if (!inited) { scene = s; camera = c; window.__duetScene = s; try { init() } catch (e) { console.warn('fidelity init', e) } }
       else { scene = s; camera = c }
-      // 第三人稱相機：Steve 完整入鏡（戶外約 4.2 格），狹小空間自動找角度不裁切頭腳、不透視
+      // 第三人稱相機 RENDER_BRIGHT_THIRD_V1：
+      // 舊版 clear 時 c.position.lerp(desired,0.45)，但 bundle 每幀把相機重置回 bot 身後，
+      // lerp 永遠到不了 desired，相機貼在 Steve 頭/牆裡（實測巨型頭、牆佔半畫面）。
+      // 改為自有平滑 az/el/dist 後精確定位；候選含四方位+bot 朝向軸（1 格寬隧道軸向），
+      // clear 要求遮擋距離 > 相機距離+0.35，相機不貼牆。
       if (inited && window.__duetViewMode && window.__duetViewMode() === 'third' && botExact) {
         const THREE = window.THREE
         const now = performance.now()
+        const center = botExact.clone(); center.y += 0.95
         if (now - lastRayAt > 60) {
           lastRayAt = now
           worldMeshes = []
-          s.traverse(o => { if (o.isMesh && o.material && o.material.vertexColors) worldMeshes.push(o) })
+          s.traverse(o => {
+            if (o.isMesh && o.material && o.material.vertexColors) {
+              const mp = o.position
+              if (!mp || (mp.x === 0 && mp.y === 0 && mp.z === 0) || mp.distanceTo(center) < 40) worldMeshes.push(o)
+            }
+          })
         }
-        const center = botExact.clone(); center.y += 0.95
-        const offset = c.position.clone().sub(center)
-        const curDist = Math.max(0.5, offset.length())
-        let az = Math.atan2(offset.x, offset.z)
-        let el = Math.asin(Math.max(-1, Math.min(1, offset.y / curDist)))
-        if (camFrame.az == null || now - camFrame.at > 4000) { camFrame.az = az; camFrame.el = Math.max(0.14, Math.min(0.5, el)) }
-        // 使用者拖曳改變方位時跟隨（變化大就採用新方位）
-        if (Math.abs(wrapAngle(az - camFrame.az)) > 0.6) camFrame.az = az
-        const wantDist = Math.max(3.4, Math.min(4.6, curDist > 6 ? 4.2 : curDist))
-        const wantEl = Math.max(0.14, Math.min(0.5, el > 0.9 ? 0.32 : el))
-        if (now - camFrame.at > 140 && worldMeshes.length) {
+        if (camFrame.az == null) { camFrame.az = botMeshYaw + Math.PI; camFrame.el = 0.32; camFrame.dist = 4.2 }
+        const wantDist = 4.2
+        if (now - camFrame.at > 250 && worldMeshes.length) {
           camFrame.at = now
-          const azOffs = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 1.95, -1.95, 2.6, -2.6, Math.PI]
-          const els = [wantEl, 0.32, 0.16, 0.5, 0.65]
-          const dists = [wantDist, 3.6, 3.0, 2.6]
-          let found = null
+          const baseAz = camFrame.tAz != null ? camFrame.tAz : camFrame.az
+          const candAz = [baseAz, botMeshYaw + Math.PI, botMeshYaw, 0, Math.PI / 2, Math.PI, -Math.PI / 2]
+          const azOffs = [0, 0.18, -0.18, 0.36, -0.36, 0.55, -0.55, 0.8, -0.8, 1.1, -1.1, 1.45, -1.45, 1.85, -1.85, 2.3, -2.3, Math.PI]
+          const els = [0.32, 0.16, 0.05, 0.5, 0.8, 1.1, 1.35]
+          const dists = [wantDist, 3.4, 2.8, 2.2, 1.8]
+          let found = null; let best = null
           const mats = [...new Set(worldMeshes.map(m => m.material))]
           mats.forEach(m => { m.side = THREE.DoubleSide })
+          const tryDir = (az2, e2, d2) => {
+            const dir = new THREE.Vector3(Math.sin(az2) * Math.cos(e2), Math.sin(e2), Math.cos(az2) * Math.cos(e2))
+            raycaster.set(center, dir); raycaster.far = d2 + 0.35
+            let hits = []
+            try { hits = raycaster.intersectObjects(worldMeshes, false) } catch {}
+            return hits.length ? hits[0].distance : d2 + 0.35
+          }
+          // 距離優先：先找長距離正常角度，坑洞裡再退到陡角俯視（el 1.1-1.35 從坑口看下去）
           outer:
-          for (const dOff of azOffs) {
+          for (const d2 of dists) {
             for (const e2 of els) {
-              for (const d2 of dists) {
-                const dir = new THREE.Vector3(Math.sin(camFrame.az + dOff) * Math.cos(e2), Math.sin(e2), Math.cos(camFrame.az + dOff) * Math.cos(e2))
-                raycaster.set(center, dir); raycaster.far = d2
-                let hits = []
-                try { hits = raycaster.intersectObjects(worldMeshes, false) } catch {}
-                if (!hits.length || hits[0].distance > d2 - 0.15) {
-                  found = { az: camFrame.az + dOff, el: e2, dist: d2, clear: true }
-                  break outer
+              for (const cAz of candAz) {
+                for (const dOff of (cAz === baseAz ? azOffs : [0])) {
+                  const hitDist = tryDir(cAz + dOff, e2, d2)
+                  if (!best || hitDist > best.hitDist) best = { az: cAz + dOff, el: e2, hitDist }
+                  if (hitDist > d2 + 0.3) { found = { az: cAz + dOff, el: e2, dist: d2 }; break outer }
                 }
               }
             }
           }
           mats.forEach(m => { m.side = THREE.FrontSide })
-          if (found) { camFrame.az = found.az; camFrame.el = found.el; camFrame.dist = found.dist; camFrame.clear = true } else {
-            camFrame.dist = 2.6; camFrame.el = 0.32; camFrame.clear = false
+          if (found) {
+            camFrame.tAz = found.az; camFrame.tEl = found.el; camFrame.tDist = found.dist; camFrame.clear = true
+          } else if (best) {
+            camFrame.tAz = best.az; camFrame.tEl = best.el
+            camFrame.tDist = Math.max(1.8, Math.min(wantDist, best.hitDist - 0.35)); camFrame.clear = false
           }
         }
+        if (camFrame.tAz != null) {
+          const k = camFrame.clear ? 0.35 : 1 // 不清時直接跳到最佳角度，不旋轉穿牆
+          camFrame.az += wrapAngle(camFrame.tAz - camFrame.az) * k
+          camFrame.el += ((camFrame.tEl != null ? camFrame.tEl : 0.32) - camFrame.el) * k
+          camFrame.dist += ((camFrame.tDist != null ? camFrame.tDist : wantDist) - camFrame.dist) * k
+        }
         const dir = new THREE.Vector3(Math.sin(camFrame.az) * Math.cos(camFrame.el), Math.sin(camFrame.el), Math.cos(camFrame.az) * Math.cos(camFrame.el))
-        const desired = center.clone().addScaledVector(dir, camFrame.dist)
-        c.position.lerp(desired, camFrame.clear ? 0.45 : 0.8)
+        c.position.copy(center).addScaledVector(dir, camFrame.dist)
         c.lookAt(center.x, center.y, center.z)
         if (c.near !== 0.05) { c.near = 0.05; c.updateProjectionMatrix() }
+        camFrame.pos = c.position.toArray().map(v => +v.toFixed(2))
+        camFrame.center = center.toArray().map(v => +v.toFixed(2))
+        // 封閉小洞無處放相機：距離 <1.2 時隱藏 Steve 本體+副手，避免巨型穿模填滿畫面
+        if (botHumanoid && botHumanoid.mesh) botHumanoid.mesh.visible = camFrame.dist >= 1.2
+        if (offhandWorldMesh && camFrame.dist < 1.2) offhandWorldMesh.visible = false
       }
+      if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && botHumanoid && botHumanoid.mesh && !botHumanoid.mesh.visible) botHumanoid.mesh.visible = true
       if (inited && (!window.__duetViewMode || window.__duetViewMode() === 'first') && landDipAt) {
         const age = performance.now() - landDipAt
         if (age < 220) {

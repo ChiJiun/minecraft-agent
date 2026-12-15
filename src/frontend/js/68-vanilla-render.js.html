@@ -134,10 +134,10 @@
   // ---------- 3. 世界材質：lightmap + 圓柱霧 ----------
   const uniforms = {
     duetSkyFactor: { value: 1 }, duetBlockFactor: { value: 1.5 }, duetAmbient: { value: 0 },
-    duetGamma: { value: 0.5 }, duetSkyLightColor: { value: null }
+    duetGamma: { value: 0.5 }, duetDark: { value: 0 }, duetSkyLightColor: { value: null }
   }
   const GLSL_LIGHTMAP = [
-    'uniform float duetSkyFactor; uniform float duetBlockFactor; uniform float duetAmbient; uniform float duetGamma; uniform vec3 duetSkyLightColor;',
+    'uniform float duetSkyFactor; uniform float duetBlockFactor; uniform float duetAmbient; uniform float duetGamma; uniform float duetDark; uniform vec3 duetSkyLightColor;',
     'varying vec3 vDuetLight;',
     'float duetBr(float l){ float c = l / (4.0 - 3.0 * l); return mix(c, 1.0, duetAmbient); }',
     'vec3 duetLightmap(vec2 l){',
@@ -153,11 +153,21 @@
   function patchWorldMaterial (mat) {
     if (mat.__duetVanilla) return
     mat.__duetVanilla = true
+    // RENDER_CLIP_BLACK_V1：cutout 門檻提高，半透明邊緣不再寫深度造成穿模/黑洞；
+    // 水(0.8)/冰仍通過，樹葉/玻璃走 cutout。深度寫入保持開啟，section 排序不透視。
+    mat.alphaTest = 0.35
+    mat.depthWrite = true
+    mat.depthTest = true
     const THREE = window.THREE
     uniforms.duetSkyLightColor.value = new THREE.Vector3(1, 1, 1)
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
-      shader.vertexShader = 'attribute vec3 duetLight;\nvarying vec3 vDuetLight;\n' + shader.vertexShader
+      shader.vertexShader = 'attribute vec3 duetLight;\nvarying vec3 vDuetLight;\nuniform float duetGamma; uniform float duetDark;\n' + shader.vertexShader
+        // 頂點色 = 染色×面向明暗×AO，實測最低 0.019，乘上 lightmap 後整面近黑（樹葉下/懸垂面/地面黑塊）。
+        // RENDER_BRIGHT_THIRD_V1：增亮+黑暗(地下/夜間 duetDark→1)時頂點色下限拉到 0.80，
+        // 白天 duetDark=0 維持 0.42 不變色；舊版 0.42×lightmap0.30×CSS1.32 實測中央中位亮度僅 26-42/255。
+        // 保色相提亮：逐通道 max 會把樹葉染色洗成灰色，改等比放大到下限
+        .replace('#include <color_vertex>', '#if defined( USE_COLOR_ALPHA )\n vColor = vec4( 1.0 );\n#elif defined( USE_COLOR )\n vColor = vec3( 1.0 );\n#endif\n#ifdef USE_COLOR\n float duetFloor = mix(0.42, 0.80, smoothstep(0.5, 1.0, duetGamma) * (0.35 + 0.65 * duetDark));\n float duetMax = max(max(color.r, color.g), color.b);\n vColor *= color * max(1.0, duetFloor / max(duetMax, 0.001));\n#endif')
         .replace('#include <fog_vertex>', [
           'vDuetLight = duetLight;',
           '#ifdef USE_FOG',
@@ -171,7 +181,9 @@
         .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
           // 沒有光照資料的舊 geometry（duetLight.z=0）當作露天全亮
           'vec2 duetL = vDuetLight.z > 0.5 ? vDuetLight.xy : vec2(1.0, 0.0);\n' +
-          'vec3 outgoingLight = diffuseColor.rgb * duetLightmap(duetL);')
+          // lightmap 下限：原版/白天 0.20；增亮+黑暗拉到 0.65（舊 0.30 太暗，使用者回報增亮看不到）
+          'vec3 duetLm = max(duetLightmap(duetL), vec3(mix(0.20, 0.65, smoothstep(0.5, 1.0, duetGamma) * duetDark)));\n' +
+          'vec3 outgoingLight = diffuseColor.rgb * duetLm;')
     }
     mat.needsUpdate = true
   }
@@ -180,12 +192,14 @@
     celestialAngle, skyDarken, lightmap, skyAndFog, sunriseColor, biomeSkyColor,
     params,
     // 每幀由 70-fidelity 呼叫：更新 lightmap 參數，並把世界材質換成原版光照
-    update (scene, dayTime, gamma) {
+    update (scene, dayTime, gamma, dark) {
       updateParams(dayTime, gamma)
       uniforms.duetSkyFactor.value = params.skyFactor
       uniforms.duetBlockFactor.value = params.blockFactor
       uniforms.duetAmbient.value = params.ambient
       uniforms.duetGamma.value = params.gamma
+      uniforms.duetDark.value = dark == null ? 0 : Math.max(0, Math.min(1, dark))
+      params.dark = uniforms.duetDark.value
       if (uniforms.duetSkyLightColor.value) uniforms.duetSkyLightColor.value.set(...params.skyLightColor)
       if (!this.__patched && scene) {
         scene.traverse(o => {
