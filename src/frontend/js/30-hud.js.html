@@ -1,7 +1,10 @@
       // UI_EN_V1: frontend display text in English; bot goal strings arrive in Chinese, translate known phrases
+      const duetEnCache = new Map() // PERF_SMOOTH_V1 目標字串每500ms重譯150條對照表,快取結果
       window.__duetEn = function (s) {
         if (s == null) return s
-        let t = String(s)
+        const cacheKey = String(s)
+        if (duetEnCache.has(cacheKey)) return duetEnCache.get(cacheKey)
+        let t = cacheKey
         const map = [
           ['策略死亡先存物資:依重要程度存入箱子','Strategic death: storing valuables in chest by importance'],
           ['策略死亡重置:物資已存箱驗證,換滿血滿飽食(非意外死亡)','Strategic death reset: gear stored and verified, restoring full health/food'],
@@ -262,7 +265,10 @@
         t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'pending resume')
         // GOAL_EN_V3 guarantee: any untranslated Chinese fragment is dropped so the goal card never shows Chinese
         t = t.replace(/[一-鿿]+/g, ' ').replace(/、/g, ', ').replace(/\s+([,;:)\]])/g, '$1').replace(/([(\[])\s+/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:|/]+|[\s,;:|/]+$/g, '').trim()
-        return t || 'Planning'
+        const out = t || 'Planning'
+        if (duetEnCache.size > 80) duetEnCache.clear()
+        duetEnCache.set(cacheKey, out)
+        return out
       }
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
@@ -376,12 +382,16 @@
         hand.classList.toggle('eat', /吃|進食/.test(s.goal || ''))
         hand.classList.toggle('bow', !!name && name === 'bow' && /戰鬥|弓|狩獵/.test(s.goal || ''))
       }
+      let lastGoalBarHtml = ''; let lastGoalTitle = ''; let lastXpKey = ''
       function renderStatus (s) {
+        if (document.hidden) return // PERF_SMOOTH_V1 背景分頁不做HUD DOM
         renderHotbar(s.hotbar || [], s.heldSlot, s.slots, s.offhand)
         renderHand(s)
         renderVitals(s.health ?? 20, s.food ?? 20, s.oxygen, s.inWater)
-        document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
-        document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : ''
+        const xpKey = Math.round((s.xpProgress || 0) * 100) + '|' + (s.xpLevel || 0)
+        if (xpKey !== lastXpKey) { lastXpKey = xpKey
+          document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
+          document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : '' }
         const p = s.pos || {}
         const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
         const parts = String(s.goal || 'Exploring').split(/｜|\|(?=\s*(?:small goal|sub-goal|小目標))/i).map(t => t.trim()) // PLANNING_FIX_V1: small goal follows an ASCII |
@@ -406,7 +416,7 @@
           const phase = tod < 1000 ? '🌅 Morning' : tod < 5000 ? '☀️ Late morning' : tod < 7000 ? '☀️ Noon' : tod < 11000 ? '☀️ Afternoon' : tod < 13000 ? '🌇 Dusk' : tod < 17000 ? '🌙 Night' : tod < 22000 ? '🌙 Late night' : '🌅 Dawn'
           gameTime = phase + ' ' + hh + ':' + mm
         }
-        document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title
+        if (title !== lastGoalTitle) { lastGoalTitle = title; document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title }
         // ADV_COUNT_ON_BUTTON_V1 成就數量只顯示在成就按鈕上,資訊格不再重複(使用者:不用兩個)
         const advCount = ((adv.match(/\d+\s*\/\s*\d+/) || [])[0] || (s.advancements && s.advancements.done ? s.advancements.done.length + '/105' : '')).replace(/\s/g, '')
         const advBtn = document.getElementById('adv-btn')
@@ -423,7 +433,7 @@
         const survivedDays = s.survivalDays ?? (s.survival && s.survival.survivalDays)
         const survived = survivedDays != null ? '<span class="survived-pill" title="In-game days survived on the current life (resets on death)"><small>Survived</small><b>' + survivedDays + '</b><small>days</small></span>' : ''
         const playedDays = s.worldDay ?? (s.survival && s.survival.worldDay) ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
-        document.getElementById('goal-bar').innerHTML =
+        const goalBarHtml =
           '<div class="goal-head"><span class="goal-head-title">🎯 ' + esc(title) + '</span>' + survived + '</div>' +
           '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
           '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
@@ -431,6 +441,7 @@
           cell('Days played', playedDays != null ? '📅 Day ' + playedDays : '') +
           cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
           cell('Position', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
+        if (goalBarHtml !== lastGoalBarHtml) { lastGoalBarHtml = goalBarHtml; document.getElementById('goal-bar').innerHTML = goalBarHtml } // PERF_SMOOTH_V1
       }
       // 疾跑 FOV（原版 dynamic FOV）：依座標變化估速度，疾跑時 FOV 70→77 平滑過渡
       let lastPos = null; let lastPosT = 0; let targetFov = 70

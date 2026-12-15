@@ -33,7 +33,7 @@
     // 把 index.js/worker.js/blocksStates/圖示全堵住（2026-12-15 實測 status 單次 15-22 秒）。
     // 地形就緒前降到 1.5 秒一次，就緒後維持 250ms 裂紋精度；永遠不重疊。
     const nowMs = performance.now()
-    if (pollInFlight) return
+    if (pollInFlight || document.hidden) return // PERF_SMOOTH_V1 背景分頁不輪詢
     if (!window.__duetTerrainReady && nowMs - lastPollAt < 1500) return
     pollInFlight = true; lastPollAt = nowMs
     fetch('/status.json', { cache: 'no-store' }).then(r => r.json()).then(s => {
@@ -209,17 +209,27 @@
     // 半徑 NaN 噴 console 且 frustum culling 失效。定期巡 scene:空 geometry 隱藏 mesh,
     // 含 NaN 的給有限 boundingSphere 並關 culling,不讓單一壞 section 污染渲染。
     window.__duetGeoGuard = window.__duetGeoGuard || { empty: 0, nan: 0, scans: 0 }
-    setInterval(() => {
-      if (!scene) return
+    // PERF_SMOOTH_V1: 舊版每2秒一次 traverse+全量NaN掃描,移動進新chunk時數十個section
+    // 同步掃數百萬float,主執行緒卡頓(GPU卻閒置)。改佇列+每片3ms預算分片處理。
+    let geoQueue = []
+    function geoGuardCollect () {
+      if (!scene || geoQueue.length) return
       window.__duetGeoGuard.scans++
       scene.traverse(o => {
-        if (!o.isMesh || !o.geometry || o.userData.duetGeoChecked) return
+        if (o.isMesh && o.geometry && !o.userData.duetGeoChecked && o.geometry.attributes && o.geometry.attributes.position) geoQueue.push(o)
+      })
+      geoGuardProcess()
+    }
+    function geoGuardProcess () {
+      const t0 = performance.now()
+      while (geoQueue.length) {
+        if (performance.now() - t0 > 3) { setTimeout(geoGuardProcess, 50); return }
+        const o = geoQueue.shift()
+        if (o.userData.duetGeoChecked) continue
         const pos = o.geometry.attributes && o.geometry.attributes.position
-        if (!pos) return
-        if (pos.count === 0) { o.visible = false; o.frustumCulled = false; o.userData.duetGeoChecked = true; window.__duetGeoGuard.empty++; return }
+        if (!pos) { o.userData.duetGeoChecked = true; continue }
+        if (pos.count === 0) { o.visible = false; o.frustumCulled = false; o.userData.duetGeoChecked = true; window.__duetGeoGuard.empty++; continue }
         const a = pos.array
-        // RENDER_CLIP_BLACK_V1：全掃（舊版每 997 抽樣漏檢），NaN 頂點的三角形直接剔除，
-        // 否則 NaN 面被拉成橫跨畫面的黑/穿模多邊形。只動 index，不動其餘 section。
         let bad = false
         for (let i = 0; i < a.length; i++) { if (!Number.isFinite(a[i])) { bad = true; break } }
         if (bad) {
@@ -237,8 +247,13 @@
           window.__duetGeoGuard.nan++
         }
         o.userData.duetGeoChecked = true
-      })
-    }, 2000)
+      }
+    }
+    setInterval(geoGuardCollect, 2000)
+    // PERF_SMOOTH_V1: 白天增亮倍率=1時關掉全屏canvas CSS filter(每幀全屏合成pass)
+    const perfStyle = document.createElement('style')
+    perfStyle.textContent = 'body:not(.duet-bright-on) canvas{filter:none!important}'
+    document.head.appendChild(perfStyle)
     requestAnimationFrame(frame)
   }
 
@@ -340,13 +355,38 @@
   }
 
   let lastFrame = performance.now(); let fpsAvg = 60
+  // PERF_SMOOTH_V1: 幀統計+自適應解析度。GPU<50%仍卡多半主執行緒/合成,
+  // 先降週期工作;持續低fps才降DPR(1.25->1->0.85),恢復後慢慢升回。
+  const perfStats = { frames: 0, longFrames: 0, maxDtMs: 0, dpr: null, rayMs: 0, rayEvals: 0 }
+  let dprLevel = 0; let dprChangedAt = 0; let lowFpsSince = 0; let highFpsSince = 0
+  const DPR_STEPS = [1.25, 1.0, 0.85]
+  window.__duetPerf = () => ({ fps: Math.round(fpsAvg), frames: perfStats.frames,
+    longFrames: perfStats.longFrames, maxDtMs: Math.round(perfStats.maxDtMs),
+    pixelRatio: renderer ? renderer.getPixelRatio() : null, dprLevel,
+    rayMsAvg: perfStats.rayEvals ? +(perfStats.rayMs / perfStats.rayEvals).toFixed(1) : 0, rayEvals: perfStats.rayEvals })
   function frame () {
     requestAnimationFrame(frame)
     if (!inited || !camera) return
     const THREE = window.THREE
     const now = performance.now()
-    const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now
+    const rawDtMs = now - lastFrame
+    const dt = Math.min(0.1, rawDtMs / 1000); lastFrame = now
     if (dt > 0) fpsAvg = fpsAvg * 0.95 + (1 / dt) * 0.05
+    perfStats.frames++
+    if (rawDtMs > 34 && rawDtMs < 1000) perfStats.longFrames++
+    if (rawDtMs < 1000) perfStats.maxDtMs = Math.max(perfStats.maxDtMs * 0.999, rawDtMs)
+    if (renderer && window.__duetTerrainReady && !document.hidden) {
+      if (fpsAvg < 40) { if (!lowFpsSince) lowFpsSince = now; highFpsSince = 0 } else lowFpsSince = 0
+      if (fpsAvg > 57) { if (!highFpsSince) highFpsSince = now } else highFpsSince = 0
+      const baseDpr = Math.min(window.devicePixelRatio || 1, 1.25)
+      if (lowFpsSince && now - lowFpsSince > 3000 && now - dprChangedAt > 4000 && dprLevel < DPR_STEPS.length - 1) {
+        dprLevel++; dprChangedAt = now; lowFpsSince = 0
+        renderer.setPixelRatio(Math.min(baseDpr, DPR_STEPS[dprLevel]))
+      } else if (highFpsSince && now - highFpsSince > 12000 && now - dprChangedAt > 12000 && dprLevel > 0) {
+        dprLevel--; dprChangedAt = now; highFpsSince = 0
+        renderer.setPixelRatio(Math.min(baseDpr, DPR_STEPS[dprLevel]))
+      }
+    }
     const lowFps = fpsAvg < 24
 
     const tod = timeOfDay()
@@ -357,7 +397,7 @@
     const rdChunks = window.__duetRenderDistance || 5 // bot.js viewer viewDistance
     const sf = V.skyAndFog(tod, status && status.biome, rdChunks)
     // 原版太陽沿東(+x)→西(-x)弧線，無傾角；f=0 正午、0.75 日出
-    const sunDir = new THREE.Vector3(-Math.sin(sf.f * Math.PI * 2), Math.cos(sf.f * Math.PI * 2), 0)
+    const sunDir = (C.sunDir || (C.sunDir = new THREE.Vector3())).set(-Math.sin(sf.f * Math.PI * 2), Math.cos(sf.f * Math.PI * 2), 0) // PERF_SMOOTH_V1 重用向量
     const daylight = clamp01(sf.h)
     const sunrise = V.sunriseColor(sf.f)
     // 黑暗度：地下全暗、夜間依日光；白天地表 0（增亮不改白天畫面）
@@ -395,12 +435,13 @@
       window.__duetBrightFactor = brightFactor
       document.documentElement.style.setProperty('--duet-bright', brightFactor.toFixed(3))
       document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.12).toFixed(3))
-      document.documentElement.style.setProperty('--duet-saturate', gammaBright ? '1.05' : '1')
+      document.documentElement.style.setProperty('--duet-saturate', brightFactor > 1.005 ? '1.05' : '1')
+      document.body.classList.toggle('duet-bright-on', brightFactor > 1.005) // PERF_SMOOTH_V1
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
     // 標籤每幀校正（舊版只在倍率變化時更新，第一人稱曾出現增亮中卻看不到標籤）
-    const bl2 = document.getElementById('bright-label')
-    if (!realMode && bl2) { const want = brightFactor > 1.05 ? 'block' : 'none'; if (bl2.style.display !== want) bl2.style.display = want }
+    if (!C.brightEl) C.brightEl = document.getElementById('bright-label')
+    if (!realMode && C.brightEl) { const want = brightFactor > 1.05 ? 'block' : 'none'; if (C.brightEl.style.display !== want) C.brightEl.style.display = want }
     // 實體光照（原版 Lighting.setupLevel）：環境 0.4 + 兩道固定方向光 0.6，再乘位置的 lightmap。
     // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
     const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)
@@ -463,10 +504,11 @@
       blobShadow.visible = window.__duetViewMode && window.__duetViewMode() === 'third' && daylight > 0.15 && !underground
     }
     const hurt = now < hurtUntil
-    document.getElementById('hurt-flash').style.opacity = hurt ? String(0.38 * (hurtUntil - now) / 500) : '0'
-    document.getElementById('crack-overlay').style.display = 'none' // 改用貼面 crackMesh
+    if (!C.hurtEl) { C.hurtEl = document.getElementById('hurt-flash'); C.crackEl = document.getElementById('crack-overlay'); if (C.crackEl) C.crackEl.style.display = 'none' }
+    const hurtOp = hurt ? String(0.38 * (hurtUntil - now) / 500) : '0'
+    if (C.hurtEl && C.hurtEl.style.opacity !== hurtOp) C.hurtEl.style.opacity = hurtOp // PERF_SMOOTH_V1 只在變化時寫DOM
     let botAnim = null
-    if (now - humanoidCacheAt > 500 || !humanoidCache.length) { humanoidCache = findHumanoids(); humanoidCacheAt = now }
+    if (now - humanoidCacheAt > 1000 || !humanoidCache.length) { humanoidCache = findHumanoids(); humanoidCacheAt = now } // PERF_SMOOTH_V1
     const humanoidsNow = humanoidCache
     for (const h of humanoidsNow) {
       const p = new THREE.Vector3(); h.mesh.getWorldPosition(p)
@@ -628,15 +670,16 @@
     steveDebug = { humanoids: humanoidsNow.length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0 }, digging }
     window.__duetSteve = () => steveDebug
     const posAttr = particles.geometry.getAttribute('position')
+    let particlesDirty = false
     for (let i = 0; i < particleData.length; i++) {
       const pd = particleData[i]
-      if (pd.life > 0) {
+      if (pd.life > 0) { particlesDirty = true
         pd.life -= dt; pd.vy -= 14 * dt; pd.vx *= (1 - dt * 1.6); pd.vz *= (1 - dt * 1.6)
         posAttr.setXYZ(i, posAttr.getX(i) + pd.vx * dt, posAttr.getY(i) + pd.vy * dt, posAttr.getZ(i) + pd.vz * dt)
         if (pd.life <= 0) posAttr.setXYZ(i, 0, -999, 0)
       }
     }
-    posAttr.needsUpdate = true
+    if (particlesDirty || crackTarget) posAttr.needsUpdate = true // PERF_SMOOTH_V1 無粒子不每幀上傳buffer
   }
 
   // 掛 renderer.render 取得 scene/camera（不改 bundle、不碰 socket）
@@ -668,7 +711,7 @@
         else camCenter.lerp(rawCenter, Math.min(1, Math.max(0.4, (now - lastCamFrameAt) / 1000 * 14)))
         lastCamFrameAt = now
         const center = camCenter.clone()
-        if (now - lastRayAt > 60) {
+        if (now - lastRayAt > 400) { // PERF_SMOOTH_V1
           lastRayAt = now
           worldMeshes = []
           s.traverse(o => {
@@ -682,7 +725,10 @@
         if (camFrame.az == null) { camFrame.az = behindAz; camFrame.el = 0.3; camFrame.dist = 4.2 }
         const aspect = c.aspect || (window.innerWidth / Math.max(1, window.innerHeight))
         const wantDist = aspect < 0.8 ? 5.8 : aspect < 1.2 ? 5.0 : 4.3
-        if (now - camFrame.at > 220 && worldMeshes.length) {
+        const camMoved = !camFrame.evalCenter || camFrame.evalCenter.distanceTo(center) > 0.4 ||
+          Math.abs(wrapAngle(behindAz - (camFrame.evalAz || 0))) > 0.06
+        if (now - camFrame.at > 260 && worldMeshes.length && (camMoved || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
+          const rayT0 = performance.now()
           camFrame.at = now
           const mats = [...new Set(worldMeshes.map(m => m.material))]
           mats.forEach(m => { m.side = THREE.DoubleSide })
@@ -701,21 +747,36 @@
             }
             return hit
           }
-          let best = null
+          // PERF_SMOOTH_V1 兩段式:先102候選只打中心射線,前6名才補4條偏移射線
+          // (舊版510條射線打地形mesh,three逐三角形檢測,是第三人稱主執行緒卡頓主因)
           const azCands = []
           for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.15, -1.15, 1.55, -1.55, 2.0, -2.0, 2.5, -2.5, Math.PI]) azCands.push(behindAz + off)
-          if (camFrame.tAz != null) azCands.push(camFrame.tAz) // 遲滯:現行角度同分優先,避免左右跳
+          if (camFrame.tAz != null) azCands.push(camFrame.tAz)
+          const scored = []
+          const scoreOf = (az2, e2, hit) => {
+            const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
+            const azDev = Math.abs(wrapAngle(az2 - behindAz))
+            return { az: az2, el: e2, dist: dist2, hit,
+              score: azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + (wantDist - dist2) * 0.55 +
+                (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
+                (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) }
+          }
           for (const az2 of azCands) {
             for (const e2 of [0.3, 0.15, 0.45, 0.65, 0.9, 1.2]) {
-              const hit = clearance(az2, e2)
-              const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
-              const azDev = Math.abs(wrapAngle(az2 - behindAz))
-              const score = azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + (wantDist - dist2) * 0.55 +
-                (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
-                (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) // 狹小空間寧可陡角俯視也不要巨型臉貼鏡頭
-              if (!best || score < best.score) best = { az: az2, el: e2, dist: dist2, score, clear: hit > wantDist + 0.3 }
+              const dir2 = new THREE.Vector3(Math.sin(az2) * Math.cos(e2), Math.sin(e2), Math.cos(az2) * Math.cos(e2))
+              scored.push(scoreOf(az2, e2, rayHit(center, dir2, wantDist + 0.4)))
             }
           }
+          scored.sort((x, y) => x.score - y.score)
+          let best = null
+          for (const cand of scored.slice(0, 6)) {
+            const hit = clearance(cand.az, cand.el)
+            const full = scoreOf(cand.az, cand.el, hit)
+            full.clear = hit > wantDist + 0.3
+            if (!best || full.score < best.score) best = full
+          }
+          perfStats.rayMs += performance.now() - rayT0; perfStats.rayEvals++
+          camFrame.evalCenter = center.clone(); camFrame.evalAz = behindAz
           mats.forEach(m => { m.side = THREE.FrontSide })
           if (best) {
             camFrame.tAz = best.az; camFrame.tEl = best.el; camFrame.tDist = best.dist; camFrame.clear = best.clear
