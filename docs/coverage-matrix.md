@@ -34,3 +34,20 @@
 | 常規通關 | 初學者開局行為、非 speedrun 生活圈節奏 |
 
 | VM 常駐 harness | 自建 | 整合 | mc-harness 彈幕 FIFO/planner 觸發/LLM 佇列，Muse 主機只接 LLM 請求 | ✅ |
+
+## Mindcraft 原生單一駕駛（INTENT_V1，2026-12-15）
+
+| 項目 | 實作 | 狀態 |
+|---|---|---|
+| Intent 契約 | `src/mindcraft/src/agent/intent.js`：數值優先序、可搶占性、搶占後 requeue/drop、timeout、佇列 TTL、cancel token、增量 verify | ✅ repo |
+| 單一派工 | ActionManager 唯一佇列；modes/commands/plan/adopted/coder/autopilot（`__museEnqueue`）只 enqueue intent | ✅ repo |
+| 保命保護 | escapeWater(98)/sealShelter(94)/nightShelter(90)/sleep(88) 執行中不可被任何 intent 搶占（死亡 #59）；只有 !stop/死亡 cancel | ✅ repo |
+| 熔斷 | per-strategy 連敗 3 次指數退避（5s→120s）+ 策略輪替提示；保命 intent 節流不封鎖；log 節流、迴圈必 sleep/yield | ✅ repo |
+| Hung 結案 | deadline abandon + grace + zombie 追蹤 + 非保命隔離，槽位釋放不假死 | ✅ repo |
+| Lag 定位 | drift sampler（250ms）+ lag p50/p95/p99；SIGUSR2 必產 CPU profile（目錄 fallback）；lag>800ms 自動 profile | ✅ repo |
+| 食物 8+16 | food_reserve mode（carry deficit）→ collectFood intent（requeue、熔斷輪替 hunt/cook/farm）；箱子 16 由 runtime chestStore 執行 | ⚠️ 待線上驗證 |
+| 夜間風險 | nightRiskCalc（刷怪時刻/天氣）→ night_shelter intent；黃昏不一刀切 | ✅ repo |
+| 副手 | offhand mode 經佇列 equip（原直呼 bot.equip 繞過已修） | ✅ repo |
+| 任務承諾 | commitment minMs：低於庇護級的 intent 不搶占承諾中小目標；搶占後 requeue 恢復 | ✅ repo |
+| planner/彈幕採納 | overlay 消費 plan/adopted queue → dispatchSurvivalSkill（前置+delta 驗證）；urgent=70 不搶保命 | ✅ repo |
+| 跨夜 soak | compressed fake-world soak 通過；**真實跨夜 soak 未做，線上維持自建 executor，未過門檻不切換** | ❌ 未完成 |

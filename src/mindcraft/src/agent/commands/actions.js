@@ -16,7 +16,10 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         const actionFnWithAgent = async () => {
             await actionFn(agent, ...args);
         };
-        const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
+        // INTENT_V1: commands are normal-priority intents; they queue
+        // behind lifesaving work and resume (requeue) if preempted.
+        const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent,
+            { timeout, resume, priority: 50, onPreempt: 'requeue' });
         if (code_return.interrupted && !code_return.timedout)
             return;
         return code_return.message;
@@ -47,7 +50,7 @@ export const actionsList = [
                     result = 'Error generating code: ' + e.toString();
                 }
             };
-            await agent.actions.runAction('action:newAction', actionFn, {timeout: settings.code_timeout_mins});
+            await agent.actions.runAction('action:newAction', actionFn, {timeout: settings.code_timeout_mins, priority: 25, onPreempt: 'drop'});
             return result;
         }
     },
@@ -55,7 +58,7 @@ export const actionsList = [
         name: '!stop',
         description: 'Force stop all actions and commands that are currently executing.',
         perform: async function (agent) {
-            await agent.actions.stop();
+            await agent.actions.stop({ clearQueue: true }); // !stop also drops queued intents
             agent.clearBotLogs();
             agent.actions.cancelResume();
             agent.bot.emit('idle');

@@ -237,11 +237,15 @@ export class Agent {
     }
 
     requestInterrupt() {
+        // INTENT_V1: every step optional-chained -- a missing plugin
+        // (collectBlock/pvp) previously threw inside the interrupt path,
+        // aborting preemption halfway and leaving the old intent driving.
         this.bot.interrupt_code = true;
-        this.bot.stopDigging();
-        this.bot.collectBlock.cancelTask();
-        this.bot.pathfinder.stop();
-        this.bot.pvp.stop();
+        try { this.bot.stopDigging?.(); } catch {}
+        try { this.bot.collectBlock?.cancelTask?.(); } catch {}
+        try { this.bot.pathfinder?.stop?.(); } catch {}
+        try { this.bot.pvp?.stop?.(); } catch {}
+        try { this.bot.clearControlStates?.(); } catch {}
     }
 
     clearBotLogs() {
@@ -473,7 +477,9 @@ export class Agent {
         });
         this.bot.on('death', () => {
             this.actions.cancelResume();
-            this.actions.stop();
+            // Queued intents are stale after death; clear them so the
+            // respawned bot does not execute pre-death orders.
+            this.actions.stop({ clearQueue: true });
         });
         this.bot.on('kicked', (reason) => {
             if (!this._disconnectHandled) {
@@ -495,8 +501,13 @@ export class Agent {
             }
         });
         this.bot.on('idle', () => {
-            this.bot.clearControlStates();
-            this.bot.pathfinder.stop(); // clear any lingering pathfinder
+            // INTENT_V1: only clear controls when truly idle -- this
+            // handler previously stopped the pathfinder directly even
+            // with intents queued/running (a second driver).
+            if (!this.actions.executing && !this.actions.queue.length) {
+                try { this.bot.clearControlStates(); } catch {}
+                try { this.bot.pathfinder?.stop(); } catch {}
+            }
             this.bot.modes.unPauseAll();
             setTimeout(() => {
                 if (this.isIdle()) {
@@ -508,17 +519,21 @@ export class Agent {
         // Init NPC controller
         this.npc.init();
 
-        // This update loop ensures that each update() is called one at a time, even if it takes longer than the interval
+        // INTENT_V1: update loop always yields (min 50ms) even when an
+        // update overruns the interval -- previously an overrun made
+        // remaining<=0 and the loop spun with no sleep, starving the
+        // event loop it was supposed to monitor. Lag is measured by
+        // ActionManager's drift sampler, not update cadence.
+        this.actions.startLagMonitor?.(250);
         const INTERVAL = 300;
         let last = Date.now();
         setTimeout(async () => {
             while (true) {
                 let start = Date.now();
-                await this.update(start - last);
-                let remaining = INTERVAL - (Date.now() - start);
-                if (remaining > 0) {
-                    await new Promise((resolve) => setTimeout(resolve, remaining));
-                }
+                try { await this.update(start - last); }
+                catch (e) { console.error('[agent] update failed', e); }
+                let remaining = Math.max(50, INTERVAL - (Date.now() - start));
+                await new Promise((resolve) => setTimeout(resolve, remaining));
                 last = start;
             }
         }, INTERVAL);
@@ -530,7 +545,6 @@ export class Agent {
         // NATIVE_FLOWS_V1: event-loop lag audit + native flows tick
         // (viewer/HUD/food/night/offhand/commitment/queues/brain-audit)
         // inside the Mindcraft update loop; no parallel setInterval loops.
-        this.actions.recordLag(Math.max(0, delta - 300));
         await this.bot.modes.update();
         try { this.nativeFlows?.tick(); } catch {}
         this.self_prompter.update(delta);

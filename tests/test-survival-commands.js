@@ -103,8 +103,10 @@ const root = path.join(__dirname, '..');
   // --- reflex modes: priority order + required categories ---
   const prios = SURVIVAL_MODES.map(m => m.priority);
   assert.deepStrictEqual(prios, [...prios].sort((a, b) => b - a), 'priority desc');
+  // INTENT_V1: water_escape outranks combat (death #59: combat reflex
+  // interrupted escapeWater); combat/hunger suppressed while drowning.
   assert.deepStrictEqual(SURVIVAL_MODES.map(m => m.id),
-    ['self_preservation', 'water_escape', 'night_shelter', 'cowardice',
+    ['water_escape', 'self_preservation', 'night_shelter', 'cowardice',
      'hunger', 'anti_circle', 'food_reserve', 'item_collecting', 'offhand']);
   for (const m of SURVIVAL_MODES) {
     assert(S.getSurvivalSkill(m.skillId), `${m.id} -> registered skill`);
@@ -125,8 +127,8 @@ const root = path.join(__dirname, '..');
   assert(!activeIds({ stuckSeconds: 25, netDisplacement: 5, pathLength: 9 }).includes('anti_circle'));
   // simultaneous triggers come back in priority order
   assert.deepStrictEqual(
-    activeIds({ health: 10, headInWater: true, food: 8, offhandMismatch: true }),
-    ['self_preservation', 'water_escape', 'hunger', 'offhand']);
+    activeIds({ health: 10, headInWater: true, inWater: true, food: 8, offhandMismatch: true }),
+    ['water_escape', 'offhand'], 'drowning: only water escape (+offhand) fires');
 
   // --- snapshotFromBot on a plain fake ---
   const fakeBot = { health: 18, food: 14, oxygenLevel: 9, time: { timeOfDay: 14000 },

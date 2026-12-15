@@ -67,6 +67,7 @@ export class SelfPrompter {
             
             let used_command = await this.agent.handleMessage('system', msg, -1);
             if (!used_command) {
+                await new Promise(r => setTimeout(r, 500)); // never spin on instant failures
                 no_command_count++;
                 if (no_command_count >= MAX_NO_COMMAND) {
                     let out = `Agent did not use command in the last ${MAX_NO_COMMAND} auto-prompts. Stopping auto-prompting.`;

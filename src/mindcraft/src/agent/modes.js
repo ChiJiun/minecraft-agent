@@ -16,39 +16,52 @@ const survival_modes_list = SURVIVAL_MODES.map(m => ({
     name: m.name,
     description: m.description,
     interrupts: m.interrupts,
+    priority: m.priority, // INTENT_V1: numeric intent priority for execute()
+    skillId: m.skillId,
     on: m.on,
     active: false,
-    update: async function (agent) {
+    update: async function (agent, shared) {
         const executor = resolveSurvivalExecutor(agent);
         if (!executor) return; // not wired: registered, not executed
         if (m.priority < 60 && agent.actions.executing) return; // low-priority modes only when idle
-        const _dec = offhandDecision(agent.bot);
-        const snapshot = snapshotFromBot(agent.bot, {
+        // INTENT_V1: one snapshot per 300ms tick, shared by all modes.
+        // Previously every surv_* mode recomputed snapshotFromBot +
+        // offhandDecision (entity/inventory scans x9 per tick), a sync
+        // load spike on the shared VM exactly when reflexes fired.
+        const _dec = shared?.offhandDecision ?? offhandDecision(agent.bot);
+        const snapshot = shared?.snapshot ?? snapshotFromBot(agent.bot, {
             nightMustShelter: nightRiskCalc(agent.bot.time?.timeOfDay ?? 0).mustShelter,
             offhandMismatch: !!_dec && agent.bot.inventory.slots[45]?.name !== _dec.name,
             flags: { sheltered: !!agent.memory_bank?.survival?.shelter },
         });
-        if (m.id === 'offhand') { // native equip, no executor dispatch
+        if (m.id === 'offhand') {
+            // INTENT_V1: equip goes through the single slot like
+            // everything else (was a direct bot.equip bypass that could
+            // race craft/place hand use).
             if (!snapshot.offhandMismatch || Date.now() - (this._lastOffhandAt || 0) < 3000) return;
             this._lastOffhandAt = Date.now();
             const it = agent.bot.inventory.items().find(i => i.name === _dec.name);
-            if (it) { try { await agent.bot.equip(it, 'off-hand'); say(agent, `offhand -> ${_dec.name} (${_dec.purpose})`); } catch {} }
+            if (it) execute(this, agent, async () => {
+                try { await agent.bot.equip(it, 'off-hand'); say(agent, `offhand -> ${_dec.name} (${_dec.purpose})`); } catch {}
+            });
             return;
         }
         if (!m.when(snapshot)) return;
         const nowMs = Date.now();
         if (nowMs - (this._lastDispatchAt || 0) < (m.priority >= 90 ? 10000 : 5000)) return; // NATIVE_SOAK reflex throttle: interrupt spam aborted digging
         this._lastDispatchAt = nowMs;
-        execute(this, agent, async () => {
+        execute(this, agent, async (ctx) => {
             const r = await dispatchSurvivalSkill(m.skillId, executor,
-                { agent, snapshotBefore: snapshot, getSnapshot: () => snapshotFromBot(agent.bot) });
+                { agent, snapshotBefore: snapshot, token: ctx?.token,
+                  getSnapshot: () => snapshotFromBot(agent.bot) });
             say(agent, `survival mode ${m.id}: ${r.status}`);
+            return r;
         });
     }
 }));
 
 async function say(agent, message) {
-    agent.bot.modes.behavior_log += message + '\n';
+    agent.bot.modes.behavior_log = (agent.bot.modes.behavior_log + message + '\n').slice(-4000);
     if (agent.shut_up || !settings.narrate_behavior) return;
     agent.openChat(message);
 }
@@ -80,9 +93,16 @@ const modes_list = [
             if (!block) block = {name: 'air'}; // hacky fix when blocks are not loaded
             if (!blockAbove) blockAbove = {name: 'air'};
             if (blockAbove.name === 'water') {
-                // does not call execute so does not interrupt other actions
-                if (!bot.pathfinder.goal) {
-                    bot.setControlState('jump', true);
+                // INTENT_V1: was a direct setControlState('jump') bypass
+                // racing the running intent. Route through the slot as a
+                // protected water-escape intent (surv_water_escape is the
+                // primary path; this stock mode is off by default).
+                if (!bot.pathfinder.goal && !agent.actions.executing) {
+                    execute(this, agent, async () => {
+                        bot.setControlState('jump', true);
+                        await new Promise(r => setTimeout(r, 1000));
+                        bot.setControlState('jump', false);
+                    });
                 }
             }
             else if (this.fall_blocks.some(name => blockAbove.name.includes(name))) {
@@ -126,8 +146,8 @@ const modes_list = [
                     await skills.moveAway(bot, 20);
                 });
             }
-            else if (agent.isIdle()) {
-                bot.clearControlStates(); // clear jump if not in danger or doing anything else
+            else if (agent.isIdle() && !agent.actions.queue.length) {
+                bot.clearControlStates(); // idle only: never clear a queued/running intent's controls
             }
         }
     },
@@ -311,6 +331,7 @@ const modes_list = [
         last_entity: null,
         next_change: 0,
         update: function (agent) {
+            if (!agent.isIdle() || agent.actions.queue.length) return; // never steal gaze from an intent
             const entity = agent.bot.nearestEntity();
             let entity_in_view = entity && entity.position.distanceTo(agent.bot.entity.position) < 10 && entity.name !== 'enderman';
             if (entity_in_view && entity !== this.last_entity) {
@@ -347,19 +368,32 @@ const modes_list = [
     }
 ];
 
-async function execute(mode, agent, func, timeout=-1) {
+const STOCK_MODE_PRIORITY = { self_preservation: 96, unstuck: 70, cowardice: 85,
+    self_defense: 85, hunting: 55, item_collecting: 50, torch_placing: 45, elbow_room: 30 };
+let _lastModeLogAt = {};
+async function execute(mode, agent, func, timeout = -1) {
     if (agent.self_prompter.isActive())
         agent.self_prompter.stopLoop();
     let interrupted_action = agent.actions.currentActionLabel;
     mode.active = true;
-    // EXEC_SINGLE_V3: fire-and-forget. agent.update() awaits mode.update();
-    // awaiting a minutes-long skill froze modes/native-flows/heartbeat.
-    mode.active = true;
-    agent.actions.enqueue(`mode:${mode.name}`, async () => { await func(); },
-        { timeout, priority: mode.interrupts?.includes('all') ? 'reflex' : 'normal' })
+    // INTENT_V1: fire-and-forget enqueue with the mode's numeric
+    // priority. agent.update() awaits mode.update(), so awaiting a
+    // minutes-long skill here froze modes/heartbeat (EXEC_SINGLE_V3);
+    // preemption is decided by ActionManager.canPreempt, so a reflex
+    // can no longer interrupt protected lifesaving work (death #59).
+    const priority = mode.priority ?? STOCK_MODE_PRIORITY[mode.name]
+        ?? (mode.interrupts?.includes('all') ? 90 : 30);
+    agent.actions.enqueue(`mode:${mode.name}`, async (ctx) => func(ctx),
+        { timeout: timeout > 0 ? timeout : undefined, priority,
+          skillId: mode.skillId || undefined,
+          onPreempt: priority >= 80 ? 'drop' : 'requeue' })
         .then(code_return => {
             mode.active = false;
-            console.log(`Mode ${mode.name} finished executing, code_return: ${code_return?.message}`);
+            const now = Date.now();
+            if (now - (_lastModeLogAt[mode.name] || 0) >= 30000) {
+                _lastModeLogAt[mode.name] = now;
+                console.log(`Mode ${mode.name} finished, status: ${code_return?.status || code_return?.message}`);
+            }
             const should_reprompt = interrupted_action && !agent.actions.resume_func
                 && !agent.self_prompter.isActive() && !code_return?.interrupted;
             if (should_reprompt) {
@@ -368,9 +402,6 @@ async function execute(mode, agent, func, timeout=-1) {
                 agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.\n        Your behavior log: ${logs}\nRespond accordingly.`);
             }
         }).catch(() => { mode.active = false; });
-    return;
-
-    return;
 }
 
 let _agent = null;
@@ -444,10 +475,23 @@ class ModeController {
         if (_agent.isIdle()) {
             this.unPauseAll();
         }
+        // INTENT_V1: compute the survival snapshot + offhand decision
+        // once per tick and share them; yield between modes so a heavy
+        // mode check cannot starve the event loop in one sync burst.
+        let shared = null;
+        try {
+            const dec = offhandDecision(_agent.bot);
+            shared = { offhandDecision: dec, snapshot: snapshotFromBot(_agent.bot, {
+                nightMustShelter: nightRiskCalc(_agent.bot.time?.timeOfDay ?? 0).mustShelter,
+                offhandMismatch: !!dec && _agent.bot.inventory.slots[45]?.name !== dec.name,
+                flags: { sheltered: !!_agent.memory_bank?.survival?.shelter },
+            }) };
+        } catch {}
         for (let mode of modes_list) {
             let interruptible = mode.interrupts.some(i => i === 'all') || mode.interrupts.some(i => i === _agent.actions.currentActionLabel);
             if (mode.on && !mode.paused && !mode.active && (_agent.isIdle() || interruptible)) {
-                await mode.update(_agent);
+                await mode.update(_agent, shared);
+                await new Promise(r => setImmediate(r));
             }
             if (mode.active) break;
         }

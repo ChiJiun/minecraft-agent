@@ -7,8 +7,8 @@
 // viewer/front services on the VM.
 import fs from 'fs';
 import path from 'path';
-import { writeAtomic, appendAsync } from '../../../bot/runtime/atomic-write.js'; // ATOMIC_WRITE_V1
-import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot, getSurvivalSkill } from './commands/survival.js';
+import { evaluateSurvivalModes, resolveSurvivalExecutor, snapshotFromBot, getSurvivalSkill, dispatchSurvivalSkill } from './commands/survival.js';
+import { PRIORITY } from './intent.js';
 
 const COOKED = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato'];
 export function nightRiskCalc(tod, weather = 'clear') {
@@ -54,10 +54,12 @@ export function attachOverlay(agent) {
                     action: agent.actions?.currentActionLabel || '',
                     queue: (agent.actions?.queue || []).map(q => q.actionLabel),
                     lag: agent.actions?.lagStats?.() || null,
+                    running: agent.actions?.currentActionLabel || '',
+                    zombies: agent.actions?._zombies?.size || 0,
                     hp: bot.health, food: bot.food, tod: bot.time?.timeOfDay ?? null,
                     pos: bot.entity ? [bot.entity.position.x, bot.entity.position.y, bot.entity.position.z] : null };
-                // ATOMIC_WRITE_V1: async, unique tmp, latest wins (was writeFileSync+renameSync every 2s)
-                writeAtomic(path.join(dir, 'mindcraft-heartbeat.json'), JSON.stringify(hb));
+                const tmp = path.join(dir, 'mindcraft-heartbeat.json.tmp');
+                fs.writeFileSync(tmp, JSON.stringify(hb)); fs.renameSync(tmp, path.join(dir, 'mindcraft-heartbeat.json'));
             } catch {}
         },
         publish() {
@@ -85,7 +87,9 @@ export function attachOverlay(agent) {
                         offhandMismatch: !!dec && off?.name !== dec.name })).map(m => m.id) };
                 bot.museOffhand = fw.offhand;
                 bot.museGoal = bot.museGoal || '主線通關打龍｜全成就挑戰';
-                writeAtomic(path.join(dir, 'mindcraft-state.json'), JSON.stringify(fw)); // ATOMIC_WRITE_V1
+                const tmp = path.join(dir, 'mindcraft-state.json.tmp');
+                fs.writeFileSync(tmp, JSON.stringify(fw));
+                fs.renameSync(tmp, path.join(dir, 'mindcraft-state.json'));
                 agent.memory_bank?.saveFile();
             } catch {}
         },
@@ -105,14 +109,27 @@ export function attachOverlay(agent) {
                     && plan.priority !== 'urgent'
                     && !plan.tasks.every(t => nightSafe.includes(t.id))) continue; // defer to dawn, not dropped
                 this.seenPlans.add(plan.id);
+                if (this.seenPlans.size > 200) this.seenPlans = new Set([...this.seenPlans].slice(-100)); // bounded
                 const _foodFirst = ['collectFood','huntFood','cookFood','farmCycle','fish'];
                 const _tasks = foodReserve(bot).carryCooked === 0 ? [...plan.tasks].sort((a,b)=>(_foodFirst.includes(b.id)?1:0)-(_foodFirst.includes(a.id)?1:0)) : plan.tasks;
                 for (const t of _tasks.slice(0, 6)) {
                     if (!getSurvivalSkill(t.id)) continue;
-                    agent.actions.enqueue(`plan:${t.id}`, async () => {
+                    // INTENT_V1: planner/adopted intents go through
+                    // dispatchSurvivalSkill (preconditions + delta verify;
+                    // was a raw executor call bypassing both), and
+                    // "urgent" maps to 70 -- it may preempt normal work
+                    // but never protected lifesaving work.
+                    const adopted = file === 'adopted-queue.json';
+                    agent.actions.enqueue(`${adopted ? 'adopted' : 'plan'}:${t.id}`, async (ctx) => {
                         const executor = resolveSurvivalExecutor(agent);
-                        if (executor) await executor(t.id, { count: t.n });
-                    }, { priority: plan.priority === 'urgent' ? 'reflex' : 'normal' });
+                        if (!executor) return { ok: false, status: 'not_wired' };
+                        return dispatchSurvivalSkill(t.id, executor,
+                            { agent, args: { count: t.n }, token: ctx?.token,
+                              getSnapshot: () => snapshotFromBot(bot) });
+                    }, { skillId: t.id,
+                         priority: plan.priority === 'urgent' ? PRIORITY.urgent_plan
+                             : adopted ? PRIORITY.adopted : PRIORITY.plan,
+                         onPreempt: 'requeue' });
                 }
                 agent.actions._brain({ event: 'plan_enqueued', planId: plan.id, file, tasks: plan.tasks.map(t => t.id) });
             }
@@ -121,7 +138,7 @@ export function attachOverlay(agent) {
                 this.seenPlans.add('coder:' + coder.id);
                 agent.actions.enqueue('newAction', async () => {
                     if (agent.survivalCoder) await agent.survivalCoder(coder.code, coder.timeoutMs);
-                });
+                }, { priority: PRIORITY.coder, timeoutMs: (coder.timeoutMs || 120000) + 30000, onPreempt: 'drop' });
             }
         },
         writeBrainAudit() {
@@ -129,7 +146,7 @@ export function attachOverlay(agent) {
                 const entry = { at: new Date().toISOString(), lag: agent.actions?.lagStats?.(),
                     audit: agent.actions?.audit, brain: (agent.actions?.brainLog || []).slice(-5),
                     hp: bot.health, food: bot.food, phase: nightRiskCalc(bot.time?.timeOfDay ?? 0).level };
-                appendAsync(path.join(dir, 'brain-audit.jsonl'), JSON.stringify(entry) + '\n'); // ATOMIC_WRITE_V1
+                fs.appendFileSync(path.join(dir, 'brain-audit.jsonl'), JSON.stringify(entry) + '\n');
             } catch {}
         },
     };

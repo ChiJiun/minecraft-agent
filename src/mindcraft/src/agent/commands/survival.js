@@ -239,9 +239,19 @@ export async function dispatchSurvivalSkill(id, executor, ctx = {}) {
         return { ok: false, status: 'precondition_failed', skillId: id, label: skill.label,
             executed: false, verified: null, missing: pre.missing, unchecked: pre.unchecked };
     let result;
-    try { result = await fn(id, args, { ...ctx, skill }); }
-    catch (e) {
-        return { ok: false, status: 'executor_failed', skillId: id, label: skill.label,
+    try {
+        // INTENT_V1: a hung executor must not hold the slot forever even
+        // when dispatch is called outside ActionManager's deadline.
+        const run = Promise.resolve().then(() => fn(id, args, { ...ctx, skill }));
+        run.catch(() => {}); // zombie rejection must not crash the process
+        result = ctx.timeoutMs > 0
+            ? await Promise.race([run, new Promise((_, rej) =>
+                setTimeout(() => rej(new Error('EXECUTOR_TIMEOUT')), ctx.timeoutMs))])
+            : await run;
+    } catch (e) {
+        const timedOut = String(e?.message || e) === 'EXECUTOR_TIMEOUT';
+        return { ok: false, status: timedOut ? 'executor_timeout' : 'executor_failed',
+            skillId: id, label: skill.label,
             executed: true, verified: null, error: String(e?.message || e) };
     }
     const after = ctx.snapshotAfter || (ctx.getSnapshot ? await ctx.getSnapshot() : null);
@@ -282,10 +292,12 @@ export const survivalList = SURVIVAL_SKILLS.map(skill => ({
         const ctx = { agent, args: skill.arg ? { count } : {},
             getSnapshot: agent?.bot ? () => snapshotFromBot(agent.bot) : null };
         let outcome = { status: 'superseded', executed: false, verified: false, message: 'superseded/deduped reflex' };
-        const run = async () => { outcome = await dispatchSurvivalSkill(skill.id, executor, ctx); };
+        const run = async (ictx) => { outcome = await dispatchSurvivalSkill(skill.id, executor, { ...ctx, token: ictx?.token }); return outcome; };
         if (agent?.actions?.enqueue && executor)
-            await agent.actions.enqueue(`action:${skill.id}`, run,
-                { priority: ['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck'].includes(skill.id) ? 'reflex' : 'normal' });
+            // INTENT_V1: numeric priority/protected/timeout come from
+            // SKILL_INTENT; a command can no longer preempt protected
+            // lifesaving work by being labelled 'reflex'.
+            await agent.actions.enqueue(`action:${skill.id}`, run, { skillId: skill.id });
         else if (agent?.actions?.runAction && executor)
             await agent.actions.runAction(`action:${skill.id}`, run);
         else await run();
@@ -308,18 +320,21 @@ function mode(id, priority, label, trigger, skillId, interrupts, when) {
             + ' Inert until a survival executor is injected.' });
 }
 export const SURVIVAL_MODES = Object.freeze([
-    mode('self_preservation', 100, '戰鬥保命', 'hp<=12 or hostile<=12', 'fleeOrFight', ['all'],
-        s => s.health <= 12 || (s.hostileDist != null && s.hostileDist <= 12 && (!s.enclosed || s.hostileDist <= 4))),
-    mode('water_escape', 95, '逃水', 'oxygen<=16 or head in water', 'escapeWater', ['all'],
+    // INTENT_V1 priorities: water_escape (98, protected) outranks combat
+    // (96); combat/hunger/night triggers are suppressed while the head is
+    // in water so they cannot fight the escape (death #59).
+    mode('water_escape', 98, '逃水', 'oxygen<=16 or head in water', 'escapeWater', ['all'],
         s => !!s.headInWater || (s.inWater && (s.oxygen ?? 20) <= 16)),
+    mode('self_preservation', 96, '戰鬥保命', 'hp<=12 or hostile<=12 (not while drowning)', 'fleeOrFight', ['all'],
+        s => !s.headInWater && (s.health <= 12 || (s.hostileDist != null && s.hostileDist <= 12 && (!s.enclosed || s.hostileDist <= 4)))),
     mode('night_shelter', 90, '夜間庇護', 'night spawn risk (mustShelter)', 'nightShelter', ['all'],
-        s => !!s.nightMustShelter && !s.flags?.sheltered),
+        s => !!s.nightMustShelter && !s.flags?.sheltered && !s.headInWater),
     mode('cowardice', 85, '拉距避敵', 'creeper<=10 or skeleton<=16 without shield', 'fleeOrFight', ['all'],
         s => (!s.enclosed || (s.creeperDist != null && s.creeperDist <= 4))
             && ((s.creeperDist != null && s.creeperDist <= 10)
             || (s.skeletonDist != null && s.skeletonDist <= 16 && !s.inventory?.shield))),
-    mode('hunger', 80, '進食', 'food<=12, or hp<18 with cooked food', 'eat', ['all'],
-        s => s.food <= 12 || (s.health < 18 && countMatching(s.inventory, COOKED) > 0)),
+    mode('hunger', 80, '進食', 'food<=12, or hp<18 with cooked food (not in water)', 'eat', ['all'],
+        s => !s.inWater && (s.food <= 12 || (s.health < 18 && countMatching(s.inventory, COOKED) > 0))),
     mode('anti_circle', 70, '防繞圈', '20s net<2 but path>6 or yaw>2 turns (watchdog fields)', 'unstuck', ['all'],
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2
             && ((s.pathLength ?? 0) > 6 || (s.yawTurns ?? 0) > 2)),
@@ -348,15 +363,22 @@ export function snapshotFromBot(bot, opts = {}) {
         ? [bot.entity.position.x, bot.entity.position.y, bot.entity.position.z] : null;
     const blockName = dy => { try { return bot.blockAt(bot.entity.position.offset(0, dy, 0))?.name; } catch { return null; } };
     const head = blockName(1), feet = blockName(0);
+    // INTENT_V1: single pass over entities (was one full scan per query:
+    // hostile/creeper/skeleton/item = 4 scans per snapshot, x9 modes).
+    const nearestByName = {};
+    try {
+        if (bot.entity) for (const e of Object.values(bot.entities || {})) {
+            if (!e?.position || !e.name) continue;
+            const d = e.position.distanceTo(bot.entity.position);
+            if (nearestByName[e.name] == null || d < nearestByName[e.name]) nearestByName[e.name] = d;
+        }
+    } catch {}
     const nearest = names => {
         let best = null;
-        try {
-            for (const e of Object.values(bot.entities || {})) {
-                if (!e?.position || !names.includes(e.name) || !bot.entity) continue;
-                const d = e.position.distanceTo(bot.entity.position);
-                if (best == null || d < best) best = d;
-            }
-        } catch {}
+        for (const n of names) {
+            const d = nearestByName[n];
+            if (d != null && (best == null || d < best)) best = d;
+        }
         return best;
     };
     const tod = bot.time?.timeOfDay ?? null;

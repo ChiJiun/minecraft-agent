@@ -3,6 +3,7 @@
 // danmaku queues, food/night/offhand/task-commitment state. No external LLM API;
 // !newAction code is Muse-generated and sandbox-only; no new public port.
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Agent } from './src/agent/agent.js';
@@ -52,16 +53,25 @@ process.env.MUSE_MEMORY_BANK_FILE = process.env.MUSE_MEMORY_BANK_FILE || '/srv/m
 // which captures the recurring sync blocking point after it recovers.
 import inspector from 'inspector';
 let _profiling = false, _lastProfileAt = 0;
-function cpuProfile(reason, secs = 10) {
-    if (_profiling || Date.now() - _lastProfileAt < 600000) return;
+function cpuProfile(reason, secs = 10, force = false) {
+    // INTENT_V1: manual SIGUSR2 always profiles (was silently swallowed
+    // by the 10-minute cooldown, so the 2026-12-15 freeze produced no
+    // profile); auto lag profiles keep a 60s cooldown. Profile dir
+    // falls back to tmp when the VM path is not writable.
+    if (_profiling || (!force && Date.now() - _lastProfileAt < 60000)) return;
     _profiling = true; _lastProfileAt = Date.now();
     try {
-        const dir = process.env.MUSE_PROFILE_DIR || '/srv/minecraft/mindcraft/profiles';
-        fs.mkdirSync(dir, { recursive: true });
+        let dir = process.env.MUSE_PROFILE_DIR || '/srv/minecraft/mindcraft/profiles';
+        try { fs.mkdirSync(dir, { recursive: true }); fs.accessSync(dir, fs.constants.W_OK); }
+        catch { dir = path.join(os.tmpdir(), 'muse-profiles'); fs.mkdirSync(dir, { recursive: true }); }
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
         fs.writeFileSync(path.join(dir, `diag-${stamp}.json`), JSON.stringify({
             reason, at: stamp, pid: process.pid, skill: globalThis.__currentSkill || null,
             loopLagMs: globalThis.__loopLagMs || 0, actionDepth: globalThis.__museActionDepth || 0,
+            action: globalThis.__mindcraftAgent?.actions?.currentActionLabel || null,
+            queue: (globalThis.__mindcraftAgent?.actions?.queue || []).map(q => q.actionLabel),
+            lag: globalThis.__mindcraftAgent?.actions?.lagStats?.() || null,
+            breaker: globalThis.__mindcraftAgent?.actions?.breaker?.snapshot?.() || null,
             memory: process.memoryUsage(),
         }, null, 2));
         const session = new inspector.Session();
@@ -76,9 +86,20 @@ function cpuProfile(reason, secs = 10) {
         }));
     } catch (e) { _profiling = false; console.error('[cpu-prof] failed', e.message); }
 }
-process.on('SIGUSR2', () => cpuProfile('sigusr2', 10));
-setInterval(() => { if ((globalThis.__loopLagMs || 0) > 800) cpuProfile('lag-spike', 5); }, 5000).unref?.();
+process.on('SIGUSR2', () => cpuProfile('sigusr2', 10, true));
+// Own drift sampler: __loopLagMs was only set by the embedded runtime,
+// so before/without it the lag-spike profile could never fire.
+let _lagExpected = Date.now() + 250;
+setInterval(() => {
+    const now = Date.now();
+    const lag = Math.max(0, now - _lagExpected);
+    _lagExpected = now + 250;
+    globalThis.__loopLagMs = Math.max(lag, globalThis.__loopLagMs || 0);
+    if (lag > 800) cpuProfile('lag-spike', 5);
+    else if (lag < 100) globalThis.__loopLagMs = lag;
+}, 250).unref?.();
 const agent = new Agent();
+globalThis.__mindcraftAgent = agent;
 const origStart = agent.start.bind(agent);
 // MINDCRAFT_EMBEDDED_V1: after spawn, attach the survival runtime to the
 // same bot instance and inject it as the commands/modes executor. The
@@ -92,6 +113,12 @@ function attachRuntime() {
         // NO_BLOCK_V1 dual-mutex merge: bot runtime skills (autopilot +
         // reflex intervals) enqueue here instead of a second private queue.
         globalThis.__museEnqueue = (label, fn, opts) => agent.actions.enqueue(label, fn, opts);
+        // INTENT_V1 contract for the embedded runtime: when this flag is
+        // set, its autopilot/reflexes must submit intents via
+        // __museEnqueue only -- no direct pathfinder/dig/place/goto and
+        // no private queue (dual-loop freeze root cause).
+        globalThis.__museSingleDriver = true;
+        process.env.MUSE_SINGLE_DRIVER = '1';
         process.env.MUSE_EMBEDDED = '1';
         process.env.MUSE_SURVIVAL_RUNTIME = '1';
         const require = createRequire(import.meta.url);
