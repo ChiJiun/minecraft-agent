@@ -186,3 +186,5 @@ state.humanOpening 每輪給 phase/near(羊牛豬雞村民距離)/bed/food/start
 - 重規劃邊界（DEPS/Plan4MC）：只改 parent goal 未完成 frontier，已 succeeded 不重排不重做。Select 只排 requires 已滿足且 safety gate 通過者，依主線價值、距離、預估時間、風險、失敗歷史、新穎度排序。寫 plan 前 JARVIS-1 self-check 材料/工具/距離/夜晚/食物/回程；失敗後 descriptor+explanation 再 replan。
 - 記憶（GITM/JARVIS-1）：成功軌跡以 task+context（biome/phase/inventory bucket）存 experience；失敗存 descriptor、failureClass、explanation、changedStrategy。規劃前檢索同 task/同失敗簽名。
 - 指標：unfinishedSwitches 目標0、interruptResumeRate、resumeSuccessRate、falseSuccessRate、sameFailureRetryRate、partialProgressRetained。直播顯示小目標 progress/target 與狀態/延後原因。
+
+- BED_OPPORTUNISTIC_V1（2026-12-15 使用者：床找羊浪費時間）：planner 不要排長時間 getWoolBed 找羊。床僅機會型（羊≤32格/同色羊毛≥3/村莊床≤32格順手做），無床封閉庇護+火把過夜，不阻塞食物/基地/鐵。依環境評分排任務：附近資源、時間、hp/food、敵對、地形。
