@@ -414,11 +414,12 @@
           if (advCnt.textContent !== advCount) advCnt.textContent = advCount
           advBtn.title = 'Advancements ' + advCount + ' (L)'
         }
-        // SURVIVED_PLAYED_DAYS_V1 兩個天數並列(使用者澄清:累積存活天數跟遊玩天數都寫):
-        // 累積存活天數=遊戲內世界天數 Day N(跨死亡累計);遊玩天數=現實天數,2026-12-13(台北)開播起算第1天
-        const dayNum = s.survivalDays ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
-        const survived = dayNum != null ? '<span class="survived-pill" title="Cumulative in-game days survived (across deaths)"><small>Survived</small><b>' + dayNum + '</b><small>days</small></span>' : ''
-        let playedDays = s.playDays ?? s.playedDays ?? null
+        // SURVIVED_CURRENT_LIFE_V1 (使用者:Survived死掉就要重新算):
+        // Survived=單條命連續存活天數(死亡歸零,bot memory.life 計時);
+        // Days played=累積遊玩天數(現實天數,2026-12-13台北開播起算第1天,不歸零)
+        const survivedDays = s.survivalDays ?? (s.survival && s.survival.survivalDays)
+        const survived = survivedDays != null ? '<span class="survived-pill" title="Days survived on the current life (resets on death)"><small>Survived</small><b>' + survivedDays + '</b><small>days</small></span>' : ''
+        let playedDays = s.playDays ?? s.playedDays ?? (s.survival && s.survival.playDays) ?? null
         if (playedDays == null) {
           try {
             const tp = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())

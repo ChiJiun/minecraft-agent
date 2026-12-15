@@ -45,6 +45,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
       biome,
       inventory: inv,
       timeOfDay: bot.time ? bot.time.timeOfDay : null,
+      survivalDays: bot.museSurvival ? bot.museSurvival.survivalDays : null, worldDay: bot.museSurvival ? bot.museSurvival.worldDay : (bot.time ? Math.floor(bot.time.age / 24000) + 1 : null), playDays: bot.museSurvival ? bot.museSurvival.playDays : null, // SURVIVED_CURRENT_LIFE_V1:單條命存活天數,死亡歸零;playDays累積遊玩天數
       firstPersonDefault: firstPersonState, viewers: sockets.length, maxViewers: MAX_VIEWERS
     }
   }
@@ -53,7 +54,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   })
   app.get(prefix + '/toggle-view', (req, res) => {
     firstPersonState = !firstPersonState
-    console.log('[viewer] 預設視角切換為', firstPersonState ? '第一人稱' : '第三人稱')
+    console.log('[viewer] default view switched to', firstPersonState ? 'First person' : 'Third person')
     res.json({ firstPerson: firstPersonState, mode: firstPersonState ? 'first-person' : 'third-person' })
   })
   app.get(prefix + '/status.json', (req, res) => res.json(statusData()))
@@ -62,7 +63,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   const dmFs = require('fs')
   const DM_FILE = '/srv/minecraft/bot/danmaku.jsonl'
   const DM_MAX_LEN = 60
-  const DM_BANNED = ['幹你娘','幹你','靠北','靠腰','機掰','雞掰','白癡','智障','fuck','shit','bitch','nigger','porn','賭博','娛樂城','加賴','加line','私訊我','http://','https://','www.','.com','.tw','.net','discord.gg','t.me/']
+  const DM_BANNED = ['Fuck your mother','fuck you','Damn it','Damn it','Fuck','Fucking annoying','Moron','Idiot','fuck','shit','bitch','nigger','porn','gambling','Casino','Add on Line','Add on Line','DM me','http://','https://','www.','.com','.tw','.net','discord.gg','t.me/']
   const dmRecent = []
   try {
     const lines = dmFs.readFileSync(DM_FILE, 'utf8').trim().split('\n').slice(-50)
@@ -77,7 +78,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
     const ip = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?'
     const now = Date.now()
     while (dmGlobal.length && now - dmGlobal[0] > 60000) dmGlobal.shift()
-    if (dmGlobal.length >= 60) return res.status(429).json({ ok: false, error: '彈幕太熱鬧，稍後再發' })
+    if (dmGlobal.length >= 60) return res.status(429).json({ ok: false, error: 'Chat too lively, post later' })
     // cookie 識別防出口 IP 輪替繞過頻率限制
     let dmId = ((req.headers.cookie || '').match(/dm_id=([a-z0-9]{8,32})/) || [])[1]
     if (!dmId) {
@@ -87,14 +88,14 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
     const rateKey = dmId // cookie為主鍵，IP輪替繞不過；IP另計
     const hits = (dmRate.get(rateKey) || []).filter(t => now - t < 60000)
     const ipHits = (dmRate.get('ip:' + ip) || []).filter(t => now - t < 60000)
-    if (ipHits.length >= 20) return res.status(429).json({ ok: false, error: '一分鐘最多 10 則' })
-    if (hits.length && now - hits[hits.length - 1] < 3000) return res.status(429).json({ ok: false, error: '太快了，3 秒後再發' })
-    if (hits.length >= 10) return res.status(429).json({ ok: false, error: '一分鐘最多 10 則' })
+    if (ipHits.length >= 20) return res.status(429).json({ ok: false, error: 'At most 10 per minute' })
+    if (hits.length && now - hits[hits.length - 1] < 3000) return res.status(429).json({ ok: false, error: 'Too fast, post again in 3 seconds' })
+    if (hits.length >= 10) return res.status(429).json({ ok: false, error: 'At most 10 per minute' })
     const text = dmClean(req.body && req.body.text, DM_MAX_LEN)
-    const name = dmClean(req.body && req.body.name, 16) || '觀眾'
-    if (!text) return res.status(400).json({ ok: false, error: '留言不能空白' })
+    const name = dmClean(req.body && req.body.name, 16) || 'viewer'
+    if (!text) return res.status(400).json({ ok: false, error: 'comment cannot be blank' })
     const lower = text.toLowerCase()
-    if (DM_BANNED.some(w => lower.includes(w))) return res.status(400).json({ ok: false, error: '留言含不允許內容' })
+    if (DM_BANNED.some(w => lower.includes(w))) return res.status(400).json({ ok: false, error: 'comment contains disallowed content' })
     hits.push(now); dmRate.set(rateKey, hits); ipHits.push(now); dmRate.set('ip:' + ip, ipHits); dmGlobal.push(now)
     if (dmRate.size > 500) for (const [k, v] of dmRate) if (!v.length || now - v[v.length - 1] > 120000) dmRate.delete(k)
     const msg = { ts: now, name, text }
@@ -106,7 +107,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
         const keep = dmFs.readFileSync(DM_FILE, 'utf8').split('\n').slice(-2000).join('\n')
         dmFs.writeFileSync(DM_FILE, keep)
       }
-    } catch (e) { console.log('[彈幕] 儲存失敗', e.message) }
+    } catch (e) { console.log('[chat] Save failed', e.message) }
     io.emit('danmaku', msg)
     res.json({ ok: true, msg })
   })
@@ -159,7 +160,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
   const ipCounts = {}
   let approxBytesOut = 0
   setInterval(() => {
-    console.log(`[viewer用量] 線上觀眾=${sockets.length}/${MAX_VIEWERS} 累計約出站=${(approxBytesOut/1048576).toFixed(1)}MB`)
+    console.log(`[viewer usage] online viewers=${sockets.length}/${MAX_VIEWERS} cumulative approx outbound=${(approxBytesOut/1048576).toFixed(1)}MB`)
   }, 300000)
   const primitives = {}
 
@@ -195,7 +196,7 @@ module.exports = (bot, { viewDistance = 6, firstPerson = false, port = 3000, pre
       (socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
       socket.handshake.address || 'unknown')
     if (sockets.length >= MAX_VIEWERS || (ipCounts[ip] || 0) >= MAX_PER_IP) {
-      console.log('[viewer] 拒絕新觀眾（已滿或同IP過多）目前', sockets.length)
+      console.log('[viewer] Rejecting new viewer (full or too many from same IP) current', sockets.length)
       socket.emit('muse-full', { viewers: sockets.length, maxViewers: MAX_VIEWERS })
       setTimeout(() => socket.disconnect(true), 500)
       return
