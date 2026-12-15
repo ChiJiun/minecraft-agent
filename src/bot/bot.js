@@ -736,7 +736,7 @@ function humanOpeningDecision () {
   else if (!backupReady) next = '基地箱備份食物/工具/火把/方塊,死亡可快速復原'
   else if (!memory.farm) next = '擴小農場與動物圈,食物可再生後再探索'
   else if (!has('diamond_pickaxe')) next = '鐵甲盾食物火把齊才階梯深挖鑽石,回基地附魔'
-  return { bedOpportunity: bedOpportunity(), exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
+  return { bedOpportunity: bedOpportunity(), bedHome: bedHomeInfo(), exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
     routine: '白天採集建設農耕;黃昏光照未刷怪可續作並預留回庇護時間;真正刷怪黑暗睡床或封閉基地工作;每段遠征前檢查血量食物火把裝備備份與回程時間' }
 }
 // 依當前狀態同步預排未來 4 步（純判斷、零等待）；執行中由定時器持續刷新
@@ -760,6 +760,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     if (bot.health <= 6) { push('returnBase', 'hp<=6保命撤退回床', []); push('eat', '進食回血', []); push('chestStore', '基地箱取熟食補到8', []); push('collectFood', '安全後補食物庫存', ['stone_sword']); return q } // BOLD 低血撤退10->6
     if (typeof freeSlots === 'function' && freeSlots() <= 6) push(needsStorage() ? 'chestStore' : 'organizeInventory', needsStorage() ? '存箱保留背包空位' : '整理背包保留6空位', [])
     { const _rc = respawnChestInfo(); if (_rc.score >= 55) push('respawnChest', '重生點物資箱:' + _rc.reason, []) } // RESPAWN_CHEST_V1 機會評分排入,agent/planner可改判,非許可門檻
+    if (!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) push('getWoolBed', '有床/羊毛:權衡回starterBase/home安放睡設重生記錄places.bed', []) // BED_HOME_V1
     const hasPick = has('wooden_pickaxe') || has('stone_pickaxe') || has('iron_pickaxe')
     if (!hasPick) { push('gatherWood', '砍樹', ['stone_axe']); push('craftChain', '合成木鎬', []); push('mineStone', '挖石', ['wooden_pickaxe']); push('collectFood', '順路收集食物', ['stone_sword']) }
     else if (!has('stone_pickaxe')) { push('mineStone', '挖石', ['wooden_pickaxe']); push('craftChain', '合成石工具/熔爐', []); push('collectFood', '收集食物(身上4+箱子8)', ['stone_sword']) }
@@ -2204,7 +2205,7 @@ const PLAN_TASKS = {
   mineStone: n => { const b0 = countAny(['cobblestone','cobbled_deepslate']); return runSkill('mineStone', () => mineStone(Math.min(32, Math.max(1, n || 11))), () => countAny(['cobblestone','cobbled_deepslate']) > b0) }, // 審計2003:原 verify >0,已有1顆時1秒假成功
   huntFood: () => { const b0 = countAny(FOODS); return runSkill('huntFood', () => hunt(), () => countAny(FOODS) > b0) }, // 食物進帳增量驗證
   collectFood: () => { const r0 = foodReserve(); const farm0 = !!memory.farm; const pen0 = !!memory.animalPen; return runSkill('collectFood', () => collectFood(), () => { const r = foodReserve(); return r.deficitScore < r0.deficitScore || r.carryCooked + r.chestCooked > r0.carryCooked + r0.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }) },
-  getWoolBed: () => { const _bo = bedOpportunity(); log('[床判斷] NO_THRESHOLD', _bo.reason); const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => hunt('sheep'), () => inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // 審計0325:獵牛+既有wool1誤報getWoolBed成功
+  getWoolBed: () => { const _bh = bedHomeInfo(); log('[床安放判斷] planner', _bh.action, _bh.score, _bh.reason); const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => ensureBedHome('planner'), () => !!memory.bed || inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // BED_HOME_V1:有床回基地安放,羊只順路
   cookFood: () => { const b0 = countAny(COOKED_FOODS); return runSkill('cookFood', async () => { if (!countAny(RAW_FOOD_ITEMS) || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[前置缺料] cookFood 無生食或燃料,不計失敗'); globalThis.__policyCancel = true; return false } return cookFood() }, () => countAny(COOKED_FOODS) > b0) },
   explore: n => runSkill('explore', async () => { const g = exploreGate('filler', 'planner'); log('[探索判斷] NO_THRESHOLD 風險資訊:', g.risks.join(';') || '無'); if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.max(10, n || 24), null, 'filler') }), // NO_THRESHOLD
   staircaseMine: () => { const i0 = count('raw_iron') + count('iron_ingot'); return runSkill('staircaseMine', async () => { foodGateLog('staircaseMine'); return staircaseMine() }, () => count('raw_iron') + count('iron_ingot') > i0) }, // NO_THRESHOLD
@@ -3387,7 +3388,7 @@ async function opportunisticCollect (context = '') {
       else if (b.name === 'bamboo') { value = 24; need = count('bamboo') < 16 ? 0.9 : 0.2; kind = 'cane' }
       else if (b.name === 'spawner') { recordPlaceMemory('danger', 'spawner', pt); continue } // 刷怪籠只記錄不拆(經驗農場/危險)
       else if (OPP_SALVAGE[b.name]) { // SALVAGE_V2:路邊物資物盡其用
-        const ownAnchor = [memory.chest, memory.bed, memory.base].some(a => a && Math.floor(a.x) === pt.x && Math.floor(a.y) === pt.y && Math.floor(a.z) === pt.z) || (b.name === 'crafting_table' && (_tablePosEq(pt, memory.tableHome) || _tablePosEq(pt, memory.tempCraftingTable) || _baseAnchorDist(pt) <= 8)) // TABLE_CARRY_V1:基地台/隨身台不被順路回收拆掉,路邊舊台照回收
+        const ownAnchor = [memory.chest, memory.bed, memory.places && memory.places.bed, memory.base].some(a => a && Math.floor(a.x) === pt.x && Math.floor(a.y) === pt.y && Math.floor(a.z) === pt.z) || (b.name === 'crafting_table' && (_tablePosEq(pt, memory.tableHome) || _tablePosEq(pt, memory.tempCraftingTable) || _baseAnchorDist(pt) <= 8)) // TABLE_CARRY_V1:基地台/隨身台不被順路回收拆掉,路邊舊台照回收
         const carry = /torch/.test(b.name) ? count('torch') + count('soul_torch') : b.name.endsWith('_bed') ? inv().filter(i => i.name.endsWith('_bed')).length : count(b.name)
         const sd = salvageDecision({ name: b.name, carry, ownAnchor, nearBase: nearBase(), isNight: isNight(),
           hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed, freeSlots: freeSlots() })
@@ -3418,7 +3419,7 @@ async function opportunisticCollect (context = '') {
           if (c.dist > 3) await gotoNear(c.pt, 2, 12000)
           const bedBlock = bot.blockAt(c.pt)
           if (bedBlock && bedBlock.name.endsWith('_bed')) {
-            memory.bed = { x: c.pt.x, y: c.pt.y, z: c.pt.z }; saveMemory()
+            recordBed(c.pt, 'salvage-village')
             await withTimeout(bot.sleep(bedBlock), 15000, '路邊床睡覺'); ok = true
             log('[順路回收] 路邊床睡覺設重生點', c.pt.toString())
           }
@@ -4830,7 +4831,7 @@ function envTaskScoreDecision (s) {
     { id: 'mineIron', score: (s.ironDone ? -20 : s.ironReady ? 65 : 15) + (s.ironDist <= 24 ? 25 : 0) - outdoorPenalty, reason: s.ironDone ? '鐵器齊' : '鐵盾鐵甲主線' },
     { id: 'mineCoal', score: (s.torches < 8 ? 35 : 0) - outdoorPenalty, reason: '火把' + s.torches },
     { id: 'gatherWood', score: (s.planks < 8 ? 30 : 5) - outdoorPenalty, reason: '木板' + s.planks },
-    { id: 'getWoolBed', score: bed.done ? -20 : 55 - Math.min(40, (s.sheepDist >= 999 ? 80 : s.sheepDist) * 0.5), reason: bed.reason }, // NO_THRESHOLD
+    { id: 'getWoolBed', score: bed.done ? -20 : bedHomeDecision(s).score, reason: bedHomeDecision(s).reason }, // BED_HOME_V1
     { id: 'explore', score: 20 - outdoorPenalty, reason: 'NO_THRESHOLD 探索評分參與' }
   ]
   return rows.sort((a, b) => b.score - a.score)
@@ -4841,7 +4842,7 @@ function bedOpportunitySnapshot () {
   const woolByColor = {}; for (const i of inv()) if (i.name.endsWith('_wool')) woolByColor[i.name] = (woolByColor[i.name] || 0) + i.count
   // 村莊床掃描限頻15秒,避免planQueue高頻findBlocks阻塞
   if (Date.now() - (globalThis.__villageBedScanAt || 0) > 15000) { globalThis.__villageBedScanAt = Date.now(); globalThis.__villageBedDist = 999
-    try { const ids = Object.keys(bot.registry.blocksByName).filter(n => n.endsWith('_bed')).map(n => bot.registry.blocksByName[n].id); const found = bot.findBlocks({ matching: ids, maxDistance: 48, count: 1 }); if (found && found[0]) globalThis.__villageBedDist = bot.entity.position.distanceTo(found[0]) } catch {} }
+    try { const ids = Object.keys(bot.registry.blocksByName).filter(n => n.endsWith('_bed')).map(n => bot.registry.blocksByName[n].id); const found = bot.findBlocks({ matching: ids, maxDistance: 48, count: 1 }); if (found && found[0]) { globalThis.__villageBedDist = bot.entity.position.distanceTo(found[0]); globalThis.__villageBedPos = { x: found[0].x, y: found[0].y, z: found[0].z } } else globalThis.__villageBedPos = null } catch {} }
   const r = nightRisk(); const reserve = foodReserve()
   return { hasBed: inv().some(i => i.name.endsWith('_bed')) && !!memory.bed || !!memory.bed, bedItem: inv().some(i => i.name.endsWith('_bed')),
     woolSameColor: Math.max(0, ...Object.values(woolByColor)), sheepDist, animalsDist, villageBedDist: globalThis.__villageBedDist ?? 999,
@@ -4850,9 +4851,187 @@ function bedOpportunitySnapshot () {
     starterDone: !!(memory.starterBase && memory.starterBase.done), buildOk: bot.health >= 10 && r.canWork && r.secondsToSpawn > 60, // BOLD 基地施工hp15->10
     needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // RESPAWN_CHEST_V1
     ironDone: ironGearDone(), ironReady: typeof ironReady === 'function' && ironReady(), ironDist: 999,
-    torches: count('torch'), planks: countAny(PLANKS) }
+    torches: count('torch'), planks: countAny(PLANKS),
+    hasPlacedBed: !!memory.bed, isNight: isNight(), villageBedPos: globalThis.__villageBedPos || null,
+    anchors: bedAnchors() }
 }
 function bedOpportunity () { return bedOpportunityDecision(bedOpportunitySnapshot()) }
+// BED_HOME_V1(2026-12-15):有床物品/同色羊毛>=3合成床後,不再只等夜間身旁放床。
+// agent 連續權衡:回 starterBase/home/base 安放+睡/設重生+記錄,vs 就地睡,vs 帶著延後,
+// vs 路過村莊床,vs 順路羊;距離/晝夜/刷怪預留/hp/敵對/食物都是成本資訊,無硬門檻、不遠征找羊。
+function bedAnchors () {
+  const out = []
+  const add = (kind, pos, value) => { if (pos && Number.isFinite(pos.x)) out.push({ kind, pos: { x: pos.x, y: pos.y, z: pos.z }, value,
+    dist: bot.entity ? Math.round(bot.entity.position.distanceTo(new Vec3(pos.x, pos.y, pos.z))) : 999 }) }
+  add('starterBase', memory.starterBase && memory.starterBase.site, 92)
+  add('home', memory.places && memory.places.home, 78)
+  add('base', memory.base, 72)
+  return out.sort((a, b) => (b.value - b.dist * 0.55) - (a.value - a.dist * 0.55))
+}
+function recordBed (pos, source) { // BED_HOME_V1:memory.bed 與 places.bed 永遠同步
+  if (!pos || !Number.isFinite(pos.x)) return null
+  const bed = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+  memory.bed = bed
+  memory.places = memory.places || {}
+  memory.places.bed = { ...bed, seenAt: Date.now(), stale: false, source: source || 'placed' }
+  const site = memory.starterBase && memory.starterBase.site
+  if (site && Math.abs(bed.x - site.x) <= 2 && Math.abs(bed.z - site.z) <= 2 && Math.abs(bed.y - site.y) <= 2) {
+    memory.starterBase.checklist = memory.starterBase.checklist || {}
+    memory.starterBase.checklist.bed = true
+  }
+  saveMemory()
+  log('[床安放] 記錄重生床', JSON.stringify(bed), '來源', source || 'placed', 'places.bed已同步')
+  return bed
+}
+function bedHomeDecision (s) { // 純函式:候選評分取最高,成本連續計入不設門檻
+  const risks = []
+  if (s.inWater) risks.push('水中')
+  if (s.hostileDist <= 12) risks.push('敵對' + Math.round(s.hostileDist) + '格')
+  if (s.hp <= 8) risks.push('hp' + Math.round(s.hp))
+  if (s.secondsToSpawn < 180) risks.push('距刷怪' + Math.round(s.secondsToSpawn) + 's')
+  if (s.hasPlacedBed) return { action: 'done', score: 100, risks, candidates: [], reason: '已有安放床/重生點' }
+  const riskPenalty = (s.inWater ? 45 : 0) + (s.hostileDist <= 12 ? (12 - s.hostileDist) * 3 : 0) + (s.hp <= 8 ? 18 : 0)
+  const anchors = (s.anchors || []).map(a => {
+    const travelSec = a.dist / 4 // 步行/疾跑混合約4格/s,只是成本估計
+    const duskPenalty = s.isNight ? Math.min(30, a.dist * 0.25) : Math.max(0, travelSec + 30 - s.secondsToSpawn) * 0.5
+    return { ...a, score: Math.round(a.value - a.dist * 0.55 - duskPenalty - riskPenalty * 0.5) }
+  }).sort((a, b) => b.score - a.score)
+  const best = anchors[0] || null
+  const cand = []
+  if (s.bedItem && best) cand.push({ action: 'place_at_anchor', anchorKind: best.kind, anchorDist: best.dist, score: best.score, reason: '有床物品,回' + best.kind + '(' + best.dist + '格)安放設重生' })
+  if (s.bedItem) cand.push({ action: 'sleep_here', score: Math.round((s.isNight ? 72 : 24) - riskPenalty), reason: s.isNight ? '夜間就地放床睡覺跳夜' : '白天就地放床設重生(基地太遠/風險高時)' })
+  if (!s.bedItem && s.woolSameColor >= 3 && best) cand.push({ action: 'craft_then_place', anchorKind: best.kind, anchorDist: best.dist, score: best.score - 4, reason: '同色羊毛' + s.woolSameColor + '合成床後回' + best.kind + '安放' })
+  if (!s.bedItem && s.woolSameColor >= 3) cand.push({ action: 'craft_then_place', anchorKind: null, anchorDist: null, score: Math.round((s.isNight ? 66 : 34) - riskPenalty), reason: '同色羊毛合成床就地安放' })
+  if (!s.bedItem && s.villageBedDist < 999) cand.push({ action: 'village_bed', mode: s.isNight ? 'sleep' : (best ? 'carry_home' : 'use_in_place'),
+    score: Math.round(68 - s.villageBedDist * 0.7 - riskPenalty * 0.5), reason: '路過村莊床' + Math.round(s.villageBedDist) + '格:' + (s.isNight ? '先睡設重生' : best ? '挖起帶回基地安放' : '就地設重生記錄') })
+  if (!s.bedItem && s.woolSameColor < 3 && s.sheepDist < 999) cand.push({ action: 'sheep_opportunistic', score: Math.round(52 - s.sheepDist * 0.55 - riskPenalty * 0.5),
+    reason: '順路羊' + Math.round(s.sheepDist) + '格(遠則評分輸給食物/基地,不遠征)' })
+  cand.push({ action: 'defer', score: Math.round(28 + (s.cooked < 4 ? 14 : 0) + (s.hp <= 8 ? 10 : 0)), reason: '先食物/基地/保命,床機會再做(熟食' + s.cooked + ')' })
+  cand.sort((a, b) => b.score - a.score)
+  const top = cand[0]
+  return { ...top, risks, candidates: cand, anchors, reason: top.reason + (risks.length ? ' 風險:' + risks.join(';') : '') }
+}
+function bedHomeInfo () { // 2秒快取+背包簽名失效,避免planQueue/state高頻掃描;合成床後立即重判
+  const sig = inv().filter(i => i.name.endsWith('_bed') || i.name.endsWith('_wool')).map(i => i.name + 'x' + i.count).join(',') + '|' + JSON.stringify(memory.bed || null)
+  const c = globalThis.__bedHomeCache
+  if (c && c.sig === sig && Date.now() - c.at < 2000) return c.dec
+  const dec = bedHomeDecision(bedOpportunitySnapshot())
+  globalThis.__bedHomeCache = { sig, at: Date.now(), dec }
+  return dec
+}
+async function setRespawnByBed (bedBlock, source) { // 夜間睡覺跳夜;白天右鍵床設重生點
+  if (!bedBlock) return false
+  recordBed(bedBlock.position, source)
+  try {
+    await gotoNear(bedBlock.position, 2, 15000)
+    if (isNight()) {
+      await withTimeout(bot.sleep(bedBlock), 15000, '床安放睡覺')
+      for (let i = 0; i < 24 && isNight(); i++) await sleep(1000)
+      log('[床安放] 睡床完成 time=', bot.time && bot.time.timeOfDay, '重生點=', JSON.stringify(memory.bed))
+      return !isNight()
+    }
+    await lookAtSmooth(bedBlock.position.offset(0.5, 0.4, 0.5))
+    await bot.activateBlock(bedBlock) // 白天使用床:設定重生點(不睡覺)
+    log('[床安放] 白天右鍵床設重生點', JSON.stringify(memory.bed))
+    return true
+  } catch (e) { log('[床安放] 睡/設重生失敗(床已記錄,下次夜間再睡)', e.message); return false }
+}
+async function placeBedAtAnchor (anchor) { // 回 starterBase/home/base 安放;失敗回false交權衡改就地/延後
+  const bedItem = inv().find(i => i.name.endsWith('_bed'))
+  if (!bedItem || !anchor) return false
+  const a = new Vec3(anchor.pos.x, anchor.pos.y, anchor.pos.z)
+  setGoal('回' + anchor.kind + '安放床設重生')
+  log('[床安放] 前往', anchor.kind, a.toString(), '距', Math.round(bot.entity.position.distanceTo(a)), '床=', bedItem.name)
+  await gotoNear(a, 2, Math.max(30000, Math.min(150000, bot.entity.position.distanceTo(a) * 1500)))
+  if (bot.entity.position.distanceTo(a) > 10) { log('[床安放] 未抵達', anchor.kind, '剩距', Math.round(bot.entity.position.distanceTo(a))); return false }
+  const spots = anchor.kind === 'starterBase'
+    ? [[-1, 0], [-1, -1], [0, -1], [1, 0], [-1, 1], [0, 1], [1, 1]]
+    : [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1]]
+  for (const [dx, dz] of spots) {
+    const t = a.offset(dx, 0, dz)
+    const cur = bot.blockAt(t)
+    if (cur && cur.name.endsWith('_bed')) { log('[床安放]', anchor.kind, '已有床', t.toString()); return setRespawnByBed(cur, 'anchor:' + anchor.kind) || !!memory.bed }
+    const below = bot.blockAt(t.offset(0, -1, 0))
+    if (!isReplaceable(cur) || !below || below.boundingBox !== 'block') continue
+    if (bot.entity.position.distanceTo(t) > 4) await gotoNear(t, 2, 20000)
+    if (await placeAt(t, bedItem.name)) {
+      const placed = bot.blockAt(t)
+      const bedBlock = placed && placed.name.endsWith('_bed') ? placed
+        : findBlocks([bedItem.name], 4, 4).map(pt => bot.blockAt(pt)).find(b => b && b.name.endsWith('_bed'))
+      if (bedBlock) { await setRespawnByBed(bedBlock, 'anchor:' + anchor.kind); return !!memory.bed }
+    }
+  }
+  log('[床安放]', anchor.kind, '附近無可放床格/放置失敗,保留床物品再權衡')
+  return false
+}
+async function placeBedBeside (source) {
+  const bedItem = inv().find(i => i.name.endsWith('_bed'))
+  if (!bedItem) return false
+  const p = bot.entity.position.floored()
+  for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2], [1, 0], [0, 1]]) {
+    const t = p.offset(dx, 0, dz)
+    const below = bot.blockAt(t.offset(0, -1, 0))
+    if (!isReplaceable(bot.blockAt(t)) || !below || below.boundingBox !== 'block') continue
+    if (await placeAt(t, bedItem.name)) {
+      const bedBlock = findBlocks([bedItem.name], 5, 4).map(pt => bot.blockAt(pt)).find(b => b && b.name.endsWith('_bed'))
+      if (bedBlock) { await setRespawnByBed(bedBlock, source || 'beside'); return !!memory.bed }
+    }
+  }
+  return false
+}
+async function ensureBedHome (context) { // BED_HOME_V1 主入口:getWoolBed/mainLoop 共用
+  if (memory.bed) { if (!(memory.places && memory.places.bed)) recordBed(memory.bed, 'sync'); return true }
+  if (Date.now() < (globalThis.__bedHomeFailUntil || 0)) { globalThis.__policyCancel = true; return false }
+  for (let round = 0; round < 3 && !memory.bed; round++) {
+    const snap = bedOpportunitySnapshot()
+    const dec = bedHomeDecision(snap)
+    log('[床安放判斷]', context || '', dec.action, '評分', dec.score, dec.reason,
+      '候選', dec.candidates.map(c => c.action + ':' + c.score).join(','))
+    if (dec.action === 'done') return true
+    if (dec.action === 'defer') { globalThis.__policyCancel = true; return false }
+    if (dec.action === 'craft_then_place' && !snap.bedItem) {
+      await ensureBasics() // 同色羊毛3+木板3合成床(ensureBasics既有配方路徑)
+      if (!inv().some(i => i.name.endsWith('_bed'))) { log('[床安放] 羊毛合成床未成(缺木板/工作台),先補料'); globalThis.__bedHomeFailUntil = Date.now() + 120000; globalThis.__policyCancel = true; return false }
+      continue // 下一輪重新權衡安放位置
+    }
+    if (dec.action === 'place_at_anchor' || dec.action === 'craft_then_place') {
+      const anchor = dec.anchors && dec.anchors.find(a => a.kind === dec.anchorKind)
+      if (anchor && await placeBedAtAnchor(anchor)) return true
+      if (isNight() && await placeBedBeside('anchor-fallback-night')) return true
+      log('[床安放] 回基地安放未成,保留床物品稍後再權衡(不就地亂放白天床)')
+      globalThis.__bedHomeFailUntil = Date.now() + 120000; globalThis.__policyCancel = true; return false
+    }
+    if (dec.action === 'sleep_here') {
+      if (await placeBedBeside('beside')) return true
+      globalThis.__bedHomeFailUntil = Date.now() + 60000; return false
+    }
+    if (dec.action === 'village_bed') {
+      const vp = snap.villageBedPos
+      if (!vp) { globalThis.__policyCancel = true; return false }
+      const vt = new Vec3(vp.x, vp.y, vp.z)
+      setGoal('路過村莊床機會型取得')
+      await gotoNear(vt, 2, 60000)
+      const vb = bot.blockAt(vt)
+      if (!vb || !vb.name.endsWith('_bed')) { log('[床安放] 村莊床已不在', vt.toString()); globalThis.__policyCancel = true; return false }
+      if (dec.mode === 'carry_home') {
+        const okDig = await digBlock(vb, ['iron_axe', 'stone_axe', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe'])
+        if (okDig) { await collectDrops(8); log('[床安放] 村莊床挖起帶走,身上床=', inv().filter(i => i.name.endsWith('_bed')).length); continue }
+        log('[床安放] 村莊床挖起失敗,改就地設重生記錄')
+      }
+      await setRespawnByBed(vb, 'village')
+      return !!memory.bed
+    }
+    if (dec.action === 'sheep_opportunistic') {
+      const wool0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
+      await hunt('sheep') // 只有評分贏過食物/基地的順路羊才獵,不遠征
+      const wool1 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
+      if (wool1 > wool0) { await ensureBasics(); continue }
+      globalThis.__policyCancel = true; return false
+    }
+    return false
+  }
+  return !!memory.bed
+}
 // NIGHT_MINE_V1 環境判斷夜挖(2026-12-15使用者:晚上為什麼不挖礦):舊門疊三層(tier2 hp16/food16/熟食2/火把8/盾甲+食物門熟食>=4+staircase hp12),hp6.7/food0封閉庇護內也整夜乾等。
 // 分級:full=健康有火把階梯挖鐵;cautious=低血/無食但已封閉地下、有鎬、無近敵,只挖庇護內安全階梯/水平隧(限深限距、保留退路、hp再降即停);no=hp<=4/無鎬/近敵/水中低氧/未封閉地表/鎬快斷/近天亮回程。
 function nightMineDecision (s) { // NO_THRESHOLD:夜挖門全刪,風險供判斷
@@ -5173,6 +5352,14 @@ async function placeBedAndSleep () {
   const bedItem = inv().find(i => i.name.endsWith('_bed'))
   const placed = findBlocks(['white_bed','red_bed','blue_bed','yellow_bed','black_bed','brown_bed','cyan_bed','gray_bed','green_bed','light_blue_bed','light_gray_bed','lime_bed','magenta_bed','orange_bed','pink_bed','purple_bed'], 16, 4)
   let bedBlock = placed.length ? bot.blockAt(placed[0]) : null
+  if (!bedBlock && bedItem && !memory.bed) { // BED_HOME_V1:夜間也先權衡回基地安放,評分贏才繞路
+    const _bh = bedHomeInfo()
+    log('[床安放判斷] night', _bh.action, _bh.score, _bh.reason)
+    if (_bh.action === 'place_at_anchor') {
+      const _anchor = _bh.anchors && _bh.anchors.find(a => a.kind === _bh.anchorKind)
+      if (_anchor && await placeBedAtAnchor(_anchor)) return true // 已安放+睡/設重生+記錄
+    }
+  }
   if (!bedBlock && bedItem) {
     const p = bot.entity.position.floored()
     for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2]]) {
@@ -5203,7 +5390,7 @@ async function placeBedAndSleep () {
       await sleep(1000)
     }
     if (isNight()) throw new Error('睡眠未跳過夜晚')
-    memory.bed = { x: bedBlock.position.x, y: bedBlock.position.y, z: bedBlock.position.z }; saveMemory()
+    recordBed(bedBlock.position, 'sleep')
     log('[睡床成功] 重生點已設定', bedBlock.position.toString(), 'time=', bot.time?.timeOfDay)
     sheltered = false
     return true
@@ -6681,7 +6868,7 @@ async function starterBase () {
     const c1 = sbScan()
     log('[開局基地] 家具', JSON.stringify({ table: c1.table, furnace: c1.furnace, chest: c1.chest, bed: c1.bed, torch: c1.torch }))
     if (c1.chest) memory.chest = { x: s.x + 1, y: s.y, z: s.z } // SURVIVAL_B_V1基地箱子為現行錨點,不再指舊箱
-    if (c1.bed) memory.bed = { x: s.x - 1, y: s.y, z: s.z }
+    if (c1.bed) { const _sbBed = findBlocks(OPP_BEDS, 6, 4).filter(pt => Math.abs(pt.x - s.x) <= 2 && Math.abs(pt.z - s.z) <= 2)[0]; recordBed(_sbBed || { x: s.x - 1, y: s.y, z: s.z }, 'starterBase') } // BED_HOME_V1
     if (c1.table && c1.furnace && c1.chest && c1.torch && !c1.roof) { sb.stage = 'roof'; memory.base = { ...sb.site }; log('[開局基地] 家具(除床)齊,先封屋頂不空等羊') } // SURVIVAL_B_V1床解耦:無羊時基地永遠無屋頂/門
     else if (c1.table && c1.furnace && c1.chest && c1.bed && c1.torch && c1.roof && c1.door) { sb.stage = 'food'; memory.base = { ...sb.site } }
     saveMemory(); return progress()
@@ -7368,6 +7555,16 @@ async function mainLoop () {
         if (count('coal') > coalB0) await ensureBasics() // 合火把到16
         continue
       }
+      // BED_HOME_V1:身上有床物品/同色羊毛可合成床且未安放,先權衡回基地安放設重生(不拖到夜間身旁亂放)
+      if (!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) {
+        const _bhMain = bedHomeInfo()
+        log('[床安放判斷] mainLoop', _bhMain.action, _bhMain.score, _bhMain.reason)
+        if (_bhMain.action !== 'defer') {
+          const _bedOk = await runSkill('getWoolBed', () => ensureBedHome('mainLoop'), () => !!memory.bed)
+          if (_bedOk || memory.bed) continue
+          log('[床安放] 本輪未安放,fallthrough其他任務不空轉')
+        }
+      }
       // 開局基礎課程：石工具齊後先蓋封閉小屋（門床工作台熔爐箱子火把），再推進床/食物/鐵器
       if (_gsLet('base') && !(memory.starterBase && memory.starterBase.done) && bot.health >= 12 && humanOpeningDecision().buildOk) { // REGULAR_PLAYTHROUGH_V2:白天安全才施工,連敗先診斷補料不放棄基地
         const sbOk = await runSkill('starterBase', () => starterBase(), () => true)
@@ -7381,18 +7578,16 @@ async function mainLoop () {
         else { sheltered = true; setGoal('封閉庇護等待天亮') }
         await sleep(3000); continue
       }
-      // BED_OPPORTUNISTIC_V1:床機會型,只有順手羊/羊毛/村莊床才做;無床不阻塞食物/基地/鐵,封閉庇護+火把過夜
+      // BED_HOME_V1:床機會型權衡——村莊床/順路羊評分贏過食物基地才做,不遠征找羊;無床不阻塞食物/基地/鐵
       const woolNow = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
-      if (!inv().some(i => i.name.endsWith('_bed')) && !memory.bed) {
-        if (woolNow >= 3) {
-          await runSkill('getWoolBed', () => ensureBasics(), () => inv().some(i => i.name.endsWith('_bed')))
-          continue
-        }
-        // SURVIVAL_B_V1:無羊/無動物冷卻中不得每2秒重呼hunt 0秒政策取消輪轉pending;冷卻期做換區或基地家具(箱子/屋頂不依賴羊)
-        if (!huntCooling('sheep')) {
-          const beforeWool = woolNow
-          const gotSheep = await runSkill('getWoolBed', () => hunt('sheep'), () => inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > beforeWool)
-          if (gotSheep) continue
+      if (!memory.bed && !inv().some(i => i.name.endsWith('_bed'))) { // BED_HOME_V1:有床物品但權衡延後時不困在此迴圈,fallthrough主線
+        const _bhOpp = bedHomeInfo()
+        if (['village_bed', 'sheep_opportunistic'].includes(_bhOpp.action) && !huntCooling('sheep')) {
+          log('[床安放判斷] opportunistic', _bhOpp.action, _bhOpp.score, _bhOpp.reason)
+          const _oppOk = await runSkill('getWoolBed', () => ensureBedHome('opportunistic'), () => !!memory.bed || inv().some(i => i.name.endsWith('_bed')))
+          if (_oppOk || memory.bed) continue
+        } else if (!inv().some(i => i.name.endsWith('_bed'))) {
+          log('[床安放判斷] 無順手床機會,先食物/基地不找羊', _bhOpp.action, _bhOpp.score, _bhOpp.reason)
         }
         if (countAny(FOODS) < 5 && !huntCooling(null)) {
           const beforeFood = countAny(FOODS)
