@@ -57,6 +57,7 @@ const sleep = async ms => {
     if (currentSkill && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃
     if (currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
     try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
+    try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
     if (globalThis.__circleInterrupt && !globalThis.__strategyRetrieveBusy) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
     let _rb=false; try { _rb = reflexBusy } catch {} if (urgentInterrupt && (urgentInterrupt.direct ? DIRECT_INTERRUPTIBLE_TASKS : LOW_PRIORITY_TASKS).has(currentSkill) && !_rb) {
       globalThis.__policyCancel = true
@@ -1676,6 +1677,7 @@ async function runSkillInner (name, fn, verify) {
     globalThis.__awarenessSuggest = { task: name, instead: _awPre.rule.instead, rule: _awPre.rule.id, at: Date.now() }
     log('[awareness warning] NO_THRESHOLD does not block', name, 'Rules:', _awPre.rule.id, 'suggested change:', _awPre.rule.instead)
   }
+  if (nightFieldDeferNow(name)) { log('[night shelter defer] AUDIT0055', name, 'agent night tradeoff chose shelter and spawn window/lead reached; deferring field task (pending kept, attempt not consumed), main loop shelters first'); globalThis.__policyCancel = true; return false }
   citeKnowledge(name) // KB_RETRIEVAL_V1 技能開始引用相關攻略
   const t0 = Date.now()
   const gen = taskGeneration
@@ -2062,6 +2064,36 @@ function throwIfWaterEmergency (where = '') {
   log('[water preempt] aborting', currentSkill || 'task', where, 'oxygen=', bot.oxygenLevel, posStr(), 'yielding slot to escapeWater')
   throw new Error('WATER_REFLEX_INTERRUPT')
 }
+// WATER_OPS_V2 (2026-12-16 user: optimize in-water operation): oxygen is a
+// time budget (~0.75s per point, 20 = ~15s). Every water strategy is priced
+// against it before starting; enclosed submerged pockets (solid ceiling,
+// head underwater) must not burn that budget on surfacing / unverified
+// clear-column / through-wall shore swims that cannot work there.
+function oxygenBudgetMs (o2) { return Math.max(0, (o2 ?? 20) - 3) * 750 }
+function waterOpsDecision (i = {}) { // pure, unit-tested
+  const o2 = i.oxygen ?? 20
+  const budget = oxygenBudgetMs(o2)
+  const enclosed = !!i.eyeWater && !!i.ceilingSolid
+  const digOk = i.digMs != null && i.digMs <= budget
+  let order
+  if (enclosed) {
+    order = []
+    if (i.hasAirPocketItem) order.push('airPocket')
+    if (digOk) order.push('digOverhead')
+    order.push('digStair', 'placeStair', 'pillar')
+    if (i.verifiedClearColumn) order.push('clearColumn')
+    if (!i.hasAirPocketItem && !digOk) order.push('digOverheadLastResort')
+  } else if (i.eyeWater || o2 <= 16) {
+    order = ['surface']
+    if (i.hasAirPocketItem && o2 <= 14) order.unshift('airPocket')
+    order.push('shoreSwim', 'placeStair', 'digShore', 'pillar', 'boat')
+  } else {
+    order = ['shoreSwim', 'walkOut', 'placeStair', 'digShore', 'pillar', 'boat']
+  }
+  return { enclosed, budgetMs: budget, digOk, order, reason: enclosed ? 'enclosed submerged: ceiling solid, surfacing/shore swim cannot work' : 'open water' }
+}
+function ceilingSolidAbove () { try { const b = bot.blockAt(bot.entity.position.offset(0, 2.2, 0)); return !!(b && b.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name)) } catch { return false } }
+function hasAirPocketItem () { try { return inv().some(i => /_door$/.test(i.name) || /_fence_gate$/.test(i.name) || ['ladder'].includes(i.name) || /_sign$/.test(i.name)) } catch { return false } }
 function shallowGrounded () { // 遲滯:淺水站穩+氧氣滿+鄰格有乾站立面才算上岸,防水中台階誤判上岸又走回深水
   if (waterState() !== 'shallow' || !bot.entity.onGround || (bot.oxygenLevel ?? 20) < 18) return false
   const f = bot.entity.position.floored()
@@ -2171,6 +2203,7 @@ async function sustainedDry (holdMs = 1200, waitMs = 2500) { // 審計0355:浮�
 }
 function clearSwimControls () { for (const c of ['forward','back','left','right','sprint']) try { bot.setControlState(c, false) } catch {} }
 async function swimSurface (ms = 3000) {
+  if (eyeInWater() && ceilingSolidAbove()) { log('[water ops] solid ceiling overhead, surfacing impossible here, skip surface attempt oxygen=', bot.oxygenLevel, posStr()); return false } // WATER_OPS_V2
   const t0 = Date.now(); const startO2 = bot.oxygenLevel ?? 20
   bot.setControlState('jump', true); bot.setControlState('sprint', true)
   try { await bot.look(bot.entity.yaw, -0.35) } catch {}
@@ -2206,16 +2239,21 @@ async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync
 }
 async function swimToward (target, ms = 4500) {
   const start = bot.entity.position.clone(); const startDist = target ? start.distanceTo(target) : 0
-  bot.setControlState('jump', true); bot.setControlState('forward', true); bot.setControlState('sprint', true)
+  bot.setControlState('forward', true); bot.setControlState('sprint', true)
   const t0 = Date.now(); let lastPos = start.clone(); let lastCheck = Date.now(); let drySince = 0
   while (Date.now() - t0 < ms && bot.health > 0) { // audit0555:1格淺水跳躍浮沉feet瞬間高於水面使waterSafe() flicker,舊版游泳段0.5s中止x14輪原地卡水溝;須持續離水+落地600ms才算上岸停游
     if (!physicallyInWater() && bot.entity.onGround) { if (!drySince) drySince = Date.now(); if (Date.now() - drySince >= 600) break } else drySince = 0
-    if (target) { try { await bot.lookAt(new Vec3(target.x + 0.5, Math.min(target.y + 0.4, bot.entity.position.y + 1.2), target.z + 0.5)) } catch {} } // audit1255:岸點y高時仰頭撞崖面卡住
-    { const _ceil = bot.blockAt(bot.entity.position.offset(0, 2.2, 0)); try { bot.setControlState('jump', !(_ceil && _ceil.boundingBox === 'block')) } catch {} } // WATER_SIM_V1 ceiling: release jump, swim out
-    await sleep(250)
-    if (Date.now() - lastCheck >= 2000) {
+    // WATER_OPS_V2 sprint-swim: holding jump only bobs at the surface (slow).
+    // Head submerged -> jump to surface; head clear -> release jump and
+    // sprint-swim horizontally (fast swim pose), look level toward target.
+    const _eye = eyeInWater()
+    try { bot.setControlState('jump', _eye && !ceilingSolidAbove()) } catch {}
+    try { bot.setControlState('sprint', true); bot.setControlState('forward', true) } catch {}
+    if (target) { try { await bot.lookAt(new Vec3(target.x + 0.5, Math.min(target.y + 0.4, bot.entity.position.y + (_eye ? 1.2 : 1.55)), target.z + 0.5)) } catch {} } // audit1255:岸點y高時仰頭撞崖面卡住
+    await sleep(150)
+    if (Date.now() - lastCheck >= 1200) {
       const moved = Math.hypot(bot.entity.position.x - lastPos.x, bot.entity.position.z - lastPos.z) // audit1955死亡#77:水面bobbing的y位移>0.6使3D無進展判定永不觸發,同XZ卡135s;只算水平位移
-      if (moved < 0.6) { log('[water self-rescue] position not progressing, changing strategy movedXZ=', moved.toFixed(2), 'oxygen=', bot.oxygenLevel, posStr()); break }
+      if (moved < 0.35) { log('[water self-rescue] position not progressing, changing strategy movedXZ=', moved.toFixed(2), 'oxygen=', bot.oxygenLevel, posStr()); break }
       lastPos = bot.entity.position.clone(); lastCheck = Date.now()
     }
   }
@@ -2240,14 +2278,23 @@ async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋
   const cells = []
   for (let dx = -12; dx <= 12; dx++) for (let dz = -12; dz <= 12; dz++) { if (dx || dz) cells.push([dx, dz]) }
   await chunkedScan(cells, ([dx, dz]) => {
-    const top = bot.blockAt(base.offset(dx, 2, dz)); const mid = bot.blockAt(base.offset(dx, 1, dz))
-    if (top?.name === 'air' && (mid?.name === 'air' || WATER_BLOCKS.includes(mid?.name))) cols.push(base.offset(dx, 0, dz))
+    // WATER_OPS_V2: column must be verified open upward (water/air only until
+    // two air cells); a pocket ceiling a few cells up is not a clear column.
+    let airRun = 0; let open = false
+    for (let dy = 1; dy <= 14; dy++) {
+      const b = bot.blockAt(base.offset(dx, dy, dz))
+      if (!b) break
+      if (b.name === 'air' || b.name === 'cave_air') { if (++airRun >= 2) { open = true; break } continue }
+      if (WATER_BLOCKS.includes(b.name)) { airRun = 0; continue }
+      break // solid ceiling: enclosed pocket, not clear
+    }
+    if (open) cols.push(base.offset(dx, 0, dz))
   })
   cols.sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))
   const mem = waterMemSync()
   let fresh = cols.filter(c => !mem.triedCols.has(`${c.x},${c.z}`))
   if (!fresh.length && cols.length) { log('[water self-rescue] All clear water columns tried, clear memory and rotate to a new set of directions'); mem.triedCols.clear(); fresh = cols }
-  for (const c of fresh.slice(0, 3)) {
+  for (const c of fresh.slice(0, (bot.oxygenLevel ?? 20) <= 6 ? 1 : 3)) { // WATER_OPS_V2 low oxygen: nearest verified column only
     mem.triedCols.add(`${c.x},${c.z}`)
     log('[water self-rescue] Swim sideways to clear water column', c.toString(), 'Distance', c.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
     await swimToward(new Vec3(c.x, bot.entity.position.y, c.z), 3000)
@@ -2335,7 +2382,10 @@ async function tryPillarEscape () {
 async function digAboveIfBlocked () {
   const head = bot.blockAt(bot.entity.position.offset(0, 2, 0))
   if (head?.boundingBox === 'block') {
-    if (!inv().some(i => i.name.endsWith('_pickaxe'))) await craftPickaxeForEscape() // audit1155:無鎬先合鎬,不用斧頭挖石187秒卡到入夜
+    // WATER_OPS_V2: equip the right tool first; digTime with dirt in hand
+    // (sand 18.75s) wrongly vetoed digging that a shovel does in budget.
+    try { await equipToolForBlock(head, { keepJump: true }) } catch {}
+    if (!inv().some(i => i.name.endsWith('_pickaxe') || i.name.endsWith('_shovel')) && (bot.oxygenLevel ?? 20) > 12) await craftPickaxeForEscape() // audit1155; low oxygen: no crafting, spend budget escaping
     let _ms = 0; try { _ms = bot.digTime(head) } catch {}
     const _hAbove = typeof nearestHostile === 'function' ? nearestHostile(12) : null
     if (_ms > 60000 || ((_hAbove || bot.health <= 8) && _ms > 4000)) { log('[water self-rescue] Overhead', head.name, 'Estimated digging', Math.round(_ms / 1000), 's', _hAbove ? 'enemy near' + _hAbove.name : '', 'hp=', bot.health.toFixed(1), 'No slow digging, switch to horizontal swim/side pillar'); return false } // SURVIVAL_B_V1死亡#64頭頂dirt18.75s被射死
@@ -2377,7 +2427,11 @@ async function craftPickaxeForEscape () {
       if (!isReplaceable(bot.blockAt(target))) continue
       if (await placeAt(target, 'crafting_table')) { table = bot.blockAt(target); log('[water self-rescue] crafting table placed', target.toString()); break }
     }
-    if (!table) { log('[water self-rescue] nowhere to place crafting table'); return false }
+    if (!table) { // AUDIT0025: 1-wide tunnel all-solid neighbours -> ensureTable digs an alcove niche
+      log('[water self-rescue] nowhere to place crafting table, trying ensureTable alcove')
+      try { table = await ensureTable() } catch (e) { log('[water self-rescue] ensureTable alcove failed', e.message) }
+      if (!table) return false
+    }
     const want = canStone ? 'stone_pickaxe' : 'wooden_pickaxe'
     const ok = await craft(want, 1, table)
     log('[water self-rescue] Craft pickaxe result', want, ok, 'Backpack', invStr())
@@ -2574,7 +2628,30 @@ async function escapeWater () {
       if (await sustainedDry(1000, 1800)) break // 審計0355:浮沉出水面不結束,持續離水落地才算上岸
       { const _h = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h && hostileRounds < 3) { hostileRounds++; if (await waterHostileEscape(_h)) break; continue } if (_h) log('[water self-rescue] Consecutive hostile branches', hostileRounds, ' rounds without reaching shore, switching to strategy rotation (side pillar/dig stairs/change shore), not endlessly charging the same shore') } // audit1455敵對<=8不慢挖;audit1955上限3輪
       if (waterState() === 'shallow' && await walkOutShallow()) break // WATER_DEF_V1淺水先走出
-      if (eyeInWater() && (bot.oxygenLevel ?? 20) <= 12) { if (await airPocketEscape()) log('[water self-rescue] breathing in air pocket, then continuing escape'); } // WATER_PLACE_DIG_V1
+      // WATER_OPS_V2 enclosed submerged fast path: solid ceiling + head
+      // underwater. Surfacing / shore swim / boat cannot work; spend the
+      // oxygen budget on air pocket -> budgeted overhead dig -> dig stair
+      // -> place stair/pillar, re-checking oxygen between each step.
+      if (eyeInWater() && ceilingSolidAbove()) {
+        const _dec = waterOpsDecision({ eyeWater: true, ceilingSolid: true, oxygen: bot.oxygenLevel ?? 20, hasAirPocketItem: hasAirPocketItem() })
+        log('[water ops] enclosed submerged pocket oxygen=', bot.oxygenLevel, 'budgetMs=', _dec.budgetMs, 'order=', _dec.order.join('>'), posStr())
+        if (hasAirPocketItem() && await airPocketEscape()) log('[water ops] air pocket breathing, continuing escape')
+        if (await sustainedDry(800, 1200)) break
+        if (eyeInWater() && ceilingSolidAbove()) {
+          if (await digAboveIfBlocked()) { await swimSurface(2500); if (await sustainedDry(800, 1200)) break }
+          if ((bot.oxygenLevel ?? 20) > 4 && await digStairUpEscape()) break
+          if (await sustainedDry(800, 1200)) break
+          if (hasAirPocketItem() && (bot.oxygenLevel ?? 20) <= 10 && await airPocketEscape()) log('[water ops] air pocket breathing after dig attempts')
+          if ((bot.oxygenLevel ?? 20) > 4 && await pillarUpSelf()) break
+          if (await sustainedDry(800, 1200)) break
+          // last resort: verified clear column only (openWaterEscape now verifies)
+          await openWaterEscape()
+          if (await sustainedDry(800, 1200)) break
+          if (!eyeInWater()) continue // head clear now: normal open-water rotation next round
+          continue // still enclosed: next round repeats fast path, never shore-swim through walls
+        }
+      }
+      if (eyeInWater() && (bot.oxygenLevel ?? 20) <= 14) { if (await airPocketEscape()) log('[water self-rescue] breathing in air pocket, then continuing escape'); } // WATER_PLACE_DIG_V1/WATER_OPS_V2 earlier trigger
       if (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16) { await digAboveIfBlocked(); await swimSurface(3000)
         if (eyeInWater() && (bot.oxygenLevel ?? 20) <= 16) { log('[water self-rescue] Cannot surface; oxygen=', bot.oxygenLevel, 'Swim sideways to clear water column to breathe first', posStr()); await openWaterEscape() } } // SURVIVAL_B_V3
       // WATER_COLUMN_V1死亡#69:浮面y63.6腳瞬間離水舊版break結束自救,無地面落回y59同柱整夜浮沉。
@@ -2886,10 +2963,10 @@ function coderApiImpl () {
     invSummary: async () => { const m = {}; for (const i of inv()) m[i.name] = (m[i.name] || 0) + i.count; return m },
     blockAt: async ([x, y, z]) => { const b = bot.blockAt(_coderVec(x, y, z, 64)); return b ? b.name : null },
     lookAt: async ([x, y, z]) => { await lookAtSmooth(_coderVec(x, y, z, 64)); return true },
-    gotoNear: async ([x, y, z, range]) => gotoNear(_coderVec(x, y, z, 96), _coderNum(range ?? 2, 0, 8), 60000),
+    gotoNear: async ([x, y, z, range]) => { if (globalThis.__inWaterReflex || waterEmergency()) throw new Error('WATER_REFLEX_INTERRUPT coder goto blocked during water rescue'); return gotoNear(_coderVec(x, y, z, 96), _coderNum(range ?? 2, 0, 8), 60000) },
     equip: async ([name]) => { await equipBest([_coderName(name)]); return bot.heldItem ? bot.heldItem.name : null },
-    digAt: async ([x, y, z]) => { const v = _coderVec(x, y, z, 6); const b = bot.blockAt(v); if (!b || b.name === 'air') throw new Error('no block at target'); return digBlock(b) },
-    placeAt: async ([x, y, z, name]) => placeAt(_coderVec(x, y, z, 6), _coderName(name))
+    digAt: async ([x, y, z]) => { if (globalThis.__inWaterReflex || waterEmergency()) throw new Error('WATER_REFLEX_INTERRUPT coder dig blocked during water rescue'); const v = _coderVec(x, y, z, 6); const b = bot.blockAt(v); if (!b || b.name === 'air') throw new Error('no block at target'); return digBlock(b) }, // WATER_OPS_V2 parallel coder digging burned oxygen vs escapeWater
+    placeAt: async ([x, y, z, name]) => { if (globalThis.__inWaterReflex || waterEmergency()) throw new Error('WATER_REFLEX_INTERRUPT coder place blocked during water rescue'); return placeAt(_coderVec(x, y, z, 6), _coderName(name)) }
   }
 }
 async function runCoderCode (code, timeoutMs) {
@@ -2905,6 +2982,7 @@ async function runCoderQueue () {
   if (!(ageMs > -300000 && ageMs < 2 * 3600 * 1000)) { log('[Coder sandbox] work expired, skip', job.id); lastCoderId = job.id; return false }
   if (nightRisk().mustShelter && !job.nightOk) { log('[Coder sandbox] deferred for night', job.id); return false }
   if (bot.health <= 10) { log('[Coder sandbox] low HP deferred', job.id, 'hp=' + bot.health); return false }
+  if (physicallyInWater() && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16)) { log('[Coder sandbox] deferred in water', job.id, 'oxygen=' + bot.oxygenLevel); return false } // WATER_OPS_V2
   lastCoderId = job.id
   setGoal('Coder sandbox skill ' + job.id)
   log('[Coder sandbox] Execute', job.id, 'codeBytes=' + Buffer.byteLength(job.code))
@@ -3188,6 +3266,11 @@ async function digPathBridgePillar (goal) {
   return progressed
 }
 async function digPathTunnel (goal) {
+  // AUDIT0025: digPath tunnel never crafted a pickaxe/torch first (unlike digStairUpEscape):
+  // bot barehand-dug granite underground at night (~17s/step, pitch black) despite
+  // cobble157+coal4+stick5+log1 in inventory. Craft on the spot before tunnelling.
+  try { if (!countAny(['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'])) await craftPickaxeForEscape() } catch (e) { log('[dig path] pickaxe craft failed', e.message) }
+  try { if (!count('torch') && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) { await craft('torch', 1); log('[dig path] crafted torches for tunnel, now', count('torch')) } } catch {}
   const deadline = Date.now() + 90000
   const startDist = Math.hypot(goal.x - bot.entity.position.x, goal.z - bot.entity.position.z)
   let steps = 0; let noProgress = 0; let lastDist = startDist
@@ -3227,7 +3310,7 @@ async function digPathTunnel (goal) {
     }
     steps++
     // 暗處照明:腳下光<=7且火把>4,每4步插一支
-    try { const fl = bot.blockAt(bot.entity.position.floored()); if (steps % 4 === 0 && (fl?.light ?? 15) <= 7 && count('torch') > 4) await placeAt(bot.entity.position.floored(), 'torch') } catch {}
+    try { const fl = bot.blockAt(bot.entity.position.floored()); if ((steps === 1 || steps % 4 === 0) && (fl?.light ?? 15) <= 7 && count('torch') > 0) await placeAt(bot.entity.position.floored(), 'torch') } catch {}
     const nd = Math.hypot(goal.x - bot.entity.position.x, goal.z - bot.entity.position.z)
     if (nd < lastDist - 0.5) { lastDist = nd; noProgress = 0 } else if (++noProgress >= 3) { log('[dig path] 3 steps no progress, abort'); break }
     log('[dig path] step', steps, '/', maxSteps, 'Target distance', nd.toFixed(1), posStr())
@@ -3808,6 +3891,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     // 逾時依 bot.digTime(硬度/工具/頭沉水/離地倍率)估算,不封短頂;逾時先不中止進行中的dig,續等同一挖掘完成。
     const digTimeoutMs = Math.min(300000, Math.max(8000, digMs * 1.6 + 4000))
     if (digMs > 8000) log('[digging time estimate]', fresh.name, 'digMs=', Math.round(digMs), 'timeoutMs=', Math.round(digTimeoutMs), 'held=', bot.heldItem?.name || 'Empty-handed', 'eyeWater=', eyeInWater(), 'onGround=', bot.entity.onGround)
+    if (opts.keepJump && eyeInWater() && digMs > oxygenBudgetMs(bot.oxygenLevel ?? 20)) { log('[digging aborted] WATER_OPS_V2 underwater dig estimate', Math.round(digMs / 1000), 's exceeds oxygen budget', Math.round(oxygenBudgetMs(bot.oxygenLevel ?? 20) / 1000), 's oxygen=', bot.oxygenLevel, fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false }
     if (opts.keepJump && digMs > 60000) { log('[digging aborted] water self-rescue digging estimate', Math.round(digMs / 1000), 's>60s, change strategy, do not get stuck', fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // NO_BLOCK_V2: leaked vigilance interval + handUseBusy blocked all later digging/craft/eat // audit1155
     const digPromise = bot.dig(fresh, true, 'raycast')
     try {
@@ -6177,7 +6261,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
       const cliff = groundY !== null && (groundY < p.y - dropLim || groundY > p.y + climbLim)
       let wet = wetColumn(tx, tz) || wetColumn((p.x + tx) / 2, (p.z + tz) / 2)
       if (!wet) { const _steps = Math.max(2, Math.floor(dist / 6)); for (let _i = 1; _i < _steps && !wet; _i++) wet = wetColumn(p.x + (tx - p.x) * _i / _steps, p.z + (tz - p.z) * _i / _steps) } // audit1255死亡#67:只查目標/中點,路徑中段入水y61溺死;沿線每6格採樣
-      const _sb = memory.shoreBlacklist; const shoreBad = !!(_sb && _sb.until > Date.now() && Math.hypot(tx - _sb.x, tz - _sb.z) < 20 && Math.hypot(p.x - _sb.x, p.z - _sb.z) >= 12) // audit1555:已離岸12格後不准探索回黑名單水岸
+      const _sb = memory.shoreBlacklist; const shoreBad = shoreExploreBad(tx, tz, p.x, p.z, _sb, Date.now()) // AUDIT0055:剛上岸亦擋,只准遠離黑名單方向
       if (shoreBad) log('[explore avoid shore blacklist] Target near shore-landing blacklist', _sb.x, _sb.z, 'Change direction')
       if (cliff) log('[explore avoid cliff/steep rise] target ground y=' + groundY, 'Own y=' + p.y.toFixed(0), 'hp=' + bot.health.toFixed(1), 'Change direction')
       if (wet) log('[explore avoid water] Target/midpoint column has', wet, 'hp=' + bot.health.toFixed(1), 'Change direction; do not enter water')
@@ -7307,6 +7391,16 @@ function nightCapability () {
 }
 const NIGHT_BASE_TASKS = ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','farmCycle','breedAnimals','smeltIron','organizeInventory','chestStore','craftChain','craftIronGear','staircaseMine','mineCoal','mineIron','collectDrops']
 const NIGHT_FIELD_TASKS = [...NIGHT_BASE_TASKS, 'collectFood','huntFood','gatherWood','mineStone','collectSeeds','scanSurroundings','returnBase','returnBed','unstuck'] // EXPLORE_DEPRIORITIZE_V1:夜間任務不含explore
+const NIGHT_FIELD_DEFER_TASKS = new Set(['gatherWood','explore','farmCycle','collectFood','huntFood','getWoolBed','collectSeeds','starterBase','farmStart','animalPen','breedAnimals','treehouse','scanVillage','tradeVillager','collectDrops','mineStone','scanSurroundings'])
+function nightFieldDeferDecision (name, choice, surfaceSpawn, leadWindow, enclosed) { // AUDIT0055:執行agent自己夜間權衡的shelter選擇,不是新門檻;continue/封閉內/黃昏安全光照照常
+  return NIGHT_FIELD_DEFER_TASKS.has(name) && choice !== 'continue' && !!(surfaceSpawn || leadWindow) && !enclosed
+}
+function nightFieldDeferNow (name) { try { const r = nightRisk(); return nightFieldDeferDecision(name, r.nightTradeoff && r.nightTradeoff.choice, r.surfaceSpawn, r.leadWindow, r.enclosed) } catch { return false } }
+function shoreExploreBad (tx, tz, px, pz, sb, now) { // AUDIT0055死亡#98:剛上岸在黑名單中心時舊條件(自身>=12格)不擋,explore走回同一水坑;只准朝遠離黑名單方向離開
+  if (!sb || !(sb.until > now)) return false
+  const td = Math.hypot(tx - sb.x, tz - sb.z); const pd = Math.hypot(px - sb.x, pz - sb.z)
+  return td < 24 // AUDIT0055:目標仍在上岸黑名單24格內一律換方向,路徑會繞回水坑;朝外32格探索目標自然>24放行
+}
 function nightTaskAllowed (id) { return true } // NO_THRESHOLD:夜間任務白名單/tier 門全刪
 async function nightRoutine () {
   const _ntRoutine = nightTradeoff()
@@ -8790,7 +8884,8 @@ async function mainLoop () {
       if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() - ((memory.strategyDeath && memory.strategyDeath.abortAt) || 0) > 600000) // audit2155:重置中止後10分鐘冷卻,先取回物資覓食不立刻重觸發存箱-中止循環 { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
-        if (pend && PLAN_TASKS[pend.id]) {
+        if (pend && PLAN_TASKS[pend.id] && nightFieldDeferNow(pend.id)) log('[night shelter defer] AUDIT0055 pending', pend.id, 'kept for dawn; falling through to night policy instead of resuming in spawn darkness')
+        else if (pend && PLAN_TASKS[pend.id]) {
           if (true) { // NO_THRESHOLD 小目標恢復門刪除
              log('[subgoal commitment] Resume original task', pend.id, pend.label, '#' + pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + ' times', 'Last reason:', pend.reason); await PLAN_TASKS[pend.id](); await sleep(300); continue } // E116瞬間回傳防空轉
         } }
