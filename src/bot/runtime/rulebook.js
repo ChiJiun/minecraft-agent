@@ -9,7 +9,10 @@
 // Each rule: id, source (rules.json id or knowledge category), tasks it
 // applies to ('*' = any non-survival task), when(ctx) -> bool, verdict
 // ('block' = do not start, 'warn' = start but log), instead (suggested task),
-// text. Survival tasks are never blocked here.
+// text. Survival tasks are never blocked here. A rule blocks only when the
+// main loop already does something sensible instead (reflexes, night shelter,
+// earlier chain steps); rules whose replacement nothing would run only warn,
+// so a block never leaves the bot standing still.
 //
 // WALL-E (rule learning, clean-room): each rule keeps hit counts and the
 // outcome when it only warned, so rules that predict failure well can be
@@ -25,10 +28,10 @@ const UNDERGROUND = ['staircaseMine', 'mineIron', 'mineCoal']
 const RULES = [
   { id: 'R1-no-pickaxe-no-mine', source: 'rules.json', tasks: [...MINING, 'smeltIron'], verdict: 'block', instead: 'craftChain',
     when: c => c.hasPickaxe === false && c.task !== 'smeltIron', text: '沒有鎬不挖礦，先補合成鏈' },
-  { id: 'R4-low-hp-no-food-no-mine', source: 'rules.json', tasks: [...UNDERGROUND, 'explore'], verdict: 'block', instead: 'collectFood',
+  { id: 'R4-low-hp-no-food-no-mine', source: 'rules.json', tasks: UNDERGROUND, verdict: 'block', instead: 'collectFood',
     when: c => c.hp < 12 && c.food < 15 && c.edible === 0, text: '低血又沒吃的，先找食物再挖' },
   { id: 'R6-hunt-surface-animals', source: 'rules.json', tasks: ['huntFood', 'getWoolBed'], verdict: 'block', instead: 'explore',
-    when: c => c.y < 55 && c.underground && !c.animalsNearby, text: '在地底且附近沒動物，先上地表' },
+    when: c => c.y < 55 && c.underground && !c.animalsNearby && c.knownFoodDist == null, text: '在地底且附近沒動物，先上地表' },
   { id: 'R10-cook-needs-furnace', source: 'rules.json', tasks: ['cookFood', 'smeltIron'], verdict: 'block', instead: 'craftChain',
     when: c => c.furnaceAvailable === false, text: '沒有熔爐不烹飪冶煉' },
   { id: 'R10b-cook-needs-input', source: 'rules.json', tasks: ['cookFood'], verdict: 'block', instead: 'huntFood',
@@ -37,11 +40,11 @@ const RULES = [
     when: c => c.y <= 40 && !(c.hasShield || c.armorPieces >= 2) && c.cooked < 3, text: '深處沒盾甲又熟食<3，不下礦' },
   { id: 'R13-lowhp-no-mountain-explore', source: 'rules.json', tasks: ['explore', 'huntFood', 'collectFood', 'gatherWood'], verdict: 'warn',
     when: c => c.hp < 6 && c.y > 90, text: '低血在高地，不往陡坡走（死亡#6）' },
-  { id: 'R16-lowhp-deadlock', source: 'rules.json', tasks: ['explore'], verdict: 'block', instead: 'returnBase',
+  { id: 'R16-lowhp-deadlock', source: 'rules.json', tasks: ['explore'], verdict: 'warn', instead: 'returnBase',
     when: c => c.hp < 6 && c.food < 18 && c.edible === 0 && c.hasBase && c.baseDist > 24 && c.baseDist < 160, text: '低血沒吃的，回基地不原地亂走' },
   { id: 'R18-water-no-exposed-stone', source: 'rules.json', tasks: ['mineStone'], verdict: 'block', instead: 'escapeWater',
     when: c => c.inWater, text: '在水中不挖石，先上岸' },
-  { id: 'R22-dusk-no-shield-loop', source: 'rules.json', tasks: ['huntFood', 'starterBase', 'getWoolBed', 'explore', 'collectFood'], verdict: 'block', instead: 'nightShelter',
+  { id: 'R22-dusk-no-shield-loop', source: 'rules.json', tasks: ['huntFood', 'explore', 'collectFood'], verdict: 'block', instead: 'nightShelter',
     when: c => c.secondsToSpawn != null && c.secondsToSpawn < 180 && c.hasShield === false && c.armorPieces === 0 && !c.sheltered && !c.isNight, text: '快天黑又沒盾甲，先找庇護' },
   { id: 'R29-night-tunnel-hostile', source: 'rules.json', tasks: MINING, verdict: 'block', instead: 'sealShelter',
     when: c => c.isNight && c.hostileWithin8 > 0, text: '夜裡 8 格內有怪，停止挖礦先封' },
@@ -61,7 +64,7 @@ const RULES = [
     when: c => c.rangedWithLos > 0 && c.hp <= 12, text: '低血被遠程怪看到，先找掩體' },
   { id: 'K-exploration-known-hazard', source: 'knowledge.exploration', tasks: ['explore', 'huntFood', 'collectFood'], verdict: 'warn',
     when: c => (c.hazardHere || 0) >= 8, text: '這一帶記錄過危險（死亡/水柱/懸崖），換方向' },
-  { id: 'K-emergencyForaging-known-food', source: 'knowledge.emergencyForaging', tasks: ['explore'], verdict: 'block', instead: 'huntFood',
+  { id: 'K-emergencyForaging-known-food', source: 'knowledge.emergencyForaging', tasks: ['explore'], verdict: 'warn', instead: 'huntFood',
     when: c => c.goalIsFood && c.knownFoodDist != null && c.knownFoodDist <= 64, text: '記憶中 64 格內有動物，直接去獵不要亂探索' },
   { id: 'K-smeltingFuel-fuel', source: 'knowledge.smeltingFuel', tasks: ['smeltIron', 'cookFood'], verdict: 'block', instead: 'gatherWood',
     when: c => c.hasFuel === false, text: '沒有燃料不冶煉' },
@@ -69,13 +72,13 @@ const RULES = [
     when: c => c.placeableBlocks < 8 && c.secondsToSpawn != null && c.secondsToSpawn < 300, text: '方塊不夠封庇護，天黑前先撿方塊' },
   { id: 'K-surplusInventory-full', source: 'knowledge.surplusInventoryBudget', tasks: MINING, verdict: 'warn', instead: 'chestStore',
     when: c => c.freeSlots <= 2, text: '背包快滿，挖礦前先整理' },
-  { id: 'K-deathRecovery-spiral', source: 'knowledge.deathRecoveryDrowned', tasks: [...UNDERGROUND, 'explore'], verdict: 'block', instead: 'gatherWood',
+  { id: 'K-deathRecovery-spiral', source: 'knowledge.deathRecoveryDrowned', tasks: UNDERGROUND, verdict: 'block', instead: 'gatherWood',
     when: c => (c.deathsLastHour || 0) >= 2 && c.hasStonePickaxe === false, text: '一小時內死兩次又掉裝，先重建石器不冒險' },
   { id: 'K-waterEscape-water-column', source: 'knowledge.waterEscapeShipwreck', tasks: ['explore', 'huntFood', 'collectFood'], verdict: 'warn',
     when: c => c.waterColumnNear, text: '附近有深水柱，走陸路' },
   { id: 'F-feasibility', source: 'FEASIBILITY_V1', tasks: '*', verdict: 'block', instead: null,
     when: c => c.feasible === false && c.feasibleAlt === 'survive_first', text: '時間/血量/氧氣預算不夠，先保命' },
-  { id: 'F-dusk-budget', source: 'FEASIBILITY_V1', tasks: OUTDOOR_LONG, verdict: 'block', instead: 'nightShelter',
+  { id: 'F-dusk-budget', source: 'FEASIBILITY_V1', tasks: OUTDOOR_LONG.filter(t => t !== 'getWoolBed' && t !== 'starterBase'), // a bed / starter base is the answer to night, never blocked for dusk verdict: 'block', instead: 'nightShelter',
     when: c => c.feasible === false && c.feasibleReasons && c.feasibleReasons.includes('dusk'), text: '做完會天黑，改做近的或先回庇護' }
 ]
 

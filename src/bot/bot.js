@@ -347,6 +347,88 @@ if (KNOWLEDGE.humanTechniques && (!memory.humanTechniquesSeed || memory.humanTec
 }
 // 反射/規劃查詢人類技巧：techniqueFor('combat') 等，查不到回 null 不影響主迴圈
 function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; const cat = (ht.reflexIndex || {})[key] || key; return (ht.categories || {})[cat] || null } catch { return null } }
+// AWARENESS_V1 (2026-12-15): spatial memory, whole-scene threat + time budget, task feasibility,
+// executable rules (rules.json/knowledge.json), situation-keyed experience, goal scoring, planner brief.
+// Pure modules in runtime/; awareness.json is runtime-only (git-ignored). Kill switch MUSE_AWARENESS=0,
+// rule blocks -> warnings with MUSE_AWARENESS_BLOCK=0, goal scorer MUSE_GOAL_SCORER=off|shadow(default)|on.
+let _awInst = null
+function aw () { if (!_awInst) _awInst = require('./runtime/awareness').createAwareness({ file: path.join(__dirname, 'awareness.json'), writeAtomic, log: (...a) => log(...a) }); return _awInst }
+function _awPos () { const p = bot.entity.position; return [p.x, p.y, p.z] }
+function _awLos (e) { // line of sight from eyes to the mob's eyes; undefined when unknown
+  try { const from = bot.entity.position.offset(0, 1.62, 0); const to = e.position.offset(0, (e.height || 1.8) * 0.85, 0); const dir = to.minus(from); const d = dir.norm(); if (d < 1) return true
+    const hit = bot.world.raycast(from, dir.normalize(), d, b => b && b.boundingBox === 'block'); return !hit || from.distanceTo(hit.position.offset(0.5, 0.5, 0.5)) >= d - 0.8 } catch { return undefined }
+}
+function awarenessTick () {
+  if (!bot.entity) return null
+  const pos = bot.entity.position; const ents = []
+  for (const e of Object.values(bot.entities || {})) {
+    if (!e || e === bot.entity || !e.position) continue
+    const d = e.position.distanceTo(pos); const hostile = HOSTILES.includes(e.name)
+    if (hostile ? d > 24 : !(ANIMALS.includes(e.name) && d <= 48)) continue
+    ents.push({ name: e.name, pos: [e.position.x, e.position.y, e.position.z], hostile, los: hostile ? _awLos(e) : undefined, vel: e.velocity ? [e.velocity.x, e.velocity.y, e.velocity.z] : undefined, provoked: undefined })
+  }
+  const armor = [5, 6, 7, 8].filter(i => bot.inventory.slots[i]).length * 4
+  return aw().tick({ pos: _awPos(), entities: ents, blocks: nearbyBlocksCached(), blockAt: (x, y, z) => bot.blockAt(new Vec3(x, y, z)),
+    self: { hp: bot.health, armor, shield: has('shield'), weapon: ['iron_sword', 'stone_sword', 'iron_axe', 'stone_axe', 'diamond_sword'].some(n => has(n)), inWater: physicallyInWater(), enclosed: isEnclosedNow(), oxygen: bot.oxygenLevel ?? 20 } })
+}
+function _awOrderSides (p, dirs) { // stable re-order: FSM rank first, remembered hazard 8 blocks out as a penalty (4 hazard = 1 rank)
+  try { const k = dirs.map((d, i) => ({ d, k: i + aw().hazardAt([p.x + d[0] * 8, p.y, p.z + d[1] * 8], 8).score / 4 })).sort((a, b) => a.k - b.k); for (let i = 0; i < dirs.length; i++) dirs[i] = k[i].d } catch {}
+  return dirs
+}
+// GOAL_SCORE_V1: score the mid-game branches of mainLoop with their own run conditions as feasibility,
+// so the top goal is always one whose branch can run now (no stall). Returns the goal to let first, or null.
+function goalScorerTop () {
+  let a; try { a = aw() } catch { return null }
+  if (!a.enabled || a.goalMode === 'off') return null
+  if (a.goalMode === 'shadow' && Date.now() - (globalThis.__gsAt || 0) < 5000) return null
+  globalThis.__gsAt = Date.now()
+  try {
+    const now = Date.now(); const r = foodReserve(); const hasBed = inv().some(i => i.name.endsWith('_bed')) || !!memory.bed
+    const baseDone = !!(memory.starterBase && memory.starterBase.done)
+    const gate = beginnerOpeningGate(r, hasBed, has('chest') || !!memory.chest, baseDone)
+    const run = {
+      food: (!gate.openingComplete ? r.carryCooked < 4 : !r.secure) && outdoorWorkOk() && now > (globalThis.__foodCoreCooldownUntil || 0),
+      storage: needsStorage() && chestFeasible() && bot.health >= 12 && now - (globalThis.__lastChestStoreAt || 0) > 120000,
+      iron: !ironGearDone() && ironReady() && foodExpeditionOk('mine') && now - (globalThis.__lastIronAt || 0) > 180000,
+      coal: !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && now - (globalThis.__lastCoalAt || 0) > 180000,
+      base: !baseDone && bot.health >= 12 && humanOpeningDecision().buildOk
+    }
+    const known = a.knownFood(_awPos(), 96)
+    const ctx = { food: bot.food, edible: countAny(FOODS), foodReserve: r, openingComplete: gate.openingComplete, hasBed, wool: inv().filter(i => i.name.endsWith('_wool')).reduce((x, i) => x + i.count, 0),
+      starterBaseDone: baseDone, baseBuildOk: run.base, ironGearDone: ironGearDone(), ironReady: run.iron, ironIngots: count('iron_ingot'), rawIron: count('raw_iron'), hasFurnace: has('furnace'),
+      torches: count('torch'), hasStonePick: has('stone_pickaxe'), hasStoneSword: has('stone_sword'), needsStorage: run.storage, chestFeasible: true, freeSlots: freeSlots(),
+      secondsToSpawn: nightRisk().secondsToSpawn, knownFoodDist: known.length ? known[0].dist : null, knownSheepDist: (known.find(k => k.what === 'sheep') || {}).dist ?? null,
+      feasible: Object.fromEntries(Object.entries(run).map(([g, ok]) => [g, { ok }])) }
+    const pick = a.pickGoal(ctx)
+    if (a.goalMode !== 'on' || !pick || !pick.goal || !run[pick.goal]) return null
+    return pick.goal
+  } catch (e) { return null }
+}
+function awarenessFacts (task) { // live facts for rulebook + feasibility (undefined = unknown, never blocks)
+  const r = nightRisk(); const p = bot.entity.position
+  const hostile8 = Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 8).length
+  const baseA = memory.base || (memory.starterBase && memory.starterBase.site) || null
+  const hourAgo = Date.now() - 3600000
+  return {
+    pos: _awPos(), hp: bot.health, food: bot.food, oxygen: bot.oxygenLevel ?? 20, y: p.y, underground: p.y < 55 && r.underground,
+    edible: countAny(FOODS), cooked: countAny(COOKED_FOODS), rawFood: countAny(RAW_FOOD_ITEMS),
+    hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), hasStonePickaxe: ['stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'].some(n => has(n)),
+    animalsNearby: Object.values(bot.entities || {}).some(e => e && e.position && ANIMALS.includes(e.name) && e.position.distanceTo(p) < 32),
+    furnaceAvailable: has('furnace') || !!memory.furnacePlaced || !!(nearbyBlocksCached().furnace), hasFuel: ['coal', 'charcoal', ...LOGS, ...PLANKS].some(n => has(n)) || count('stick') >= 6,
+    hasShield: has('shield'), armorPieces: [5, 6, 7, 8].filter(i => bot.inventory.slots[i]).length,
+    secondsToSpawn: r.surfaceSpawn ? 0 : r.secondsToSpawn, isNight: isNight(), sheltered: !!(sheltered || isEnclosedNow()), hostileWithin8: hostile8,
+    chestDist: memory.chest ? Math.round(p.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z))) : null, planks: countAny(PLANKS),
+    inWater: physicallyInWater(), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
+    goalIsFood: ['collectFood', 'huntFood', 'explore'].includes(task) && foodReserve().carryCooked < 4,
+    placeableBlocks: countAny(['dirt', 'cobblestone', 'cobbled_deepslate', ...PLANKS]), freeSlots: freeSlots(),
+    deathsLastHour: (memory.lessons || []).filter(l => Date.parse(l.at) > hourAgo).length,
+    hasBase: !!baseA, baseDist: baseA ? Math.round(p.distanceTo(new Vec3(baseA.x, baseA.y, baseA.z))) : null,
+    nightCapable: (() => { try { return nightCapability().tier >= 3 } catch { return false } })(),
+    state: { timeOfDay: bot.time ? bot.time.timeOfDay : 6000, isNight: isNight(), y: p.y, underground: p.y < 55 && r.underground, hp: bot.health,
+      biome: (() => { try { const b = bot.blockAt(p); return b && b.biome ? (b.biome.name || '') : '' } catch { return '' } })(),
+      stoneGear: has('stone_pickaxe') && has('stone_sword'), ironGear: has('iron_pickaxe') }
+  }
+}
 let _memBakAt = 0
 let _saveMemTimer = null
 function saveMemory () { // debounce 500ms + async write,不阻塞 event loop;原子 tmp+rename
@@ -1017,6 +1099,13 @@ async function runSkillInner (name, fn, verify) {
     await sleep(fbProgress ? 250 : 3000) // 備案無進展時退避，避免熔斷期間空轉刷log
     return fbOk
   }
+  let _awPre = null // AWARENESS_V1: rulebook + feasibility before start, situation experience after
+  try { _awPre = aw().preCheck(name, awarenessFacts(name)) } catch (e) { _awPre = null }
+  if (_awPre && !_awPre.allow) {
+    lastFailureReason = '意識規則:' + _awPre.rule.id; globalThis.__policyCancel = true
+    globalThis.__awarenessSuggest = { task: name, instead: _awPre.rule.instead, rule: _awPre.rule.id, at: Date.now() }
+    await sleep(1500); lastTaskEndAt = Date.now(); lastTaskId = name; return false
+  }
   const t0 = Date.now()
   const gen = taskGeneration
   // TASK_COMMIT_V1:小目標承諾開始,最小執行時間內planner/佇列刷新不得覆蓋
@@ -1057,6 +1146,7 @@ async function runSkillInner (name, fn, verify) {
   if (!verified && !lastFailureReason) lastFailureReason = '未達完成增量(' + _delta.text + ',耗時' + Math.round(_elapsedMs / 1000) + 's)'
   log('[小目標進度]', name, verified ? '完成' : policyCancelled ? '政策延後' : '未完成', '增量:', _delta.text, '耗時=' + Math.round(_elapsedMs / 1000) + 's', verified ? '' : '原因:' + lastFailureReason)
   { const _fc = recordTaskExperience(name, verified, policyCancelled, _interrupted, lastFailureReason, _delta.text, _elapsedMs); if (_fc) log('[任務流程] 失敗分類', name, _fc, '下一步:', memory.taskFlow.lastFailure.nextStrategy) }
+  try { if (!policyCancelled && !_interrupted) aw().postRecord(name, _awPre, { ok: verified, failureClass: verified ? null : classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), seconds: _elapsedMs / 1000 }) } catch {} // AWARENESS_V1
   log(`[技能] ${name} requires=${SKILLS[name]?.requires} provides=${SKILLS[name]?.provides} 結果=${verified ? '成功' : policyCancelled ? '政策取消' : '失敗'} 耗時=${Math.round((Date.now()-t0)/1000)}s`)
   { const m = memory.metrics; if (!policyCancelled) { m.attempts++; if (verified) m.successes++; else m.failures++ }
     if (gapMs > 0 && gapMs < 60000) { m.gapTotal = (m.gapTotal || 0) + gapMs; m.gapSamples++ }
@@ -1304,6 +1394,7 @@ setInterval(() => {
 // ===== LLM規劃迴圈（Muse子代理當大腦，無外部API）=====
 // 介面檔案（內部，不對外）：state.json 狀態快照、plan-queue.json 規劃者任務佇列、plan-result.json 執行結果
 const STATE_FILE = path.join(__dirname, 'state.json')
+const BRIEF_FILE = path.join(__dirname, 'situation-brief.txt') // AWARENESS_V1: short planner brief beside state.json (bot's own sensors only, no chat text)
 let _stateTmpSeq = 0
 const PLAN_FILE = path.join(__dirname, 'plan-queue.json')
 const PLAN_RESULT_FILE = path.join(__dirname, 'plan-result.json')
@@ -1933,8 +2024,12 @@ function writeStateSnapshot () {
     const hostiles = nearbyEntities.filter(e => HOSTILES.includes(e.name)).sort((a, b) => a.dist - b.dist)
     const tod = bot.time ? bot.time.timeOfDay : null
     let biome = null; try { const b = bot.blockAt(pos); biome = b && b.biome ? (b.biome.name || b.biome.id) : null } catch {}
+    let _awSnap = null // AWARENESS_V1
+    try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
+      _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
+      if (_awSnap && _awSnap.brief) { const _b = _awSnap.brief; writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
     const snap = {
-      schemaVersion: 2, harness: 'muse-flagship-v2',
+      schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
       yaw: bot.entity.yaw, pitch: bot.entity.pitch, velocity: bot.entity.velocity ? [+bot.entity.velocity.x.toFixed(2), +bot.entity.velocity.y.toFixed(2), +bot.entity.velocity.z.toFixed(2)] : null,
       onGround: !!bot.entity.onGround, dimension: bot.game ? bot.game.dimension : null, biome,
@@ -2445,6 +2540,7 @@ async function goto (goal, ms = 45000, label = '移動', toolNames = null) {
     }
   } finally { __digPathBusy = false }
   gotoFailures[label] = { count: 2, cooldownUntil: Date.now() + 90000, reason: 'digPath全策略失敗' }
+  try { aw().recordUnreachable([goal.x, goal.y ?? p.y, goal.z], label) } catch {} // AWARENESS_V1: skip this target in memory-driven searches for 15 min
   log('[挖路] 全策略失敗冷卻90s', label, 'goto成功率', `${memory.metrics.gotoSuccess || 0}/${memory.metrics.gotoAttempts}`)
   return false
 }
@@ -3672,6 +3768,18 @@ async function hunt (prefer = null, approachedFar = false) {
       log('[狩獵接近] 結果', far.name, '距離', d0.toFixed(1), '->', d1.toFixed(1), posStr())
       if (d1 < 32) return hunt(prefer, true)
       ;(globalThis.__huntBlacklist ??= {})[far.id] = Date.now() + 300000
+    }
+  }
+  if (!animals.length && !approachedFar) { // AWARENESS_V1: walk to a herd seen earlier (<=96 blocks, fresh, low hazard) before giving up to random explore (collectFood ~0%)
+    const _known = (() => { try { return aw().knownFood(_awPos(), 96).filter(f => (!prefer || f.what === prefer) && f.dist >= 20 && !aw().isUnreachable(f.pos)) } catch { return [] } })()[0]
+    const _rK = nightRisk()
+    if (_known && _rK.canWork && _rK.secondsToSpawn > _known.dist / 3.5 + 75 && !nearestHostile(12) && bot.health >= 8) {
+      setGoal(`去記憶中的 ${_known.what} 群 (${Math.round(_known.dist)}格)`)
+      log('[空間記憶] 前往已知', _known.what, 'x' + _known.count, '距離', _known.dist, '約', Math.round((Date.now() - _known.at) / 1000) + 's前看到', posStr())
+      const _kp = new Vec3(_known.pos[0], _known.pos[1], _known.pos[2])
+      const _okK = await gotoNear(_kp, 10, Math.min(60000, 15000 + _known.dist * 400))
+      if (!_okK && bot.entity.position.distanceTo(_kp) > 24) { try { aw().recordUnreachable(_known.pos, 'herd') } catch {} }
+      else return hunt(prefer, true)
     }
   }
   if (!animals.length) { setGoal(prefer ? `附近無${prefer}，換區找` : '附近無動物，換區找食物'); log('[狩獵取消] 附近48格無', prefer || '動物', '環境缺料不計熔斷,90秒後再查'); (globalThis.__huntNoAnimalMap ??= {})[prefer || 'any'] = { until: Date.now() + 90000, x: bot.entity.position.x, z: bot.entity.position.z }; if (!prefer) globalThis.__huntNoAnimalUntil = Date.now() + 90000; globalThis.__policyCancel = true; return false } // 審計2355 goal誤顯示;審計1355不計熔斷
@@ -5292,6 +5400,7 @@ async function leaveShelter () {
   // audit0955死亡#63:只避最近一隻不夠(避spider撞zombie);方向依出口格到全部16格內敵對的最小距離評分,越大越先
   const _allL = hostilesWithin(16).map(h => h.e)
   const _dirsL = _fsm.scoreExitSides({ x: p.x, y: p.y, z: p.z }, _allL.map(e => ({ x: e.position.x, z: e.position.z }))).map(d => [d.dx, d.dz]) // SURVIVAL_FSM_V1 (#63)
+  _awOrderSides(p, _dirsL) // AWARENESS_V1: remembered death spots/water columns/cliffs push a side back (#43 #49 #66)
   for (const [dx, dz] of _dirsL) {
     if (stairDirFluid(p, dx, dz)) continue
     for (let level = 1; level >= 0; level--) {
@@ -6220,8 +6329,10 @@ async function mainLoop () {
         await runSkill('craftChain', () => ensureBasics(), () => has('stone_sword') && (has('furnace') || memory.furnacePlaced))
         continue
       }
+      const _gsTop = goalScorerTop() // GOAL_SCORE_V1: shadow (default) only logs; MUSE_GOAL_SCORER=on lets the top runnable goal's branch go first
+      const _gsLet = g => !_gsTop || _gsTop === g
       // FOOD_CORE_V1:收集食物核心常駐,優先於蓋家/挖礦遠征;無進展冷卻3分鐘落到其他任務防死鎖
-      { const reserve = foodReserve()
+      if (_gsLet('food')) { const reserve = foodReserve()
         const gateMain = beginnerOpeningGate(reserve, inv().some(i => i.name.endsWith('_bed')) || !!memory.bed, has('chest') || !!memory.chest, !!(memory.starterBase && memory.starterBase.done)) // BEGINNER_VIDEO_OPENING_V1 mainLoop
         if ((!gateMain.openingComplete ? reserve.carryCooked < 4 : !reserve.secure) && outdoorWorkOk() && Date.now() > (globalThis.__foodCoreCooldownUntil || 0)) {
           const score0 = reserve.deficitScore; const farm0 = !!memory.farm; const pen0 = !!memory.animalPen
@@ -6233,13 +6344,13 @@ async function mainLoop () {
         }
       }
       // 多餘物資先存箱、門檻達標先挖鐵冶煉盾
-      if (needsStorage() && chestFeasible() && bot.health >= 12 && Date.now() - (globalThis.__lastChestStoreAt || 0) > 120000) {
+      if (_gsLet('storage') && needsStorage() && chestFeasible() && bot.health >= 12 && Date.now() - (globalThis.__lastChestStoreAt || 0) > 120000) {
         globalThis.__lastChestStoreAt = Date.now()
         log('[儲物優先] 多餘物資', storageExcess(), '先存箱再推進主線', posStr())
         await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
         continue
       }
-      if (!ironGearDone() && ironReady() && foodExpeditionOk('mine') && Date.now() - (globalThis.__lastIronAt || 0) > 180000) { // FOOD_CORE_V1挖鐵前食物檢查
+      if (_gsLet('iron') && !ironGearDone() && ironReady() && foodExpeditionOk('mine') && Date.now() - (globalThis.__lastIronAt || 0) > 180000) { // FOOD_CORE_V1挖鐵前食物檢查
         globalThis.__lastIronAt = Date.now()
         if (count('iron_ingot') >= 1) { log('[鐵器優先] 鐵錠先做盾'); await runSkill('craftIronGear', () => ensureBasics(), () => has('shield') || has('iron_pickaxe')); continue }
         if (count('raw_iron') >= 1 && has('furnace')) { log('[鐵器優先] 冶煉生鐵', count('raw_iron')); await runSkill('smeltIron', () => smeltGeneric('raw_iron', 'iron_ingot', 8), () => count('iron_ingot') > 0); continue }
@@ -6248,14 +6359,14 @@ async function mainLoop () {
         await runSkill('mineIron', () => mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', ironB0 + 6), () => count('raw_iron') > ironB0)
         continue
       }
-      if (!ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && Date.now() - (globalThis.__lastCoalAt || 0) > 180000) {
+      if (_gsLet('coal') && !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && Date.now() - (globalThis.__lastCoalAt || 0) > 180000) {
         globalThis.__lastCoalAt = Date.now(); log('[挖鐵前置] 無火把先挖煤做火把,不去蓋家空轉')
         const coalB0 = count('coal'); await runSkill('mineCoal', () => mineOre(['coal_ore','deepslate_coal_ore'], 'coal', coalB0 + 4), () => count('coal') > coalB0)
         if (count('coal') > coalB0) await ensureBasics() // 合火把到16
         continue
       }
       // 開局基礎課程：石工具齊後先蓋封閉小屋（門床工作台熔爐箱子火把），再推進床/食物/鐵器
-      if (!(memory.starterBase && memory.starterBase.done) && bot.health >= 12 && humanOpeningDecision().buildOk) { // REGULAR_PLAYTHROUGH_V2:白天安全才施工,連敗先診斷補料不放棄基地
+      if (_gsLet('base') && !(memory.starterBase && memory.starterBase.done) && bot.health >= 12 && humanOpeningDecision().buildOk) { // REGULAR_PLAYTHROUGH_V2:白天安全才施工,連敗先診斷補料不放棄基地
         const sbOk = await runSkill('starterBase', () => starterBase(), () => true)
         if (sbOk) continue
         log('[開局基地] 本輪未推進,fallthrough床/食物里程碑避免卡死')
@@ -6423,6 +6534,7 @@ bot.on('death', () => {
   try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {} // 審計0225:死亡立即停舊任務移動/挖掘
   taskQueue = []; queuePreview = ''
   log('[死亡檢討] 位置', posStr(), '目標', currentGoal, '背包', invStr(), '同樣死法不准第二次')
+  try { if (bot.entity) aw().recordDeath(_awPos(), String(currentGoal || '')) } catch {} // AWARENESS_V1: death spot becomes a 24h hazard for direction choice
   memory.lessons = memory.lessons || []
   memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
@@ -6441,6 +6553,7 @@ bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 f
   if (d < 16 && Date.now() - lastHostileEventAt > 5000) { lastHostileEventAt = Date.now(); recordEvent('hostile_near', { name: e.name, dist: +d.toFixed(1), goal: currentGoal }, d < 8) }
 })
 bot.on('health', () => {
+  try { aw().onHealth(bot.health) } catch {} // AWARENESS_V1 hp trend for threat time budget
   if (lastHpSeen !== null && bot.health < lastHpSeen - 0.5) globalThis.__lastDamageAt = Date.now() // audit0625死亡#61:受傷時間供封閉庇護判定,被射中=有射線缺口,不看canSeeEntity
   if (lastHpSeen !== null && bot.health < lastHpSeen - 2) recordEvent('damage', { hp: bot.health, from: lastHpSeen, goal: currentGoal }, bot.health <= 10)
   if (bot.health <= 6 && Date.now() - (globalThis.__lastLowHpLogAt || 0) > 10000) { globalThis.__lastLowHpLogAt = Date.now(); log('[低血量]', bot.health, 'food=', bot.food, posStr()); recordEvent('low_hp', { hp: bot.health, food: bot.food }, true) } // 審計2155:health 事件每回血 tick 刷 log/事件,節流10s
