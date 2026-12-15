@@ -736,7 +736,7 @@ function humanOpeningDecision () {
   else if (!backupReady) next = '基地箱備份食物/工具/火把/方塊,死亡可快速復原'
   else if (!memory.farm) next = '擴小農場與動物圈,食物可再生後再探索'
   else if (!has('diamond_pickaxe')) next = '鐵甲盾食物火把齊才階梯深挖鑽石,回基地附魔'
-  return { bedOpportunity: bedOpportunity(), bedHome: bedHomeInfo(), exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
+  return { bedOpportunity: bedOpportunity(), bedHome: bedHomeInfo(), homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), // HOME_BUILD_V1 exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodSecure, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
     routine: '白天採集建設農耕;黃昏光照未刷怪可續作並預留回庇護時間;真正刷怪黑暗睡床或封閉基地工作;每段遠征前檢查血量食物火把裝備備份與回程時間' }
 }
 // 依當前狀態同步預排未來 4 步（純判斷、零等待）；執行中由定時器持續刷新
@@ -779,6 +779,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       if (reserve.carryRaw > 0) push('cookFood', '烹飪全部生食', [])
       if (reserve.deficitCarry > 0 && reserve.chestCooked > 0) push('chestStore', '開箱補身上熟食到8', [])
       push('collectFood', '核心常駐收集食物 身上' + reserve.carryCooked + '/8 箱子' + reserve.chestCooked + '/16', ['stone_sword'])
+      { const _hb = (() => { try { return homeBuildInfo() } catch { return null } })(); if (_hb && ['build_home', 'gather_materials'].includes(_hb.action)) push('starterBase', '蓋家權衡' + _hb.score + ':' + _hb.reason, ['stone_sword']) } // HOME_BUILD_V1 熟食未滿也依權衡蓋家,不被食物佇列永久擠掉
       if (!ironGearDone()) push('mineIron', 'NO_THRESHOLD 並行挖鐵推進主線', ['stone_pickaxe'])
       if (memory.farm) push('farmCycle', '農場收割重種留種子', ['stone_hoe'])
       else push('farmStart', '逐步建立農場留種子', ['stone_hoe'])
@@ -4825,7 +4826,7 @@ function envTaskScoreDecision (s) {
   const bed = bedOpportunityDecision(s)
   const rows = [
     { id: 'collectFood', score: (s.cooked < 4 ? 60 : s.cooked < 8 ? 35 : 5) + (s.animalsDist <= 32 ? 20 : 0) + (s.rawFood > 0 ? 25 : 0) + (s.farm ? 15 : 0) - outdoorPenalty, reason: '熟食' + s.cooked + '/8 動物' + (s.animalsDist >= 999 ? '無' : Math.round(s.animalsDist) + '格') },
-    { id: 'starterBase', score: (s.starterDone ? -20 : 40) + (s.buildOk ? 20 : -30) - outdoorPenalty, reason: s.starterDone ? '基地已完成' : '小基地未完成(床非必需)' },
+    { id: 'starterBase', score: s.homeBuild ? s.homeBuild.score : ((s.starterDone ? -20 : 40) + (s.buildOk ? 20 : -30) - outdoorPenalty), reason: s.homeBuild ? ('蓋家權衡:' + s.homeBuild.reason) : (s.starterDone ? '基地已完成' : '小基地未完成') }, // HOME_BUILD_V1
     { id: 'chestStore', score: (s.needsStorage ? 45 : 0) + (s.chestKnown ? 10 : 0), reason: s.needsStorage ? '多餘物資存箱' : '無儲物壓力' },
     { id: 'respawnChest', score: s.respawnChest ? s.respawnChest.score : 0, reason: s.respawnChest ? s.respawnChest.reason : '重生錨點未學' }, // RESPAWN_CHEST_V1
     { id: 'mineIron', score: (s.ironDone ? -20 : s.ironReady ? 65 : 15) + (s.ironDist <= 24 ? 25 : 0) - outdoorPenalty, reason: s.ironDone ? '鐵器齊' : '鐵盾鐵甲主線' },
@@ -4849,7 +4850,7 @@ function bedOpportunitySnapshot () {
     hp: bot.health, food: bot.food, secondsToSpawn: r.secondsToSpawn, hostileDist: (() => { const h = nearestHostile(32); return h ? bot.entity.position.distanceTo(h.position) : 999 })(),
     inWater: physicallyInWater(), cooked: reserve.carryCooked, rawFood: reserve.carryRaw, farm: !!memory.farm,
     starterDone: !!(memory.starterBase && memory.starterBase.done), buildOk: bot.health >= 10 && r.canWork && r.secondsToSpawn > 60, // BOLD 基地施工hp15->10
-    needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // RESPAWN_CHEST_V1
+    needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), // HOME_BUILD_V1 respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // RESPAWN_CHEST_V1
     ironDone: ironGearDone(), ironReady: typeof ironReady === 'function' && ironReady(), ironDist: 999,
     torches: count('torch'), planks: countAny(PLANKS),
     hasPlacedBed: !!memory.bed, isNight: isNight(), villageBedPos: globalThis.__villageBedPos || null,
@@ -5066,6 +5067,62 @@ function boldSnapshot () { const r = foodReserve(); let creeperDist = 999; try {
   return { hp: bot.health, food: bot.food, cooked: r.carryCooked, hasStonePick: has('stone_pickaxe'), ironDone: ironGearDone(), diamondPick: has('diamond_pickaxe'),
     inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, creeperDist, nightTier: (() => { try { return nightCapability().tier } catch { return 0 } })(), nightMineOk: (() => { try { return nightMine().ok } catch { return false } })() } }
 function boldProgress () { return boldDecision(boldSnapshot()) }
+
+// HOME_BUILD_V1(2026-12-15使用者:是不是應該蓋家存放物資放床):家=存放物資/床/工作台熔爐/農場的生活圈錨點,
+// 不是裝飾工程。agent 連續權衡:回選址續建 vs 就地備料 vs 先食物 vs 延後;距離/晝夜/敵對/hp/食物/建材/
+// 缺件(牆屋頂門床箱)/農場箱子鄰近價值都是成本收益資訊,無01門檻、不因熟食未滿就永遠不蓋家。
+function homeBuildDecision (s) { // 純函式供單測
+  if (s.done) return { action: 'done', score: 100, candidates: [], missing: [], reason: '家已完成:牆屋頂門家具齊,維護存箱/農場/床' }
+  const missing = []
+  if (!s.walls) missing.push('牆' + (s.wallsSolid ?? '?') + '/46')
+  if (!s.roof) missing.push('屋頂' + (s.roofSolid ?? '?') + '/25')
+  if (!s.door) missing.push('門')
+  if (!s.table) missing.push('工作台')
+  if (!s.furnace) missing.push('熔爐')
+  if (!s.chest) missing.push('箱子')
+  if (!s.bed) missing.push('床')
+  if (!s.torch) missing.push('火把')
+  if (!s.farm) missing.push('農場')
+  const risk = (s.inWater ? 40 : 0) + (s.hostileDist <= 12 ? (12 - s.hostileDist) * 4 : 0) +
+    (s.hp <= 8 ? 22 : s.hp <= 12 ? 8 : 0) + (s.food <= 4 ? 14 : 0) +
+    (s.isNight ? 26 : Math.max(0, 240 - s.secondsToSpawn) * 0.12)
+  const travel = Math.min(45, (s.siteDist ?? 999) * 0.45)
+  const value = 34 + missing.length * 5 + (!s.bed ? 10 : 0) + (!s.chest ? 8 : 0) +
+    (!s.door || !s.roof ? 12 : 0) + (s.farmNear ? 8 : 0) + (s.chestNear ? 6 : 0) +
+    Math.min(14, (s.materials || 0) * 0.35) + (s.cooked >= 2 ? 6 : 0)
+  const buildScore = Math.round(value - travel - risk)
+  const gatherScore = Math.round(30 + Math.max(0, 40 - (s.materials || 0)) * 0.5 - risk * 0.7 - Math.min(20, (s.siteDist ?? 999) * 0.15))
+  const foodScore = Math.round((s.cooked < 2 ? 52 : s.cooked < 4 ? 38 : 16) + (s.food <= 6 ? 16 : 0) - risk * 0.4)
+  const deferScore = Math.round(24 + risk * 0.8 + (s.isNight ? 18 : 0))
+  const cand = [
+    { action: 'build_home', score: buildScore, reason: '回選址續建缺件:' + (missing.join('、') || '收尾') + ' 距' + Math.round(s.siteDist ?? 999) + '格 建材' + (s.materials || 0) },
+    { action: 'gather_materials', score: gatherScore, reason: '先備建材/門料再回選址,建材' + (s.materials || 0) },
+    { action: 'food_first', score: foodScore, reason: '先食物:熟食' + s.cooked + ' 飽食' + s.food },
+    { action: 'defer', score: deferScore, reason: '風險/夜間延後施工,先庇護或保命' }
+  ].sort((a, b) => b.score - a.score)
+  const top = cand[0]
+  return { ...top, candidates: cand, missing, stage: s.stage || null,
+    reason: top.reason + ' | 家價值' + Math.round(value) + ' 路程成本' + Math.round(travel) + ' 風險' + Math.round(risk) }
+}
+function homeBuildInfo () {
+  const sb = (memory.starterBase && typeof memory.starterBase === 'object') ? memory.starterBase : {}
+  const c = sb.checklist || {}
+  const site = sb.site || null
+  const distTo = pos => (pos && bot.entity) ? bot.entity.position.distanceTo(new Vec3(pos.x, pos.y, pos.z)) : 999
+  const r = nightRisk(); const reserve = foodReserve()
+  const dec = homeBuildDecision({
+    done: !!sb.done, stage: sb.stage, walls: !!c.walls, roof: !!c.roof, door: !!c.door,
+    table: !!c.table, furnace: !!c.furnace, chest: !!c.chest, bed: !!c.bed || !!memory.bed,
+    torch: !!c.torch, farm: !!memory.farm, wallsSolid: sb.wallsSolid, roofSolid: sb.roofSolid,
+    siteDist: site ? distTo(site) : 999, materials: (typeof sbMatCount === 'function' ? sbMatCount() : 0),
+    hp: bot.health, food: bot.food, cooked: reserve.carryCooked, isNight: isNight(),
+    secondsToSpawn: r.secondsToSpawn, inWater: physicallyInWater(),
+    hostileDist: (() => { const h = nearestHostile(32); return h ? bot.entity.position.distanceTo(h.position) : 999 })(),
+    farmNear: !!(site && memory.farm && Math.hypot(memory.farm.x - site.x, memory.farm.z - site.z) <= 40),
+    chestNear: !!(site && memory.chest && Math.hypot(memory.chest.x - site.x, memory.chest.z - site.z) <= 48)
+  })
+  return { ...dec, site, checklist: c, wallsSolid: sb.wallsSolid ?? null, roofSolid: sb.roofSolid ?? null }
+}
 function envTaskScores () { return envTaskScoreDecision(bedOpportunitySnapshot()) }
 function exploreGotoMs (dist) { const r = nightRisk(); const base = dist <= 20 ? 20000 : 35000; if (r.secondsToSpawn >= 300) return base; return Math.max(8000, Math.min(base, (r.secondsToSpawn - r.leadSeconds - 10) * 1000)) } // audit1525
 let lastExploreAng = null
@@ -6750,6 +6807,9 @@ function sbPickMat () { return SB_BUILD_MATS().find(n => has(n)) || null }
 function sbScan () {
   const sb = sbState(); if (!sb.site) return sb.checklist
   const s = new Vec3(sb.site.x, sb.site.y, sb.site.z)
+  // HOME_BUILD_V1:遠離選址時區塊未載入,blockAt回null會把牆/家具清單洗成false;保留上次實掃結果
+  if (bot.entity && bot.entity.position.distanceTo(s) > 32) { sb.scanStale = true; return sb.checklist }
+  sb.scanStale = false
   let walls = 0; let roof = 0; const inside = {}
   for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
     const rb = bot.blockAt(s.offset(dx, 3, dz)); if (rb && rb.boundingBox === 'block') roof++
@@ -6778,6 +6838,23 @@ async function starterBase () {
   // 審計0725:天亮在夜隧 y41 直接跑 starterBase,goto 基地無路徑+地下獵羊假成功;封閉/地下先交脫困,不施工不獵羊
   { const q = bot.entity.position.floored(); let roofed = false; for (let dy = 2; dy <= 10; dy++) { const b = bot.blockAt(q.offset(0, dy, 0)); if (b && b.boundingBox === 'block' && !b.name.endsWith('_leaves') && !b.name.endsWith('_log')) { roofed = true; break } } // 審計0925:樹冠葉/幹在頭頂2-10格被誤判地下封閉(6,71,878地表),starterBase政策取消與explore空轉互鎖;夜隧石頂仍判封閉
     if (roofed && !bot.vehicle) { log('[開局基地] NO_THRESHOLD 地下先脫困再施工', posStr()); await unstuckMove() } }
+  // HOME_BUILD_V1:選址是唯一的家錨點,統一 base/places.home,避免回家/放床/存箱各指一處
+  if (sb.site) {
+    memory.base = { ...sb.site }
+    memory.places = memory.places || {}
+    const _home = memory.places.home
+    if (!_home || Math.hypot(_home.x - sb.site.x, _home.z - sb.site.z) > 8) {
+      memory.places.home = { ...sb.site, seenAt: Date.now(), stale: false, source: 'starterBase-site' }
+      log('[蓋家] 統一家錨點 places.home/base = 選址', JSON.stringify(sb.site))
+    }
+    // 階段依實掃清單重算:牆未齊先補牆(舊版牆42/46就跳屋頂),家具缺件回家具,屋頂齊才裝門
+    if (bot.entity.position.distanceTo(new Vec3(sb.site.x, sb.site.y, sb.site.z)) <= 32) {
+      const _c = sbScan()
+      const _stage = !_c.walls ? 'walls' : (!_c.table || !_c.furnace || !_c.chest || !_c.torch) ? 'furnish' : !_c.roof ? 'roof' : !_c.door ? 'door' : 'food'
+      if (sb.stage !== _stage && sb.stage !== 'materials') { log('[蓋家] 階段重算', sb.stage, '->', _stage, '牆', sb.wallsSolid, '/46 屋頂', sb.roofSolid, '/25 缺件', homeBuildInfo().missing.join('、')); sb.stage = _stage }
+    }
+    saveMemory()
+  }
   setGoal('開局基礎課程:蓋家/床/盾/武器/盔甲 (' + sb.stage + ')')
   const beforeScore = sbScore(); const beforeMats = sbMatCount(); const beforeStage = sb.stage
   const progress = () => sbScore() > beforeScore || sbMatCount() > beforeMats || sb.stage !== beforeStage
@@ -7521,6 +7598,19 @@ async function mainLoop () {
       }
       const _gsTop = goalScorerTop() // GOAL_SCORE_V1: shadow (default) only logs; MUSE_GOAL_SCORER=on lets the top runnable goal's branch go first
       const _gsLet = g => !_gsTop || _gsTop === g
+      // HOME_BUILD_V1:蓋家與食物連續權衡,家分數贏且非夜間就先回選址續建(牆/屋頂/門/床/箱),不被熟食未滿永久擠掉
+      { const _hb = (() => { try { return homeBuildInfo() } catch { return null } })()
+        if (_hb && ['build_home', 'gather_materials'].includes(_hb.action) && !isNight() && bot.health >= 8 &&
+            Date.now() > (globalThis.__homeBuildCooldownUntil || 0)) {
+          const _foodScore = (envTaskScores().find(r => r.id === 'collectFood') || {}).score ?? 0
+          log('[蓋家權衡]', _hb.action, '家分', _hb.score, '食物分', _foodScore, _hb.reason, posStr())
+          if (_hb.score >= _foodScore - 8) {
+            const _hbOk = await runSkill('starterBase', () => starterBase(), () => true)
+            if (_hbOk) continue
+            globalThis.__homeBuildCooldownUntil = Date.now() + 180000
+            log('[蓋家權衡] 本輪未推進,3分鐘冷卻後再權衡,期間做食物/其他任務')
+          }
+        } }
       // FOOD_CORE_V1:收集食物核心常駐,優先於蓋家/挖礦遠征;無進展冷卻3分鐘落到其他任務防死鎖
       if (_gsLet('food')) { const reserve = foodReserve()
         const gateMain = beginnerOpeningGate(reserve, inv().some(i => i.name.endsWith('_bed')) || !!memory.bed, has('chest') || !!memory.chest, !!(memory.starterBase && memory.starterBase.done)) // BEGINNER_VIDEO_OPENING_V1 mainLoop
