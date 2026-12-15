@@ -130,6 +130,7 @@
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
         document.getElementById('goal-title-top').textContent = '🎯 主線目標：' + title.replace(/^主線/, '')
         document.getElementById('goal-bar').innerHTML =
+          '<div class="goal-row goal-main"><small>🎯 主線</small><b>' + esc(title.replace(/^主線/, '')) + '</b></div>' +
           '<div class="goal-row goal-current"><small>當前目標</small><b>' + esc(goal) + '</b></div>' +
           '<div class="goal-row goal-small"><small>小目標</small><b>' + esc(smallGoal) + '</b></div>' +
           '<span class="goal-cells goal-meta">' + cell('天數', day) + cell('成就', adv.replace(/^成就\s*/, '')) +
