@@ -2,7 +2,7 @@
 
 **語言 / Language:** [English](README.md) | **繁體中文**
 
-一個以 [Mineflayer](https://github.com/PrismarineJS/mineflayer) 為底層、由 Muse 規劃層驅動（模型呼叫全換 Muse 自己，不接外部 LLM API，見 docs/muse-adapter.md）的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
+一個以 [Mindcraft](https://github.com/mindcraft-bots/mindcraft) 為主體（Agent、ActionManager、modes、SelfPrompter、MemoryBank、commands、skills）、模型呼叫全換 Muse 自己（不接外部 LLM API，見 docs/muse-adapter.md），自建生存優點整合進 Mindcraft 原生架構（intent 仲裁、modes、commands），不是外掛一層 competing 控制迴圈的 Minecraft Java Edition 生存 agent：自己採集、合成、建造、戰鬥、探索，目標是通關（擊敗終界龍）並逐步完成全部進度（advancements）。附第一／第三人稱可切換的 prismarine-viewer 直播畫面與觀眾留言互動介面。
 
 > 狀態：bot、viewer、直播前端、彈幕、cam、replay、scripts 與文件已完整搬入 repo；不含世界存檔、帳號憑證或主機資訊。完整複製操作見 [docs/vm-harness.md、docs/replication.md](docs/replication.md)，雙主機架構見 [docs/deployment-ssh.md](docs/deployment-ssh.md)，架構比較見 docs/comparison.md，Muse adapter 見 docs/muse-adapter.md。
 
@@ -10,20 +10,20 @@
 
 ```mermaid
 flowchart TB
-    subgraph Planner["規劃層 (Muse adapter, 非即時)"]
+    subgraph Planner["Muse planner (非即時, 經 Mindcraft provider)"]
         P1[里程碑 / 目標樹規劃]
         P2[失敗歸因與重規劃]
         P3[經驗記憶檢索]
         P4[觀眾留言審核與採納判斷]
     end
-    subgraph Runtime["執行層 (Node.js, 即時)"]
+    subgraph Runtime["Mindcraft 主體 (Node.js, 即時)"]
         M[mainLoop 主迴圈]
         Q[任務佇列 planQueue / adoptedQueue]
-        S[技能層 runSkill: 承諾 / 驗證 / 熔斷]
-        R[反射層: 戰鬥 / 水中 / 防繞圈]
+        S[Mindcraft skills + runSkill: 承諾 / 驗證]
+        R[Mindcraft modes / 反射: 戰鬥 / 水中 / 防繞圈]
         MEM[(memory.json 經驗與里程碑)]
     end
-    subgraph Bot["Mineflayer Bot"]
+    subgraph Bot["Mineflayer (Mindcraft 之下)"]
         MF[mineflayer]
         PF[pathfinder]
         CB[collectblock]
@@ -46,7 +46,7 @@ flowchart TB
 
 設計原則：
 
-- **規劃與執行分離**：Muse 只做非即時規劃與失敗歸因；即時生存（戰鬥、逃水、吃東西）由反射層與技能層在本地完成，不等待模型回應。
+- **Mindcraft 為主體**：Mindcraft 的 Agent/ActionManager/modes 即時運行 bot；Muse 只經 provider 佇列回答非即時規劃與失敗歸因，即時生存（戰鬥、逃水、吃東西）由 Mindcraft modes 與 skills 在本地完成，不等待模型回應。
 - **任務承諾（task commitment）**：每個任務有最小執行時間、背包增量（delta）驗證、失敗熔斷與中斷後恢復，避免在目標之間反覆橫跳。
 - **確定性驗證優先**：成功與否由遊戲狀態（背包、位置、血量）判定，不由模型自評。
 
@@ -57,7 +57,7 @@ flowchart TB
 | 來源 | 授權 | 採用方式 | 用在本專案的什麼 |
 |---|---|---|---|
 | [Voyager](https://github.com/MineDojo/Voyager) | MIT | 移植 control primitives 概念與實作邏輯（保留 MIT 聲明） | `mineBlock` / `craftItem` / `smeltItem` / `exploreUntil` 等高階原語；skill library（成功程式碼存檔＋檢索）；automatic curriculum 與 self-verification critic 迴圈設計 |
-| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | 直接移植／改寫 skills 與 modes（保留 MIT 聲明） | skills/action 函式庫、modes 反射系統（self-preservation、unstuck、item-collecting）、memory bank、task/profile JSON 格式 |
+| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | **主體**：vendored 後直接作為 agent 本體運行（保留 MIT 聲明） | Agent、ActionManager、modes 反射系統、SelfPrompter、MemoryBank、commands、skills/action 函式庫 |
 | [GITM](https://github.com/OpenGVLab/GITM) | 無授權（未釋出程式碼） | **clean-room**：只借鑑概念，自行實作 | 目標分解（Decomposer → Planner → Interface 三層）、成功動作序列摘要成 text memory |
 | [DEPS / MC-Planner](https://github.com/CraftJarvis/MC-Planner) | 無授權 | **clean-room**：只借鑑概念，自行實作 | 失敗歸因迴圈：Describe → Explain → Plan → Select |
 | [JARVIS-1](https://github.com/CraftJarvis/JARVIS-1) | 無授權 | **clean-room**：只借鑑概念，自行實作 | memory-augmented planning：成功經驗（場景＋計畫）存成可檢索記憶，規劃時 in-context 引用 |
@@ -87,7 +87,7 @@ npm start
 ```
 minecraft-agent/
 ├── README.md               # 本文件
-├── ARCHITECTURE.md         # 架構細節：主迴圈、任務承諾、反射層、記憶格式
+├── ARCHITECTURE.md         # 架構細節：Mindcraft 主體、任務承諾、modes 反射、記憶格式
 ├── THIRD_PARTY_NOTICES.md  # 第三方授權聲明與 clean-room 說明
 ├── LICENSE                 # MIT
 ├── package.json            # 依賴版本 pin 死，避免舊插件被新版 mineflayer 弄壞
@@ -124,7 +124,7 @@ minecraft-agent/
 
 ## 分支與參與整合
 
-- `main`：**外部專案整合版**，以 Mindcraft 為主體，模型呼叫換成 Muse，再疊加必要流程。
+- `main`：**外部專案整合版**，以 Mindcraft 為主體，模型呼叫換成 Muse，自建優點整合進其原生架構。
 - `self-built`：**自建完整版**，保存完整自建技能、知識／記憶、planner、審計、彈幕、viewer 與部署文件，作為搬移來源與對照。
 
 想參與整合先看 [CONTRIBUTING.md](CONTRIBUTING.md) 與 [ROADMAP.md](ROADMAP.md)；自建版內容地圖見 [docs/self-built.md](docs/self-built.md)；把 repo 連結交給 Muse 複製部署的提示見 [docs/muse-replication-prompt.md](docs/muse-replication-prompt.md)。
@@ -140,22 +140,21 @@ minecraft-agent/
 commands、skills），模型呼叫換成 Muse 檔案佇列 provider
 （`src/mindcraft/src/models/muse.js`），不接外部 LLM API，newAction 經 sandbox 執行，彈幕/聊天不能直接觸發；見 docs/prompt-injection.md。
 直播 HUD、副手、彈幕 FIFO、回放、流量保護、食物/夜間/任務承諾等獨有功能
-以 overlay 疊加，覆蓋清單見 [docs/coverage-checklist.md](docs/coverage-checklist.md)。
+整合進 Mindcraft 原生架構，覆蓋清單見 [docs/coverage-checklist.md](docs/coverage-checklist.md)。
 啟動：`npm run start:mindcraft`。
 
 ## 現況（2026-12-15）
 
 - **線上 executor 是 Mindcraft 整合版**：自建生存規則已譯入 Mindcraft 原生
-  intent 仲裁（單一執行槽、反射優先序、受保護的逃水等），不再是平行 overlay
-  搶控制；自建版保留在 `self-built` 分支對照。架構凍結問題已大幅緩解，
+  intent 仲裁（單一執行槽、反射優先序、受保護的逃水等），不再是平行迴圈搶控制；自建版保留在 `self-built` 分支對照。架構凍結問題已大幅緩解，
   但長期跨夜穩定與生存推進仍在持續審計修復中，不要把「不卡死」等同「玩得好」。
-- **記憶分層**：知識庫 `knowledge.json` 教怎麼做（依局面檢索相關攻略與
+- **記憶系統**：知識庫 `knowledge.json` 教怎麼做（依局面檢索相關攻略與
   可執行檢查）、技能庫是手、經驗記憶 `memory.json` 記任務成敗與教訓、
   資訊記憶 `info-memory.json` 記自己有什麼、東西在哪（事件驅動更新）。
   實際遊戲記憶不進 repo，去隱私範例見 `examples/templates/` 與
   [docs/templates.md](docs/templates.md)；架構說明見
   [docs/architecture-knowledge.md](docs/architecture-knowledge.md)。
-- **決策方式**：反射層即時保命、bot 本地連續評分權衡（不設硬門檻）、
+- **決策方式**：Mindcraft modes 反射即時保命、bot 本地連續評分權衡（不設硬門檻）、
   Muse planner 分鐘級排佇列；觀眾留言先回覆，有道理且不作弊的建議可採納，
   架構級建議會排入非同步修復。
 - **食物與主線仍是瓶頸**：熟食儲備不穩定、成就推進慢；目前重點是食物閉環、

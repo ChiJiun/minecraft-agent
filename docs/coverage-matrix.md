@@ -49,5 +49,5 @@
 | 夜間風險 | nightRiskCalc（刷怪時刻/天氣）→ night_shelter intent；黃昏不一刀切 | ✅ repo |
 | 副手 | offhand mode 經佇列 equip（原直呼 bot.equip 繞過已修） | ✅ repo |
 | 任務承諾 | commitment minMs：低於庇護級的 intent 不搶占承諾中小目標；搶占後 requeue 恢復 | ✅ repo |
-| planner/彈幕採納 | overlay 消費 plan/adopted queue → dispatchSurvivalSkill（前置+delta 驗證）；urgent=70 不搶保命 | ✅ repo |
+| planner/彈幕採納 | Mindcraft 整合模組消費 plan/adopted queue → dispatchSurvivalSkill（前置+delta 驗證）；urgent=70 不搶保命 | ✅ repo |
 | 跨夜 soak | compressed fake-world soak 通過；**真實跨夜 soak 未做，線上維持自建 executor，未過門檻不切換** | ❌ 未完成 |

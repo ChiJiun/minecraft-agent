@@ -41,7 +41,7 @@
   承諾、lessons、brain log、audit），持久化 `memory-bank.json`，
   與 bot `memory.json` 錨點同步。
 - **agent.update**（300ms）驅動 native flows：viewer/HUD 狀態發佈、
-  plan/adopted/coder 佇列消費、brain-audit log；overlay 無 setInterval。
+  plan/adopted/coder 佇列消費、brain-audit log；整合模組無 setInterval。
 - 其他專案模組：Voyager curriculum/技能庫/critic、GITM 子目標樹、
   DEPS 失敗重規劃、JARVIS 經驗檢索、Plan4MC 依賴圖，皆 clean-room/
   移植模式整併並以原生 queries 暴露（見 coverage-matrix.md）。
@@ -81,7 +81,7 @@
 已修繞過（Mindcraft 層）：offhand 直呼 `bot.equip`、stock
 self_preservation 直呼 `setControlState/clearControlStates`、idle handler
 直呼 `pathfinder.stop`、idle_staring 搶視線、`_executeResume` 直呼
-`_executeAction`、overlay plan 直呼 executor（繞前置/delta 驗證）、
+`_executeAction`、整合模組 plan 直呼 executor（繞前置/delta 驗證）、
 每 mode 每 tick 重算 snapshot（改單一共享 snapshot + 單次 entity 掃描）、
 agent update 迴圈 overrun 無 sleep、requestInterrupt 缺 plugin 時拋錯、
 SIGUSR2 profile 被冷卻吞掉。embedded runtime 端（src/bot/bot.js）須遵守

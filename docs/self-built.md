@@ -1,6 +1,6 @@
 # 自建完整版（self-built branch）
 
-`self-built` 分支保存完整自建版本，作為搬移來源與對照；`main` 是外部專案整合版，以 Mindcraft 為主體、模型呼叫換成 Muse，再疊加必要流程。不要把 `self-built` 整包覆蓋 `main`，自建模組逐項接成 Mindcraft modes／commands／overlay 並驗證後再進 `main`。
+`self-built` 分支保存完整自建版本，作為搬移來源與對照；`main` 是外部專案整合版，以 Mindcraft 為主體、模型呼叫換成 Muse，自建優點整合進其原生架構。不要把 `self-built` 整包覆蓋 `main`，自建模組逐項接成 Mindcraft modes／commands／intent 並驗證後再進 `main`。
 
 ## 內容地圖
 

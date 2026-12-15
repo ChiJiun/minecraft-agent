@@ -22,7 +22,7 @@
 |---|---|---|
 | 角色 | 大腦與審核 | 身體與世界 |
 | 跑什麼 | Muse planner / reviewer / critic、彈幕 FIFO 回覆、主動審計、開發與 SSH 部署 | Paper 伺服器、Mineflayer bot、直播 viewer（front.js + prismarine-viewer patch）、真實客戶端 cam、回放錄製、vision |
-| 模型呼叫 | 全部由 Muse 自己擔任，不接外部 LLM API | 無模型；反射層本地即時執行 |
+| 模型呼叫 | 全部由 Muse 自己擔任，不接外部 LLM API | 無模型；Mindcraft modes 反射本地即時執行 |
 | 對外 | 不開公開 port | 只有 viewer port 對外（經反向代理/隧道）；Paper 與 bot 內部 port 只聽 localhost |
 
 互動模式（檔案佇列 + SSH，不開新網路埠）：

@@ -2,7 +2,7 @@
 
 **Language / 語言:** **English** | [繁體中文](README.zh-TW.md)
 
-A Minecraft Java Edition survival agent built on [Mineflayer](https://github.com/PrismarineJS/mineflayer) and driven by a Muse planning layer (all model calls are replaced by Muse itself; no external LLM API — see `docs/muse-adapter.md`). It gathers, crafts, builds, fights, and explores on its own, aiming to beat the Ender Dragon first and then complete all advancements. It ships with a switchable first-/third-person prismarine-viewer livestream and a viewer-comment interface.
+A Minecraft Java Edition survival agent whose main body is [Mindcraft](https://github.com/mindcraft-bots/mindcraft) (Agent, ActionManager, modes, SelfPrompter, MemoryBank, commands, skills), with all model calls replaced by Muse itself (no external LLM API — see `docs/muse-adapter.md`) and the self-built survival advantages integrated into Mindcraft's native architecture (intent arbitration, modes, commands) rather than bolted on as a competing control loop. It gathers, crafts, builds, fights, and explores on its own, aiming to beat the Ender Dragon first and then complete all advancements. It ships with a switchable first-/third-person prismarine-viewer livestream and a viewer-comment interface.
 
 > Status: the bot, viewer, livestream frontend, danmaku (viewer comments), cam, replay, scripts, and docs are all in this repo; no world saves, account credentials, or host information are included. For full replication steps see [docs/vm-harness.md and docs/replication.md](docs/replication.md), for the two-host architecture see [docs/deployment-ssh.md](docs/deployment-ssh.md), for architecture comparisons see `docs/comparison.md`, and for the Muse adapter see `docs/muse-adapter.md`.
 
@@ -10,20 +10,20 @@ A Minecraft Java Edition survival agent built on [Mineflayer](https://github.com
 
 ```mermaid
 flowchart TB
-    subgraph Planner["Planning layer (Muse adapter, non-real-time)"]
+    subgraph Planner["Muse planner (non-real-time, via Mindcraft provider)"]
         P1[Milestone / goal-tree planning]
         P2[Failure attribution and replanning]
         P3[Experience-memory retrieval]
         P4[Viewer-comment review and adoption]
     end
-    subgraph Runtime["Runtime layer (Node.js, real-time)"]
+    subgraph Runtime["Mindcraft body (Node.js, real-time)"]
         M[mainLoop]
         Q[Task queues planQueue / adoptedQueue]
-        S[Skill layer runSkill: commitment / verification]
-        R[Reflex layer: combat / water / anti-circling]
+        S[Mindcraft skills + runSkill: commitment / verification]
+        R[Mindcraft modes / reflexes: combat / water / anti-circling]
         MEM[(memory.json experience and milestones)]
     end
-    subgraph Bot["Mineflayer Bot"]
+    subgraph Bot["Mineflayer (under Mindcraft)"]
         MF[mineflayer]
         PF[pathfinder]
         CB[collectblock]
@@ -46,12 +46,12 @@ flowchart TB
 
 Design principles:
 
-- **Planning and execution are separate**: Muse only does non-real-time planning and failure attribution; real-time survival (combat, escaping water, eating) runs locally in the reflex and skill layers without waiting for a model response.
+- **Mindcraft is the body**: Mindcraft's Agent/ActionManager/modes run the bot in real time; Muse only answers non-real-time planning and failure attribution through the provider queue, while real-time survival (combat, escaping water, eating) runs in Mindcraft modes and skills without waiting for a model response.
 - **Task commitment**: each task has a minimum commitment, inventory-delta verification, failure handling, and resume-after-interruption, so the bot does not thrash between goals.
 - **Deterministic verification first**: success is judged by game state (inventory, position, health), not by the model's self-assessment.
 - **No hard thresholds**: skills expose capabilities plus continuous cost/risk/opportunity information, and the agent weighs the situation and decides — night continue/shelter/sleep, combat, opportunistic gathering, and strategic death are all judgment calls, not binary gates.
 
-## Memory layers
+## Memory system
 
 - **Knowledge base** (`knowledge.json`): how to play — human techniques retrieved by situation at skill start, plus executable checks scored continuously.
 - **Skill library**: the hands — roughly 46 skills plus Mindcraft modes/commands.
@@ -66,7 +66,7 @@ This project stands on mature Minecraft-agent research and the Mineflayer ecosys
 | Source | License | How it is used | What it provides here |
 |---|---|---|---|
 | [Voyager](https://github.com/MineDojo/Voyager) | MIT | Control-primitive concepts and implementation logic adapted (MIT notice retained) | High-level primitives such as `mineBlock` / `craftItem` / `smeltItem` / `exploreUntil`; skill library (save and retrieve successful code); automatic curriculum and self-verification critic loop design |
-| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | Skills and modes ported/adapted directly (MIT notice retained) | Skills/action library, modes reflex system (self-preservation, unstuck, item-collecting), memory bank, task/profile JSON formats |
+| [Mindcraft](https://github.com/mindcraft-bots/mindcraft) | MIT | **Main body**: vendored and run as the agent itself (MIT notice retained) | Agent, ActionManager, modes reflex system, SelfPrompter, MemoryBank, commands, skills/action library |
 | [GITM](https://github.com/OpenGVLab/GITM) | No license (code not released) | **Clean-room**: concepts only, implemented independently | Goal decomposition (Decomposer → Planner → Interface), summarizing successful action sequences into text memory |
 | [DEPS / MC-Planner](https://github.com/CraftJarvis/MC-Planner) | No license | **Clean-room**: concepts only, implemented independently | Failure-attribution loop: Describe → Explain → Plan → Select |
 | [JARVIS-1](https://github.com/CraftJarvis/JARVIS-1) | No license | **Clean-room**: concepts only, implemented independently | Memory-augmented planning: successful experiences (scene + plan) stored as retrievable memory and cited in-context while planning |
@@ -149,8 +149,8 @@ Original code in this project is released under the [MIT License](LICENSE). Thir
 
 ## Current status (2026-12-15)
 
-- **The live executor is the Mindcraft integration build**: self-built survival rules have been translated into Mindcraft's native intent arbitration (single execution slot, reflex priorities, protected water-escape, etc.) instead of a parallel overlay grabbing control; the self-built version remains on the `self-built` branch for reference. Architecture freezes are largely resolved, but long cross-night stability and survival progress are still under continuous audit and repair — "does not freeze" is not the same as "plays well."
-- **Memory layers**: knowledge base (situation-retrieved techniques and executable checks), skill library, experience memory, and event-driven information memory, as described above.
+- **The live executor is the Mindcraft integration build**: self-built survival rules have been translated into Mindcraft's native intent arbitration (single execution slot, reflex priorities, protected water-escape, etc.) instead of a parallel loop grabbing control; the self-built version remains on the `self-built` branch for reference. Architecture freezes are largely resolved, but long cross-night stability and survival progress are still under continuous audit and repair — "does not freeze" is not the same as "plays well."
+- **Memory system**: knowledge base (situation-retrieved techniques and executable checks), skill library, experience memory, and event-driven information memory, as described above.
 - **Decision style**: reflexes for instant survival, continuous local scoring/tradeoffs in the bot (no hard thresholds), and a Muse planner queuing tasks on a minutes timescale. Viewer comments are answered first (FIFO); sensible non-cheat suggestions may be adopted, and architecture-level suggestions are queued for asynchronous repair.
 - **Food and progression are still the bottleneck**: cooked-food reserves are unstable and advancement progress is slow. Current focus is the food loop, a home/bed/chest living circle, and iron equipment — not a claim of having beaten the game.
 - **Livestream**: switchable first/third person, goal card (mainline / current / subgoal), always-visible offhand slot, air bubbles, and danmaku interaction; simultaneous viewers are capped to protect the host VM's outbound bandwidth.
