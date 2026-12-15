@@ -1197,6 +1197,8 @@ async function runSkillInner (name, fn, verify) {
     taskCommit = null
   }
   lastTaskEndAt = Date.now(); lastTaskId = name
+  // TABLE_CARRY_V1:技能結束順手回收隨身工作台(封閉/水中/敵近由 reclaim 內部延後,基地台不拆)
+  if (memory.tempCraftingTable && !['starterBase', 'nightShelter', 'sealShelter', 'escapeWater', 'fleeOrFight', 'sleep'].includes(name)) { try { await reclaimTempTable('技能結束:' + name) } catch {} }
   refreshQueue('任務結束')
   const nextTask = taskQueue.find(t => t.id !== name) || taskQueue[0]
   log('[佇列] 結束', name, verified ? '成功' : policyCancelled ? '政策取消(不計失敗)' : '失敗(連續' + (taskFailures[name] || 0) + '次)', '立即接續=' + (nextTask ? nextTask.label : '規劃中'))
@@ -3385,7 +3387,7 @@ async function opportunisticCollect (context = '') {
       else if (b.name === 'bamboo') { value = 24; need = count('bamboo') < 16 ? 0.9 : 0.2; kind = 'cane' }
       else if (b.name === 'spawner') { recordPlaceMemory('danger', 'spawner', pt); continue } // 刷怪籠只記錄不拆(經驗農場/危險)
       else if (OPP_SALVAGE[b.name]) { // SALVAGE_V2:路邊物資物盡其用
-        const ownAnchor = [memory.chest, memory.bed, memory.base].some(a => a && Math.floor(a.x) === pt.x && Math.floor(a.y) === pt.y && Math.floor(a.z) === pt.z)
+        const ownAnchor = [memory.chest, memory.bed, memory.base].some(a => a && Math.floor(a.x) === pt.x && Math.floor(a.y) === pt.y && Math.floor(a.z) === pt.z) || (b.name === 'crafting_table' && (_tablePosEq(pt, memory.tableHome) || _tablePosEq(pt, memory.tempCraftingTable) || _baseAnchorDist(pt) <= 8)) // TABLE_CARRY_V1:基地台/隨身台不被順路回收拆掉,路邊舊台照回收
         const carry = /torch/.test(b.name) ? count('torch') + count('soul_torch') : b.name.endsWith('_bed') ? inv().filter(i => i.name.endsWith('_bed')).length : count(b.name)
         const sd = salvageDecision({ name: b.name, carry, ownAnchor, nearBase: nearBase(), isNight: isNight(),
           hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed, freeSlots: freeSlots() })
@@ -3656,6 +3658,63 @@ async function placeTorchIfDark (force = false) {
   } catch (e) { log('[火把照明失敗]', e.message); return false }
 }
 
+
+// TABLE_CARRY_V1 (2026-12-15 使用者:路上很多工作台,留一個就好其他帶身上)
+// 根因:ensureTable 每次在身旁放一台新工作台後從不回收,離開>12格或夜間>4格就再合一台
+// 放路邊,且每次放置都把 memory.base 改到台子位置。修復:工作台分兩種身分——
+// 基地台(memory.tableHome,基地旁只留一個,不拆)與隨身台(放身旁用完挖回背包帶走);
+// 路邊舊台被 ensureTable 用到或順路經過時認領為隨身台,用完回收,不再沿路留台。
+function tableCarryDecision (i = {}) { // 純函式供模擬測試
+  if (i.isHome) return { action: 'keepHome', reason: '基地台只留一個不拆' }
+  if (i.nearBase && !i.hasHome) return { action: 'adoptHome', reason: '基地旁第一台定為基地台' }
+  if (i.sheltered || i.inWater) return { action: 'defer', reason: '封閉庇護/水中不挖台,避免開牆或沉水,脫困後回收' }
+  if (i.hostileDist != null && i.hostileDist <= 8) return { action: 'defer', reason: '敵對貼近先保命,之後回收' }
+  return { action: 'reclaim', reason: '隨身台用完挖回背包帶走' }
+}
+function _tablePosEq (a, b) { return !!a && !!b && Math.floor(a.x) === Math.floor(b.x) && Math.floor(a.y) === Math.floor(b.y) && Math.floor(a.z) === Math.floor(b.z) }
+function _baseAnchorDist (pos) {
+  const anchors = [memory.base, memory.bed, memory.chest, memory.starterBase && memory.starterBase.site].filter(Boolean)
+  if (!anchors.length || !pos) return 999
+  return Math.min(...anchors.map(a => Math.hypot(pos.x - a.x, pos.y - a.y, pos.z - a.z)))
+}
+function markTablePlaced (target, how) {
+  const rec = { x: target.x, y: target.y, z: target.z }
+  const dec = tableCarryDecision({ nearBase: _baseAnchorDist(target) <= 8, hasHome: !!memory.tableHome })
+  if (dec.action === 'adoptHome') { memory.tableHome = rec; delete memory.tempCraftingTable; log('[工作台] 基地台定錨', target.toString(), how) }
+  else { memory.tempCraftingTable = rec; log('[工作台] 隨身台已放', target.toString(), how, '用完回收帶身上') }
+  saveMemory()
+}
+let __reclaimTableBusy = false
+async function reclaimTempTable (reason = '') {
+  if (__reclaimTableBusy || !bot.entity || bot.health <= 0) return false
+  const t = memory.tempCraftingTable
+  if (!t) return false
+  const pos = new Vec3(t.x, t.y, t.z)
+  const block = bot.blockAt(pos)
+  if (!block || block.name !== 'crafting_table') { delete memory.tempCraftingTable; saveMemory(); return false }
+  const hostile = nearestHostile(16)
+  const dec = tableCarryDecision({ isHome: _tablePosEq(t, memory.tableHome), nearBase: _baseAnchorDist(pos) <= 8, hasHome: !!memory.tableHome,
+    sheltered: sheltered || isEnclosedNow(), inWater: physicallyInWater(), hostileDist: hostile ? bot.entity.position.distanceTo(hostile.position) : null })
+  if (dec.action === 'keepHome') { delete memory.tempCraftingTable; saveMemory(); return false }
+  if (dec.action === 'adoptHome') { memory.tableHome = { ...t }; delete memory.tempCraftingTable; saveMemory(); log('[工作台] 基地台定錨', pos.toString(), reason); return false }
+  if (dec.action === 'defer') { log('[工作台回收延後]', dec.reason, pos.toString(), reason); return false }
+  const dist = bot.entity.position.distanceTo(pos)
+  if (dist > 5) { log('[工作台回收延後] 隨身台距', dist.toFixed(1), '格太遠不專程回去,下次路過認領回收', pos.toString()); return false }
+  __reclaimTableBusy = true
+  try {
+    const before = count('crafting_table')
+    const ok = await digBlock(block, ['iron_axe', 'stone_axe', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'])
+    if (ok) await collectDrops(5)
+    const afterBlock = bot.blockAt(pos)
+    if (!afterBlock || afterBlock.name !== 'crafting_table') {
+      delete memory.tempCraftingTable; saveMemory()
+      log('[工作台回收]', pos.toString(), '挖回帶身上 crafting_table', before, '->', count('crafting_table'), reason)
+      return count('crafting_table') > before
+    }
+    log('[工作台回收失敗] 台子仍在', pos.toString(), reason)
+    return false
+  } finally { __reclaimTableBusy = false }
+}
 async function ensureTable () {
   const near = findBlocks(['crafting_table'], 24, 4)
   const _tableDist = near.length ? near[0].distanceTo(bot.entity.position) : 999
@@ -3665,7 +3724,11 @@ async function ensureTable () {
     if (bot.entity.position.distanceTo(near[0]) > 4) await gotoNear(near[0], 2, 20000)
     const b = bot.blockAt(near[0])
     // 審計修復 19:52: goto 失敗(封閉空間)時不可回傳遠處工作台,否則合成必敗「工作台太遠」;改走身旁放置新工作台
-    if (b && b.name === 'crafting_table' && bot.entity.position.distanceTo(near[0]) <= 5) return b
+    if (b && b.name === 'crafting_table' && bot.entity.position.distanceTo(near[0]) <= 5) {
+      // TABLE_CARRY_V1:路邊舊台認領身分,基地台保留、其餘用完回收帶走,不再沿路留台
+      if (!_tablePosEq(near[0], memory.tableHome)) markTablePlaced(near[0], '認領路邊舊台')
+      return b
+    }
     if (b && b.name === 'crafting_table') log('[工作台] 附近工作台不可達 距離', bot.entity.position.distanceTo(near[0]).toFixed(1), '改身旁放置')
   }
   if (!has('crafting_table')) {
@@ -3682,7 +3745,7 @@ async function ensureTable () {
       if (!below || below.boundingBox !== 'block') continue
       if (await placeAt(target, 'crafting_table')) {
         log('[放置] crafting_table at', target.toString())
-        memory.base = { x: target.x, y: target.y, z: target.z }; saveMemory()
+        markTablePlaced(target, '身旁放置') // TABLE_CARRY_V1:不再把 memory.base 改到路邊台子
         return bot.blockAt(target)
       }
     }
@@ -3695,7 +3758,7 @@ async function ensureTable () {
       if (!below || below.boundingBox !== 'block') continue
       log('[工作台] 封閉空間挖壁龕', target.toString(), at.name)
       if (await digBlock(at, ['stone_pickaxe', 'wooden_pickaxe', 'stone_axe', 'wooden_axe']) && await placeAt(target, 'crafting_table')) {
-        log('[放置] crafting_table 壁龕 at', target.toString()); return bot.blockAt(target)
+        log('[放置] crafting_table 壁龕 at', target.toString()); markTablePlaced(target, '壁龕放置'); return bot.blockAt(target)
       }
       alcove = true; break
     }
@@ -4170,6 +4233,7 @@ async function ensureBasics () {
       if (fenceName && has('stone_pickaxe') && has('stone_axe') && (has('furnace') || memory.furnacePlaced) && countAny(PLANKS.map(n => n.replace('_planks', '_fence'))) < 16 && countAny(PLANKS) >= 16 && count('stick') >= 6) await craft(fenceName, 1, table)
     }
   }
+  await reclaimTempTable('合成鏈結束') // TABLE_CARRY_V1:隨身台用完帶身上,基地台保留
   await organizeInventory()
 }
 
@@ -6597,7 +6661,7 @@ async function starterBase () {
       if (!has(name)) return false
       return placeAt(target, name)
     }
-    if (!c0.table) { if (!has('crafting_table')) await ensureBasics(); await placeInside(0, -1, 'crafting_table') }
+    if (!c0.table) { if (!has('crafting_table')) await ensureBasics(); if (await placeInside(0, -1, 'crafting_table')) { memory.tableHome = { x: s.x, y: s.y, z: s.z - 1 }; delete memory.tempCraftingTable; saveMemory(); log('[工作台] 基地台定錨', memory.tableHome) } } // TABLE_CARRY_V1:基地只留這一台
     if (!c0.furnace) { if (!has('furnace')) await ensureBasics(); await placeInside(1, -1, 'furnace') }
     if (!c0.chest) { if (!has('chest')) await ensureBasics(); if (await placeInside(1, 0, 'chest')) { memory.chest = { x: s.x + 1, y: s.y, z: s.z }; } }
     if (!c0.bed) {
