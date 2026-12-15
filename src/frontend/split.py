@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """把現行 index.html 依行界切成模組片段（exact slices，build 串回 byte-identical）。
 只在重新同步線上版本時用：先把線上檔存成 index.live.html 再跑本腳本。
-切分點依 2026-12-13 線上版結構；線上結構大改時需更新 SEGMENTS。"""
+切分點依 2026-12-13 線上版結構；線上結構大改時需更新 SEGMENTS。
+注意：src/js/68-vanilla-render.js.html 是 2026-12-14 之後新增、還沒部署的模組，
+部署後再用 split.py 重切時要在 60-reconnect 與 70-fidelity 之間補一段 SEGMENTS。"""
 import os
 
 # (start_line, end_line, module_path) 1-indexed inclusive

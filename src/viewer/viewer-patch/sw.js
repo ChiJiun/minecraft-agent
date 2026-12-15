@@ -2,7 +2,9 @@
 // v1 只快取 shell 且 network-first，worker.js(63MB)/blocksStates(12MB) 每次重下，
 // 是暖快取 loading 仍約 27 秒的主因。v2：重資產 cache-first（版本路徑/長快取保護更新），
 // shell 與 socket.io.js stale-while-revalidate，導航 network-first 保留「更新中」頁。
-const CACHE = 'muse-mc-shell-v2'
+// v3 (RENDER_FIDELITY_V1)：worker.js 換成原版光照版。worker.js 在這裡 cache-first 且不背景重抓，
+// 不換 CACHE 名稱的話已快取舊 worker 的觀眾永遠拿不到新版；換名稱後 activate 會清掉 v2。
+const CACHE = 'muse-mc-shell-v3'
 const SHELL = ['/', '/index.js?v=20261213k', '/socket.io/socket.io.js']
 // 路徑含版本或由 front.js 給長快取的重資產：cache-first，背景 revalidate 更新
 const HEAVY = [/^\/worker\.js$/, /^\/blocksStates\/[\w.]+\.json$/, /^\/textures\//, /\.png$/]

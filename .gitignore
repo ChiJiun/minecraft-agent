@@ -73,3 +73,8 @@ mindcraft-state.json
 brain-audit.jsonl
 harness-state.json
 prof/
+
+# render-fidelity build scratch (dist/worker.js itself is committed, ~2MB)
+.render-fidelity-build/
+.render-fidelity-build-index/
+src/viewer/render-fidelity/compare/out/

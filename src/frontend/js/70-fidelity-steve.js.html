@@ -105,7 +105,7 @@
     scene.add(skyDome)
     scene.background = null
 
-    fog = new THREE.Fog(0xc0d8ff, 42, 92) // 渲染距離霧化，遮 chunk 邊緣
+    fog = new THREE.Fog(0xc0d8ff, 72, 80) // 原版地形霧：視距 5 chunk → 72..80（frame() 每幀更新）
     scene.fog = fog
 
     scene.traverse(o => {
@@ -115,7 +115,8 @@
 
     const texLoader = new THREE.TextureLoader()
     function sprite (url, scale) {
-      const m = new THREE.SpriteMaterial({ map: texLoader.load(url), fog: false, depthWrite: false, transparent: true })
+      // 原版太陽/月亮用加法混色（貼圖黑底＝透明）
+      const m = new THREE.SpriteMaterial({ map: texLoader.load(url), fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending })
       m.map.magFilter = THREE.NearestFilter
       const s = new THREE.Sprite(m); s.scale.set(scale, scale, 1); s.frustumCulled = false; s.renderOrder = -9
       scene.add(s); return s
@@ -138,12 +139,12 @@
 
     // 雲（原版 clouds.png 平面，緩慢漂移）
     const cloudTex = texLoader.load(TEX + 'environment/clouds.png')
-    cloudTex.wrapS = cloudTex.wrapT = THREE.RepeatWrapping; cloudTex.repeat.set(2.5, 2.5)
+    cloudTex.wrapS = cloudTex.wrapT = THREE.RepeatWrapping; cloudTex.repeat.set(2048 / 3072, 2048 / 3072) // 原版 clouds.png 一個像素 = 12 格
     cloudTex.magFilter = THREE.NearestFilter
     clouds = new THREE.Mesh(
-      new THREE.PlaneGeometry(768, 768),
+      new THREE.PlaneGeometry(2048, 2048),
       new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.65, depthWrite: false, fog: false, side: THREE.DoubleSide }))
-    clouds.rotation.x = -Math.PI / 2; clouds.frustumCulled = false; clouds.renderOrder = -8
+    clouds.rotation.x = -Math.PI / 2; clouds.userData.size = 2048; clouds.frustumCulled = false; clouds.renderOrder = -8
     scene.add(clouds)
 
     // bot 影子（原版實體圓形影）
@@ -320,26 +321,41 @@
     const lowFps = fpsAvg < 24
 
     const tod = timeOfDay()
-    const ang = tod / 24000 * Math.PI * 2
-    const sunDir = new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0.22).normalize()
-    const daylight = smooth(-0.12, 0.28, sunDir.y)
-    const dusk = clamp01(1 - Math.abs(sunDir.y) / 0.28) * (sunDir.y > -0.18 ? 1 : 0)
+    // RENDER_FIDELITY_V1：天空/霧/光照改用原版 1.21.4 公式（見 68-vanilla-render）
+    const V = window.__duetVanilla
+    if (!V) return
+    const gammaBright = window.__duetGamma !== 'vanilla'
+    const rdChunks = window.__duetRenderDistance || 5 // bot.js viewer viewDistance
+    const sf = V.skyAndFog(tod, status && status.biome, rdChunks)
+    // 原版太陽沿東(+x)→西(-x)弧線，無傾角；f=0 正午、0.75 日出
+    const sunDir = new THREE.Vector3(-Math.sin(sf.f * Math.PI * 2), Math.cos(sf.f * Math.PI * 2), 0)
+    const daylight = clamp01(sf.h)
+    const sunrise = V.sunriseColor(sf.f)
+    // 亮度：原版選項 50%（預設）；增亮模式 = 原版「明亮」100%
+    const vp = V.update(scene, tod, gammaBright ? 1.0 : 0.5)
 
-    // 天空/霧顏色
-    const zen = C.tmp.copy(C.nightZenith).lerp(C.dayZenith, daylight)
-    const hor = C.tmp2.copy(C.nightHorizon).lerp(C.dayHorizon, daylight).lerp(C.duskHorizon, dusk * 0.75)
+    // 天空：上方為生態域天空色 × 亮度，地平線為霧色；日出日落疊橙色天際
+    const zen = C.tmp.setRGB(sf.sky[0], sf.sky[1], sf.sky[2])
+    const hor = C.tmp2.setRGB(sf.fog[0], sf.fog[1], sf.fog[2])
+    // 原版 FogRenderer：面向太陽那一側（日出東、日落西）霧色往日出/日落色混，混合量 = 視線·(±1,0,0) × alpha
+    if (sunrise) {
+      const look = camera.getWorldDirection(C.look || (C.look = new THREE.Vector3()))
+      const side = Math.sin(sf.f * Math.PI * 2) > 0 ? -1 : 1
+      const k = Math.max(0, look.x * side) * sunrise[3]
+      if (k > 0) hor.lerp(C.duskHorizon.setRGB(sunrise[0], sunrise[1], sunrise[2]), k)
+    }
     skyDome.material.uniforms.zenith.value.copy(zen)
     skyDome.material.uniforms.horizon.value.copy(hor)
     skyDome.position.copy(camera.position)
     fog.color.copy(hor)
-    fog.near = 30 + daylight * 16; fog.far = 68 + daylight * 30
+    const tf = V.terrainFog(rdChunks)
+    fog.near = tf.near; fog.far = tf.far
+    if (renderer && renderer.setClearColor) renderer.setClearColor(fog.color)
 
-    // 增亮模式（預設）：只提升觀眾端渲染最低亮度，不改遊戲光照；地下/夜晚拉高 gamma
-    const gammaBright = window.__duetGamma !== 'vanilla'
+    // 增亮模式額外的 CSS 提亮（地下/夜晚）；原版模式不加
     const underground = !!(status && status.pos && status.pos.y < 62)
-    // 只有過暗環境增亮：白天地表 factor=1 原樣；夜晚/地下平滑升到 1.8，避免忽明忽暗
     const darkness = underground ? 1 : clamp01((0.35 - daylight) / 0.35)
-    const targetFactor = gammaBright ? 1 + darkness * 0.8 : 1
+    const targetFactor = gammaBright ? 1 + darkness * 0.35 : 1
     const curFactor = window.__duetBrightFactor == null ? targetFactor : window.__duetBrightFactor
     const brightFactor = curFactor + (targetFactor - curFactor) * Math.min(1, dt * 1.5)
     if (Math.abs(curFactor - brightFactor) > 0.005 || window.__duetBrightFactor == null) {
@@ -348,28 +364,53 @@
       document.documentElement.style.setProperty('--duet-contrast', (1 - (brightFactor - 1) * 0.35).toFixed(3))
       const bl = document.getElementById('bright-label'); if (bl) bl.style.display = brightFactor > 1.05 ? 'block' : 'none'
     }
-    // 光照隨日夜
-    if (ambient) { ambient.intensity = (gammaBright ? 0.78 : 0.4) + daylight * 0.55; ambient.color.setHSL(0.62, 0.25 * (1 - daylight), 0.55 + daylight * 0.25) }
+    // 實體光照（原版 Lighting.setupLevel）：環境 0.4 + 兩道固定方向光 0.6，再乘位置的 lightmap。
+    // 主執行緒拿不到實體所在格的光照，地表取天空光 15、地下取 7 近似。
+    const lm = V.lightmap(underground ? 7 / 15 : 1, 0, vp)
+    const lmv = (lm[0] + lm[1] + lm[2]) / 3
+    if (ambient) { ambient.intensity = 0.4 * lmv; ambient.color.setRGB(1, 1, 1) }
     if (directional) {
-      directional.intensity = (gammaBright ? 0.2 : 0.06) + daylight * 0.5
-      directional.position.copy(sunDir).multiplyScalar(60).add(camera.position)
-      directional.color.setHSL(0.09, dusk * 0.85, 0.62 + daylight * 0.3)
+      directional.intensity = 0.6 * lmv
+      directional.color.setRGB(1, 1, 1)
+      directional.position.set(0.2, 1, -0.7).normalize().multiplyScalar(60).add(camera.position)
+      if (directional.target) { directional.target.position.copy(camera.position); directional.target.updateMatrixWorld() }
+      if (!C.dir2) {
+        C.dir2 = new THREE.DirectionalLight(0xffffff, 0.6); scene.add(C.dir2); scene.add(C.dir2.target)
+      }
+      C.dir2.intensity = 0.6 * lmv
+      C.dir2.position.set(-0.2, 1, 0.7).normalize().multiplyScalar(60).add(camera.position)
+      C.dir2.target.position.copy(camera.position); C.dir2.target.updateMatrixWorld()
     }
 
+    // 原版太陽 60 格寬、月亮 40 格寬，距離 100（角大小約 33°/23°，含貼圖透明外圈）
     sunSprite.position.copy(camera.position).addScaledVector(sunDir, 390)
-    sunSprite.material.opacity = clamp01(sunDir.y * 4 + 0.35)
+    sunSprite.scale.set(390 * 0.6, 390 * 0.6, 1)
+    sunSprite.material.opacity = 1
+    sunSprite.visible = sunDir.y > -0.2
     moonSprite.position.copy(camera.position).addScaledVector(sunDir, -390)
-    moonSprite.material.opacity = clamp01(-sunDir.y * 4 + 0.2)
+    moonSprite.scale.set(390 * 0.4, 390 * 0.4, 1)
+    moonSprite.material.opacity = 1
+    moonSprite.visible = sunDir.y < 0.2
+    // 原版星星亮度：(1 - (cos(f·2π)·2 + 0.25))² 之後 × 0.5
+    let starB = clamp01(1 - (Math.cos(sf.f * Math.PI * 2) * 2 + 0.25)); starB = starB * starB * 0.5
     stars.position.copy(camera.position)
-    stars.material.opacity = (1 - daylight) * 0.9
-    stars.visible = !lowFps && daylight < 0.6
+    stars.rotation.set(0, 0, 0); stars.rotateY(-Math.PI / 2); stars.rotateX(sf.f * Math.PI * 2)
+    stars.material.opacity = starB
+    stars.visible = !lowFps && starB > 0.01
 
+    // 原版雲（快速模式）：高度 192.33、一個像素 12 格、每秒往 +x 0.6 格、不透明度 0.8
     clouds.visible = !lowFps
     if (clouds.visible) {
-      clouds.position.set(camera.position.x, Math.max(150, camera.position.y + 55), camera.position.z)
-      clouds.material.map.offset.set((camera.position.x / 128 + now / 240000) % 1, (camera.position.z / 128) % 1)
-      clouds.material.color.copy(C.tmp.setRGB(0.16 + daylight * 0.84, 0.17 + daylight * 0.83, 0.22 + daylight * 0.78)).lerp(C.duskHorizon, dusk * 0.35)
-      clouds.material.opacity = 0.25 + daylight * 0.45
+      const CLOUD_Y = 192.33
+      clouds.position.set(camera.position.x, CLOUD_Y, camera.position.z)
+      const scroll = (Date.now() / 1000) * 0.6
+      const cm = clouds.material
+      cm.map.repeat.set(clouds.userData.size / 3072, clouds.userData.size / 3072)
+      cm.map.offset.set(((camera.position.x - scroll) / 3072) % 1, (-camera.position.z / 3072) % 1)
+      // 原版 getCloudColor：白色 × 亮度 (cos 曲線 0.1..1)
+      const cb = clamp01(Math.cos(sf.f * Math.PI * 2) * 2 + 0.5)
+      cm.color.setRGB(cb * 0.9 + 0.1, cb * 0.9 + 0.1, cb * 0.85 + 0.15)
+      cm.opacity = 0.8
     }
 
     // bot 影子 + Steve 動畫
@@ -528,7 +569,7 @@
     const raycaster = new window.THREE.Raycaster()
     let lastRayAt = 0; let worldMeshes = []
     renderer.render = function (s, c) {
-      if (!inited) { scene = s; camera = c; try { init() } catch (e) { console.warn('fidelity init', e) } }
+      if (!inited) { scene = s; camera = c; window.__duetScene = s; try { init() } catch (e) { console.warn('fidelity init', e) } }
       else { scene = s; camera = c }
       // 第三人稱相機：Steve 完整入鏡（戶外約 4.2 格），狹小空間自動找角度不裁切頭腳、不透視
       if (inited && window.__duetViewMode && window.__duetViewMode() === 'third' && botExact) {
