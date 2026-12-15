@@ -1445,9 +1445,14 @@ async function waterHostileEscape (h) {
   if (d0 >= 2 && !physicallyInWater() && typeof placeBarrierToward === 'function') { try { await placeBarrierToward(h) } catch {} } // audit1555死亡#72:水中掩體無參考面必0/2,白耗秒數被drowned貼身
   if (bot.health <= 0) return false
   // audit0025 P0死亡#52: await優先序使Promise.filter拋錯,水中敵對逃生中斷被drowned打死 (merged from live ada9db26)
-  const lands = (await findLandCandidates(32)).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4)
-  if (lands.length) { log('[水中敵對] 朝乾岸衝刺游泳目標', lands[0].toString(), '距', lands[0].distanceTo(bot.entity.position).toFixed(1)); await swimToward(lands[0], 6000) }
-  else if (!await tryPillarEscape()) {
+  // audit1955死亡#77:creeper守岸4.4格,每輪都選同一lands[0](-13,64,794)衝刺135s triedLands=0,
+  // 敵對分支continue繞過全部策略輪替,續跑後下沉氧氣20->0溺死全裝掉。已試岸點入記憶換下一個,
+  // 氧氣<=12先浮面換氣,岸點試盡先旁柱墊高脫水再背敵游。
+  if ((bot.oxygenLevel ?? 20) <= 12) await swimSurface(2500)
+  const _memH = waterMemSync()
+  const lands = (await findLandCandidates(32)).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4 && !_memH.triedLands.has(`${l.x},${l.y},${l.z}`))
+  if (lands.length) { const _land = lands[0]; log('[水中敵對] 朝乾岸衝刺游泳目標', _land.toString(), '距', _land.distanceTo(bot.entity.position).toFixed(1), '已試岸點', _memH.triedLands.size); const _prog = await swimToward(_land, 6000); if (!await sustainedDry(600, 1000)) { _memH.triedLands.add(`${_land.x},${_land.y},${_land.z}`); log('[水中敵對] 岸點無進展標記已試 progress=', _prog.toFixed(1), '換下一個岸點/旁柱') } }
+  else if (!await tryPillarEscape()) { // 岸點試盡:旁柱墊高脫水,失敗才背敵游
     const dx = bot.entity.position.x - h.position.x; const dz = bot.entity.position.z - h.position.z; const len = Math.hypot(dx, dz) || 1
     log('[水中敵對] 無乾岸/墊高失敗,背敵游泳拉距')
     await swimToward(bot.entity.position.offset(dx / len * 12, 0, dz / len * 12), 5000)
@@ -1557,8 +1562,8 @@ async function swimToward (target, ms = 4500) {
     { const _ceil = bot.blockAt(bot.entity.position.offset(0, 2.2, 0)); try { bot.setControlState('jump', !(_ceil && _ceil.boundingBox === 'block')) } catch {} } // WATER_SIM_V1 ceiling: release jump, swim out
     await sleep(250)
     if (Date.now() - lastCheck >= 2000) {
-      const moved = bot.entity.position.distanceTo(lastPos)
-      if (moved < 0.6) { log('[水中自救] 位置無進展換策略 moved=', moved.toFixed(2), 'oxygen=', bot.oxygenLevel, posStr()); break }
+      const moved = Math.hypot(bot.entity.position.x - lastPos.x, bot.entity.position.z - lastPos.z) // audit1955死亡#77:水面bobbing的y位移>0.6使3D無進展判定永不觸發,同XZ卡135s;只算水平位移
+      if (moved < 0.6) { log('[水中自救] 位置無進展換策略 movedXZ=', moved.toFixed(2), 'oxygen=', bot.oxygenLevel, posStr()); break }
       lastPos = bot.entity.position.clone(); lastCheck = Date.now()
     }
   }
@@ -1912,10 +1917,10 @@ async function escapeWater () {
     // 策略輪替,每段查進展;氧氣越低越先浮面/船/墊高,不等規劃
     const hostileNear = () => { try { return Object.values(bot.entities || {}).some(e => e && e.position && e !== bot.entity && /drowned|zombie|skeleton|creeper|spider|witch|enderman/.test(e.name || '') && e.position.distanceTo(bot.entity.position) < 16) } catch { return false } }
     const budgetMs = (isNight() || hostileNear()) ? 360000 : 180000 // 審計0255夜間延長;審計0525:挖階梯含合成鎬+長逾時挖掘,150s預算中途放棄重來更耗,氧氣有空氣時給足一輪
-    let noProgressRounds = 0
+    let noProgressRounds = 0; let hostileRounds = 0 // audit1955死亡#77:敵對分支無上限continue繞過輪替
     for (let round = 0; round < 14 && bot.health > 0 && Date.now() - t0 < budgetMs; round++) {
       if (await sustainedDry(1000, 1800)) break // 審計0355:浮沉出水面不結束,持續離水落地才算上岸
-      { const _h = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h) { if (await waterHostileEscape(_h)) break; continue } } // audit1455:敵對<=8不進慢挖輪替
+      { const _h = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h && hostileRounds < 3) { hostileRounds++; if (await waterHostileEscape(_h)) break; continue } if (_h) log('[水中自救] 敵對分支連續', hostileRounds, '輪未上岸,改走策略輪替(旁柱/挖階梯/換岸)不無限衝同一岸') } // audit1455敵對<=8不慢挖;audit1955上限3輪
       if (waterState() === 'shallow' && await walkOutShallow()) break // WATER_DEF_V1淺水先走出
       if (eyeInWater() && (bot.oxygenLevel ?? 20) <= 12) { if (await airPocketEscape()) log('[水中自救] 空氣袋換氣後續逃'); } // WATER_PLACE_DIG_V1
       if (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16) { await digAboveIfBlocked(); await swimSurface(3000)
