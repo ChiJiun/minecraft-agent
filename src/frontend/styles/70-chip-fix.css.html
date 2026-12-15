@@ -119,6 +119,26 @@ body:has(#inv-overlay.open,#adv-overlay.open) #goal-title-top{display:none!impor
   #inv-btn{right:50px}#adv-btn{right:6px}
   #dm-name{width:74px}
 }
+
+/* LAYOUT_V2 + SURVIVED_DAYS_V1（2026-12-15 版面重新思考）:
+   目標卡改資訊層級:頂列=主線標題+累積存活天數大數字藥丸(一眼看進度),
+   中段=Current/Sub-goal,底欄=四格統計網格(時間/成就/死亡/座標)等寬對齊,
+   取代舊 meta 任意換行置中。手機頂列不擠壓、統計 2x2。 */
+#goal-bar{width:min(460px,94vw)!important;gap:6px}
+.goal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.14)}
+.goal-head-title{text-align:left;font-size:13.5px;font-weight:800;letter-spacing:.01em;text-shadow:0 1px 3px rgba(0,0,0,.75);min-width:0}
+.survived-pill{display:inline-flex;align-items:baseline;gap:5px;flex:none;background:linear-gradient(180deg,rgba(126,231,135,.28),rgba(126,231,135,.14));border:1px solid rgba(126,231,135,.55);border-radius:999px;padding:3px 12px}
+.survived-pill small{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.85}
+.survived-pill b{font-size:19px;font-weight:900;line-height:1;color:#7ee787;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.goal-meta{display:grid!important;grid-template-columns:repeat(4,1fr);gap:4px 8px;justify-content:stretch}
+.goal-meta .goal-cell{flex-direction:column;align-items:flex-start!important;gap:0;min-width:0}
+.goal-meta .goal-cell small{font-size:9.5px;letter-spacing:.05em;text-transform:uppercase}
+.goal-meta .goal-cell b{font-size:12px;white-space:nowrap}
+@media(max-width:640px){
+  .goal-head-title{font-size:12.5px}
+  .survived-pill{padding:2px 10px}.survived-pill b{font-size:17px}
+  .goal-meta{grid-template-columns:repeat(2,1fr);gap:5px 10px}
+}
 </style>
 </body>
 </html>
