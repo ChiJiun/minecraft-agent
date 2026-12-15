@@ -1657,6 +1657,17 @@ async function runSkillLegacy (name, fn, verify) {
   const prevCommit = taskCommit; const prevGen = taskGeneration // STATE_CHANGE_RESET_V1:狀態變化後不復活舊承諾
   try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
+// AUDIT0255: pending恢復原resumeAfter=now,完全無視circuit breaker冷卻,0秒失敗任務(farmCycle/placeTorch/fleeOrFight)
+// 被pending立即重派連環洗版(30分breaker啟動63次)。pending延後到冷卻到期;真反射直派不經pending,不受影響。
+// fleeOrFight無敵對/已封閉回false=無事可做,政策延後60s,不計失敗不熔斷。
+const _PENDING_REFLEX_EXEMPT = new Set(['escapeWater', 'eat', 'nightShelter', 'sealShelter', 'sleep', 'unstuck'])
+function pendingResumeAfter (name, policyCancelled, elapsedMs, cooldownUntil, now) {
+  if (name === 'fleeOrFight' && policyCancelled) return now + 60000
+  if (policyCancelled || _PENDING_REFLEX_EXEMPT.has(name)) return now
+  let at = Math.max(now, cooldownUntil || 0)
+  if (elapsedMs < 1500) at = Math.max(at, now + 15000)
+  return at
+}
 async function runSkillInner (name, fn, verify) {
   if (name === 'escapeWater' && !bot.vehicle && (!physicallyInWater() || shallowGrounded()) && (bot.oxygenLevel ?? 20) >= 18) { clearPendingCommit('escapeWater'); saveMemory(); log('[water self-rescue] Already steady on land/shallow shore, clearing residual pending recovery, not counted as failure audit0625/audit2025'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次; audit2025死亡#80:sustainedDry認淺岸站穩ok=true,verify/殘留檢查只認dry翻失敗重排,craftChain拖回水坑溺死
   if (name === 'nightShelter') {
@@ -1716,7 +1727,9 @@ async function runSkillInner (name, fn, verify) {
   const _interrupted = /INTERRUPT/.test(lastFailureReason || '') || gen !== taskGeneration
   // TASK_COMMIT_V1:子步驟(如hunt無動物)設的policyCancel旗標殘留到collectFood長跑結束,舊版整段誤標政策取消不計失敗直接換目標;
   // 只有短任務或真刷怪風險延後才算政策取消,長跑未完成=未達增量,保留承諾恢復
-  const policyCancelled = !verified && !!globalThis.__policyCancel && (_elapsedMs < 30000 || nightRisk().mustShelter || _interrupted)
+  const _fleeNoAction = name === 'fleeOrFight' && !verified && _elapsedMs < 1500 && (!nearestHostile(24) || sheltered) // AUDIT0255:無敵對/已封閉的flee回false不是失敗
+  if (_fleeNoAction) lastFailureReason = 'fleeOrFight no hostile within 24 or already sheltered, no action needed AUDIT0255'
+  const policyCancelled = _fleeNoAction || (!verified && !!globalThis.__policyCancel && (_elapsedMs < 30000 || nightRisk().mustShelter || _interrupted))
   if (!verified && !lastFailureReason) lastFailureReason = 'below completion increment (' + _delta.text + ',time taken' + Math.round(_elapsedMs / 1000) + 's)'
   log('[subgoal progress]', name, verified ? 'complete' : policyCancelled ? 'Policy deferral' : 'Unfinished', 'increment:', _delta.text, 'Time taken=' + Math.round(_elapsedMs / 1000) + 's', verified ? '' : 'Reason:' + lastFailureReason)
   { const _fc = recordTaskExperience(name, verified, policyCancelled, _interrupted, lastFailureReason, _delta.text, _elapsedMs); if (_fc) log('[task flow] Failure classification', name, _fc, 'Next step:', memory.taskFlow.lastFailure.nextStrategy) }
@@ -1749,7 +1762,7 @@ async function runSkillInner (name, fn, verify) {
     else if (verified) { clearPendingCommit(name); saveMemory(); log('[small-goal commitment] Complete', name, 'increment:', _delta.text) }
     else if (taskCommit.attempt < COMMIT_MAX_ATTEMPTS || policyCancelled) { // TASK_COMMIT_V11; audit1625夜間+audit1025白天環境缺料政策取消皆不耗attempt(舊版白天無羊/無動物仍推到3/3+快失敗熔斷)
       // audit1925: policy_deferred resumeAfter 30s (1855 fix)
-      const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || 'Unfinished', progressText: _delta.text, resumeAfter: Date.now() /* NO_THRESHOLD 重試冷卻刪除 */, at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
+      const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || 'Unfinished', progressText: _delta.text, resumeAfter: pendingResumeAfter(name, policyCancelled, _elapsedMs, breaker[name] && breaker[name].cooldownUntil, Date.now()) /* AUDIT0255 pending遵守熔斷冷卻 */, at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
       pushPendingCommit(_pend); saveMemory(); log('[subgoal commitment] incomplete, kept for resumption', name, 'next, #' + _pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + ' times', 'Reason:', _pend.reason, 'queue to resume:', pendingCommits().map(x => x.id).join('>'), 'After emergency/night ends, prioritize resuming, do not change target')
     } else {
       clearPendingCommit(name); saveMemory()
@@ -2895,7 +2908,8 @@ const PLAN_TASKS = {
   huntFood: () => { const b0 = countAny(FOODS); return runSkill('huntFood', () => hunt(), () => countAny(FOODS) > b0) }, // 食物進帳增量驗證
   collectFood: () => { const r0 = foodReserve(); const farm0 = !!memory.farm; const pen0 = !!memory.animalPen; return runSkill('collectFood', () => collectFood(), () => { const r = foodReserve(); return r.deficitScore < r0.deficitScore || r.carryCooked + r.chestCooked > r0.carryCooked + r0.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }) },
   getWoolBed: () => { const _bh = bedHomeInfo(); log('[bed placement decision] planner', _bh.action, _bh.score, _bh.reason); const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => ensureBedHome('planner'), () => !!memory.bed || inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // BED_HOME_V1:有床回基地安放,羊只順路
-  cookFood: () => { const b0 = countAny(COOKED_FOODS); return runSkill('cookFood', async () => { if (!countAny(RAW_FOOD_ITEMS) || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[prerequisite missing] cookFood has no raw food or fuel; not counted as failure'); globalThis.__policyCancel = true; return false } return cookFood() }, () => countAny(COOKED_FOODS) > b0) },
+  cookFood: () => { const b0 = countAny(COOKED_FOODS); return runSkill('cookFood', async () => { if (!memory.pendingFurnace && (!countAny(RAW_FOOD_ITEMS) || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6))) { log('[prerequisite missing] cookFood has no raw food or fuel; not counted as failure'); globalThis.__policyCancel = true; return false } return cookFood() }, () => countAny(COOKED_FOODS) > b0) },
+  fish: () => { const b0 = countAny(FOODS); return runSkill('fish', () => fishFood(), () => countAny(FOODS) > b0) }, // FOOD_CHAIN_V2 planner排fish但技能未註冊實證
   explore: n => runSkill('explore', async () => { const g = exploreGate('filler', 'planner'); log('[exploration decision] NO_THRESHOLD risk info:', g.risks.join(';') || 'none'); if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.max(10, n || 24), null, 'filler') }), // NO_THRESHOLD
   staircaseMine: () => { const i0 = count('raw_iron') + count('iron_ingot'); return runSkill('staircaseMine', async () => { foodGateLog('staircaseMine'); return staircaseMine() }, () => count('raw_iron') + count('iron_ingot') > i0) }, // NO_THRESHOLD
   smeltIron: () => { const b0 = count('iron_ingot'); return runSkill('smeltIron', async () => { if (!has('raw_iron') || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[missing prerequisite] smeltIron has no raw iron or fuel, not counted as failure'); globalThis.__policyCancel = true; return false } return smeltGeneric('raw_iron', 'iron_ingot', 8) }, () => count('iron_ingot') > b0) }, // 審計0325:上游零進展時下游0秒失敗進熔斷
@@ -4500,17 +4514,17 @@ let lastTorchAt = 0; let lastTorchLogAt = 0
 async function placeTorchIfDark (force = false) {
   try {
     if (!started || !bot.entity) return false
-    if (Date.now() - lastTorchAt < 8000) return false
     const p = bot.entity.position
     const dark = force || sheltered || isNight() || p.y < 62
     if (!dark) return false
+    // AUDIT0225:附近7格已有火把=照明目標已達成,回true;原回false使placeTorch技能0秒判失敗(有torchx12實證),連帶熔斷/pending重試
+    if (findBlocks(['torch', 'wall_torch'], 7, 4).length) return true
+    if (Date.now() - lastTorchAt < 8000) return false
     if (count('torch') < 4 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) {
       // audit1325:craft finally的ensureOffhand把火把移往副手途中count瞬間=0,原版立刻判無火把不插;等移動落定再計
       if (await craft('torch', 1)) { await sleep(500); log('[torch lighting] crafting torches, current', count('torch')) }
     }
     if (!has('torch')) { if (Date.now() - lastTorchLogAt > 60000) { log('[torch lighting] No torches and missing coal/sticks coal=', count('coal') + count('charcoal'), 'stick=', count('stick')); lastTorchLogAt = Date.now() } lastTorchAt = Date.now(); return false } // 審計2058:原每9秒刷一行
-    const nearTorch = findBlocks(['torch', 'wall_torch'], 7, 4)
-    if (nearTorch.length) return false
     lastTorchAt = Date.now()
     const feet = p.floored()
     // 優先牆面火把（頭高側格，背後有實心牆），其次地板火把（鄰格有地面）
@@ -4944,6 +4958,14 @@ function learnRespawnPosition () {
   }, ms)
 }
 let __chestBusy = false
+// AUDIT0225:同一箱開箱timeout後無冷卻,craftChain/organize/chestStore在3分鐘內連續5次各等10秒timeout重試同一箱,阻塞佇列。
+// 失敗位置90秒內延後(換箱/90秒後照常),箱蓋上方被不透明實心方塊壓住直接延後不空等;成功清紀錄。這是失敗退避資訊,不是存箱許可門檻。
+let __chestFail = { key: '', at: 0 }
+function chestAccessDecision (i = {}) {
+  if (i.aboveBlocked) return 'defer_blocked_above'
+  if (i.key && i.key === i.failKey && i.now - i.failAt < 90000) return 'defer_recent_failure'
+  return 'open'
+}
 async function chestDepositWithdraw () { // audit0455:findBaseChest->ensureBasics->organizeInventory->chestDepositWithdraw無重入守衛遞迴,chestStore卡425s+洗版4010行,hp2.3被忽略
   if (__chestBusy) return false
   // NO_THRESHOLD:低血存箱門刪除
@@ -4957,11 +4979,15 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
   if (!chestBlock) return false
   if (bot.entity.position.distanceTo(chestBlock.position) > 4) await gotoNear(chestBlock.position, 2, 20000)
   if (bot.entity.position.distanceTo(chestBlock.position) > 5) return false
+  const __chestKey = chestBlock.position.x + ',' + chestBlock.position.y + ',' + chestBlock.position.z
+  const __above = bot.blockAt(chestBlock.position.offset(0, 1, 0))
+  const __access = chestAccessDecision({ key: __chestKey, failKey: __chestFail.key, failAt: __chestFail.at, now: Date.now(), aboveBlocked: !!(__above && __above.boundingBox === 'block' && __above.transparent === false) })
+  if (__access !== 'open') { log('[chest access deferred] AUDIT0225', __access, __chestKey, 'above=', __above ? __above.name : 'none'); return false }
   let acted = false; let checked = false
   try {
     await lookAtSmooth(chestBlock.position.offset(0.5, 0.5, 0.5))
     const chest = await withTimeout(bot.openContainer(chestBlock), 10000, 'Open chest')
-    checked = true
+    checked = true; __chestFail = { key: '', at: 0 }
     const depositPlan = []
     for (const name of VALUABLES) if (count(name) > 0) depositPlan.push([name, count(name)])
     if (count('raw_iron') > 6) depositPlan.push(['raw_iron', count('raw_iron') - 6])
@@ -5035,7 +5061,7 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
     }
     try { const ci2 = chest.containerItems(); const _cc = Object.fromEntries([...new Set(ci2.map(i => i.name))].map(name => [name, ci2.filter(j => j.name === name).reduce((a,j)=>a+j.count,0)])); recordChestContents(chestBlock.position, _cc); log('[chest inventory]', JSON.stringify(_cc), 'location', JSON.stringify(memory.chest), 'Chest with known contents', chestEntriesMerged().filter(c => c.contents).length + '/' + chestEntriesMerged().length, 'Total inventory across chests', JSON.stringify(allChestContents())) } catch {} // CHEST_MEMORY_RETRIEVE_V1
     try { chest.close() } catch {}
-  } catch (e) { log('[chest access failed]', e.message) }
+  } catch (e) { __chestFail = { key: __chestKey, at: Date.now() }; log('[chest access failed]', e.message, 'AUDIT0225 defer same chest 90s') }
   const r = foodReserve()
   log('[food chest storage]', 'Cooked food on hand', reserve0.carryCooked, '->', r.carryCooked, '/', FOOD_TARGET.carry, 'Chest cooked food', reserve0.chestCooked, '->', r.chestCooked, '/', FOOD_TARGET.chest, 'Surplus supplies', excess0, '->', storageExcess(), 'acted=', acted, 'checked=', checked)
   return acted || (checked && excess0 === 0 && reserve0.deficitCarry === 0)
@@ -5223,6 +5249,7 @@ function eatDecisionFor (name, ctx) {
 }
 function cookOpportunity () { // 有爐有燃料=留生食煮划算;無燃料/無爐=機會成本低
   try {
+    if (memory.pendingFurnace) return 0.9 // FOOD_CHAIN_V2烹飪進行中,生食保留等下一批
     const hasFurnace = has('furnace') || findBlocks(['furnace'], 6, 4).length > 0
     const hasFuel = typeof chooseFuel === 'function' && !!chooseFuel(1)[0]
     if (hasFurnace && hasFuel) return 0.9
@@ -5231,9 +5258,18 @@ function cookOpportunity () { // 有爐有燃料=留生食煮划算;無燃料/�
     return 0.1
   } catch { return 0.1 }
 }
+function rawReserveDecision (i = {}) { // FOOD_CHAIN_V2:可烹飪生食保留煮熟(雞2->6/牛3->8),危急才生吃;否則每隻獵物被反射立刻生吃,熟食永遠0
+  if (!RAW_COOKED_GAIN[i.name]) return false
+  if ((i.cookOpp || 0) < 0.55) return false
+  if ((i.hp ?? 20) < 8) return false
+  if (i.hostileClose) return false
+  return true
+}
 function chooseFoodToEat () {
   const ctx = { food: bot.food, hp: bot.health, cookOpp: cookOpportunity() }
   const ranked = FOODS.filter(n => item(n)).map(n => eatDecisionFor(n, ctx)).filter(Boolean).sort((a, b) => b.score - a.score)
+  const _cookedAvail = ranked.some(r => !RAW_COOKED_GAIN[r.name] && r.score > 0)
+  if (!_cookedAvail && ranked.length && rawReserveDecision({ name: ranked[0].name, cookOpp: ctx.cookOpp, hp: bot.health, hostileClose: !!nearestHostile(8) })) { log('[raw food reserved for cooking]', ranked[0].name, 'cookOpp', ctx.cookOpp, 'hp', bot.health.toFixed(1), 'food', bot.food, 'cook first FOOD_CHAIN_V2'); return null }
   if (!ranked.length) return null
   const best = ranked[0]
   if (Date.now() - (globalThis.__rawEatLogAt || 0) > 30000) { globalThis.__rawEatLogAt = Date.now(); log('[raw-food judgment]', ranked.slice(0, 4).map(r => r.name + ':' + r.score + '(poisoned-' + r.poisonCost + ' cooking opportunity-' + r.cookCost + ')').join(' '), 'food=', bot.food, 'hp=', bot.health.toFixed(1), 'cookOpp=', ctx.cookOpp) }
@@ -5473,7 +5509,7 @@ async function hunt (prefer = null, approachedFar = false) {
   const speciesValue = { cow: 30, pig: 28, sheep: 20, chicken: 10, rabbit: 8 }
   let animals = Object.values(bot.entities)
     .filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && bot.entity.position.distanceTo(e.position) < 48 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())) // BOLD 狩獵半徑32->48
-    .sort((a, b) => ((speciesValue[b.name] || 0) * 0.3 - bot.entity.position.distanceTo(b.position) - Math.abs(b.position.y - bot.entity.position.y) * 1.5) - ((speciesValue[a.name] || 0) * 0.3 - bot.entity.position.distanceTo(a.position) - Math.abs(a.position.y - bot.entity.position.y) * 1.5))
+    .sort((a, b) => ((speciesValue[b.name] || 0) * 0.3 - bot.entity.position.distanceTo(b.position) - Math.abs(b.position.y - bot.entity.position.y) * 3) - ((speciesValue[a.name] || 0) * 0.3 - bot.entity.position.distanceTo(a.position) - Math.abs(a.position.y - bot.entity.position.y) * 3)) // FOOD_CHAIN_V2崖上動物高差懲罰加重
   if (prefer) animals = animals.filter(e => e.name === prefer) // 指定物種不 fallback
   // NO_THRESHOLD:留種畜門刪除,成年數是資訊
   if (!animals.length && !approachedFar) { // 審計1325 P1:動物在30-39格(state near pig36/cow39)時32格硬上限瞬間失敗進熔斷,explore隨機9格低血亂走入水food11->9整段白天無食物;改朝已知32-48格動物接近一次再獵
@@ -5514,7 +5550,7 @@ async function hunt (prefer = null, approachedFar = false) {
     await equipBest([_wd2.best.name]); globalThis.__huntWeapon=_wd2.best
   } else { await equipBest([_wd.best.name]); globalThis.__huntWeapon=_wd.best }
   const start = Date.now(); const startY = bot.entity.position.y
-  let bestDist = 999; let lastProgress = Date.now(); let gaveUp = false; let duskAbort = false
+  let bestDist = 999; let lastProgress = Date.now(); let gaveUp = false; let duskAbort = false; let approachTried = false // FOOD_CHAIN_V2
   while (Date.now() - start < 45000 && target.isValid && bot.health > 1.5) { // 審計2355:被動動物不反擊,hp3.7舊門檻>6永不攻擊永遠沒食物
     const _rH = nightRisk()
     // NO_THRESHOLD:追獵黃昏門刪除
@@ -5523,6 +5559,14 @@ async function hunt (prefer = null, approachedFar = false) {
     if (bot.entity.position.y - startY > 10 || target.position.y - startY > 12) { log('[hunting abandoned] climb too high', target.name, 'Own y', bot.entity.position.y.toFixed(0), 'Start y', startY.toFixed(0)); (globalThis.__huntBlacklist ??= {})[target.id] = Date.now() + 300000; gaveUp = true; break }
     const dd = bot.entity.position.distanceTo(target.position)
     if (dd < bestDist - 1) { bestDist = dd; lastProgress = Date.now() }
+    if (Date.now() - lastProgress > 6000 && dd > 4 && !approachTried) { // FOOD_CHAIN_V2:GoalFollow崖地原地不動12秒直接放棄實證,改gotoNear接近(含挖路)一次再判
+      approachTried = true; bot.pathfinder.setGoal(null); bot.setControlState('sprint', false)
+      log('[hunt approach retry] GoalFollow no progress, gotoNear', target.name, 'distance', dd.toFixed(1), 'dy', (target.position.y - bot.entity.position.y).toFixed(1))
+      await gotoNear(target.position.clone(), 3, 25000)
+      lastProgress = Date.now(); bestDist = target.isValid ? bot.entity.position.distanceTo(target.position) : 999
+      log('[hunt approach retry] result distance', bestDist.toFixed(1), posStr())
+      continue
+    }
     if (Date.now() - lastProgress > 12000) { log('[hunt abandoned] target unreachable', target.name, 'distance', dd.toFixed(1)); (globalThis.__huntBlacklist ??= {})[target.id] = Date.now() + 300000; gaveUp = true; break }
     const d = bot.entity.position.distanceTo(target.position)
     await lookAtSmooth(target.position.offset(0, (target.height || 1) * 0.7, 0))
@@ -6413,18 +6457,67 @@ async function productiveWait (ms, label) {
     }
   } finally { inProductiveWait = false }
 }
+// FOOD_CHAIN_V2:食物鏈決策純函式(可單測)。順序是資訊排序不是門檻:熔爐遺留產出>生食烹飪>小麥麵包>動物>空農場收種子重種>有作物農場>採集/釣魚
+function foodSourcePlan (i = {}) {
+  const plan = []
+  if (i.pendingFurnace) plan.push('retrieveFurnace')
+  if ((i.raw || 0) > 0) plan.push('cook')
+  if ((i.wheat || 0) >= 3) plan.push('bread')
+  if ((i.animals || 0) > 0 || (i.knownAnimals || 0) > 0) plan.push('hunt')
+  if (i.farm && i.farmEmpty && (i.seeds || 0) === 0 && (i.wheat || 0) < 3) plan.push('seedsReseed')
+  else if (i.farm) plan.push('farmCycle')
+  else plan.push('seedsFarmStart')
+  plan.push('forage')
+  if (i.canFish) plan.push('fish')
+  return plan
+}
+function farmEmptyDecision (i = {}) { // 無成熟/未成熟作物且無種子無小麥=空田,重跑harvest永遠0
+  return !i.mature && !i.immature && !(i.seeds > 0) && !(i.wheat >= 3)
+}
+// FOOD_CHAIN_V2:熔爐放料後記錄位置/產出,被反射中斷/死亡/重啟後必回來取,不讓牛肉爛在野外熔爐(2026-12-16 02:42 beefx3實證)
+async function retrievePendingFurnace () {
+  const pf = memory.pendingFurnace
+  if (!pf || pf.x == null) return false
+  const pos = new Vec3(pf.x, pf.y, pf.z)
+  const dist = bot.entity.position.distanceTo(pos)
+  if (dist > 96) { log('[furnace retrieval deferred] pending furnace', Math.round(dist), 'blocks away', pf.cooked || '', 'record kept for return trip'); return false }
+  const before = countAny(COOKED_FOODS) + countAny(RAW_FOOD_ITEMS)
+  try {
+    if (dist > 4) await gotoNear(pos, 2, 30000)
+    const fb = bot.blockAt(pos)
+    if (!fb || fb.name !== 'furnace') { log('[furnace retrieval] furnace gone at', pos.toString(), 'clearing record'); memory.pendingFurnace = null; saveMemory(); return false }
+    await lookAtSmooth(pos.offset(0.5, 0.5, 0.5))
+    const f = await withTimeout(bot.openFurnace(fb), 10000, 'open pending furnace')
+    try { await f.takeOutput() } catch {}
+    try { if (f.inputItem && f.inputItem()) await f.takeInput() } catch {}
+    try { if (f.fuelItem && f.fuelItem()) await f.takeFuel() } catch {}
+    try { f.close() } catch {}
+    const gained = countAny(COOKED_FOODS) + countAny(RAW_FOOD_ITEMS) - before
+    log('[furnace retrieval]', pf.raw || '', '->', pf.cooked || '', 'at', pos.toString(), 'food increment', gained, 'cooked carried', countAny(COOKED_FOODS))
+    memory.pendingFurnace = null; saveMemory()
+    return gained > 0
+  } catch (e) { log('[furnace retrieval failed]', e.message, 'record kept'); return false }
+}
 // 熔爐等待：放料後關視窗，冶煉在背景進行，等待期做副任務，每約10秒重開取產出
-async function furnaceWait (furnaceBlock, outputName, before, maxCycles, label, expected = 1) { // FOOD_CORE_V1 furnace
+async function furnaceWait (furnaceBlock, outputName, before, maxCycles, label, expected = 1) { // FOOD_CHAIN_V2等滿烹飪時間取產出
   const target = before + Math.max(1, expected)
-  for (let i = 0; i < maxCycles && count(outputName) < target; i++) {
+  const deadline = Date.now() + Math.max(1, expected) * 10000 + 3000
+  while (Date.now() < deadline && count(outputName) < target) {
     try { if (bot.currentWindow) await bot.closeWindow(bot.currentWindow) } catch {}
-    await productiveWait(10000, label)
+    // 分段睡眠吸收反射中斷,不做副任務(副任務曾吃掉待煮生食/合成中斷燒完等待週期,5秒棄產出實證)
+    const sliceEnd = Math.min(deadline, Date.now() + 2000)
+    while (Date.now() < sliceEnd) {
+      try { await sleep(Math.min(500, sliceEnd - Date.now())) } catch (e) {
+        if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT' && !nearestHostile(10) && !eyeInWater()) { globalThis.__policyCancel = false; continue }
+        throw e
+      }
+    }
+    if (nearestHostile(10)) { log('[furnace wait] Hostile approaching, leave furnace first, pending record kept'); break }
     try {
       const f = await withTimeout(bot.openFurnace(furnaceBlock), 10000, 'Reopen furnace to take output')
       try { await f.takeOutput() } catch {}
       try { f.close() } catch {}
     } catch (e) { log('[furnace output retrieval failed]', label, e.message); break }
-    if (nearestHostile(10)) { log('[furnace wait] Hostile approaching, leave furnace first'); break }
   }
   log('[furnace output]', label, outputName, before, '->', count(outputName), 'goal', target)
 }
@@ -6442,8 +6535,10 @@ function chooseFuel (batch) {
 
 const RAW_MEATS = { beef: 'cooked_beef', porkchop: 'cooked_porkchop', chicken: 'cooked_chicken', mutton: 'cooked_mutton', rabbit: 'cooked_rabbit', cod: 'cooked_cod', salmon: 'cooked_salmon', potato: 'baked_potato' }
 async function cookFood () { // FOOD_CORE_V1 cook:全部生食種類逐批烹飪並取完整產出
-  if (!countAny(RAW_FOOD_ITEMS)) return false
-  if (!has('furnace') && countAny(['cobblestone','cobbled_deepslate']) >= 8) await ensureBasics()
+  await retrievePendingFurnace() // FOOD_CHAIN_V2先取遺留產出
+  if (!countAny(RAW_FOOD_ITEMS)) return countAny(COOKED_FOODS) > 0
+  // FOOD_CHAIN_V2:只直接合熔爐,不跑ensureBasics全套合成鏈(實證65秒合火把/鎬/斧/劍/門,天黑被中斷牛肉留熔爐)
+  if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length && countAny(['cobblestone','cobbled_deepslate']) >= 8) { const _t = await ensureTable(); if (_t) await craft('furnace', 1, _t); log('[cooking] crafted furnace directly, furnace=', count('furnace')) }
   if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) { const _cb = countAny(['cobblestone', 'cobbled_deepslate']); log('[cooking prerequisite] no furnace and cobblestone', _cb + '/8, mine stone first to make a furnace, then cook, not counted as failure audit2225'); globalThis.__policyCancel = true; lastFailureReason = 'Missing furnace prerequisite: cobblestone' + _cb + '/8,mineStone first to restock furnace'; return false }
   if (!chooseFuel(1)[0]) { log('[cooking prerequisite] No usable fuel; policy defers without counting as failure; first replenish wood/coal or eat raw directly per raw-food utility RAW_EAT_V1'); globalThis.__policyCancel = true; lastFailureReason = 'Missing fuel prerequisite: first gatherWood/mineCoal to replenish fuel, or eat raw food directly when hungry'; return false }
   const cookedBefore = countAny(COOKED_FOODS); const rawBefore = countAny(RAW_FOOD_ITEMS)
@@ -6470,15 +6565,18 @@ async function cookFood () { // FOOD_CORE_V1 cook:全部生食種類逐批烹飪
         const furnace = await withTimeout(bot.openFurnace(furnaceBlock), 10000, 'open furnace')
         await furnace.putFuel(item(fuelName).type, null, fuelCount)
         await furnace.putInput(item(raw).type, null, batch)
+        memory.pendingFurnace = { x: furnaceBlock.position.x, y: furnaceBlock.position.y, z: furnaceBlock.position.z, raw, cooked: cookedName, batch, at: new Date().toISOString() }; saveMemory() // FOOD_CHAIN_V2
         log('[cooking batch]', raw, 'x' + batch, 'Fuel', fuelName, 'x' + fuelCount, '->', cookedName)
         await furnaceWait(furnaceBlock, cookedName, before, batch + 3, 'Cooking wait', batch)
-        if (count(cookedName) <= before) { log('[cooking batch produced nothing]', raw); break }
+        if (count(cookedName) > before) { memory.pendingFurnace = null; saveMemory() }
+        if (count(cookedName) <= before) { log('[cooking batch produced nothing yet, pending furnace recorded for retrieval]', raw, JSON.stringify(memory.pendingFurnace)); break }
         if (nearestHostile(10)) break
       }
       if (nearestHostile(10)) break
     }
-  } catch (e) { log('[cooking failed]', e.message) }
-  if (placedFurnace) { const fb = bot.blockAt(furnaceBlock.position); if (fb && fb.name === 'furnace') { await digBlock(fb, ['stone_pickaxe','wooden_pickaxe','iron_pickaxe']); await collectDrops(8) } }
+  } catch (e) { log('[cooking failed]', e.message, memory.pendingFurnace ? 'pending furnace kept for retrieval ' + JSON.stringify(memory.pendingFurnace) : '') }
+  // FOOD_CHAIN_V2:熔爐內還有食物不挖掉熔爐棄產出
+  if (placedFurnace && !memory.pendingFurnace) { const fb = bot.blockAt(furnaceBlock.position); if (fb && fb.name === 'furnace') { await digBlock(fb, ['stone_pickaxe','wooden_pickaxe','iron_pickaxe']); await collectDrops(8) } }
   const r = foodReserve()
   log('[cooking income]', 'Raw food', rawBefore, '->', countAny(RAW_FOOD_ITEMS), 'Cooked food', cookedBefore, '->', countAny(COOKED_FOODS), 'Carried', r.carryCooked + '/8', 'Chest', r.chestCooked + '/16')
   return countAny(COOKED_FOODS) > cookedBefore
@@ -6862,7 +6960,7 @@ async function farmAutomationCheck () {
 // ===== COMBAT_WINCHANCE_V1 勝算判斷取代硬門檻(2026-12-15使用者:不要技能門檻,agent自行判斷) =====
 // 以擊殺時間 vs 被擊殺時間估勝算:武器DPS/命中率、怪血量/傷害/攻擊間隔、甲盾減傷、食物回血、怪數。
 // 數值採 Normal 保守估計(Easy 實際更有利);苦力怕爆炸/終界使者傳送屬機制風險,不以DPS硬打。
-const MOB_STATS = { zombie:{hp:20,dmg:3,interval:1.0}, husk:{hp:20,dmg:3,interval:1.0}, drowned:{hp:20,dmg:3,interval:1.0}, zombie_villager:{hp:20,dmg:3,interval:1.0}, spider:{hp:16,dmg:2,interval:0.8}, cave_spider:{hp:12,dmg:2,interval:0.8}, skeleton:{hp:20,dmg:3,interval:1.6}, stray:{hp:20,dmg:3,interval:1.6}, creeper:{hp:20,dmg:20,interval:1.5}, enderman:{hp:40,dmg:7,interval:1.0}, witch:{hp:26,dmg:4,interval:1.5}, pillager:{hp:24,dmg:4,interval:1.6} }
+const MOB_STATS = { zombie:{hp:20,dmg:3,interval:1.0}, husk:{hp:20,dmg:3,interval:1.0}, drowned:{hp:20,dmg:5,interval:2.0}, zombie_villager:{hp:20,dmg:3,interval:1.0}, spider:{hp:16,dmg:2,interval:0.8}, cave_spider:{hp:12,dmg:2,interval:0.8}, skeleton:{hp:20,dmg:3,interval:1.6}, stray:{hp:20,dmg:3,interval:1.6}, creeper:{hp:20,dmg:20,interval:1.5}, enderman:{hp:40,dmg:7,interval:1.0}, witch:{hp:26,dmg:4,interval:1.5}, pillager:{hp:24,dmg:4,interval:1.6} }
 // NIGHT_FLEE_SURROUND_V1 (2026-12-15 使用者:晚上外面遊蕩/躲怪躲到死路被圍攻)
 // 圍攻是連續量:怪越近權重越大,方向越分散(向量抵消)圍攻分越高;同方向多怪可背對拉距,四面來怪不行。
 function surroundScore (hostiles = []) {
@@ -6900,7 +6998,7 @@ function combatDecision (s) { // COMBAT_TRY_V2:有武器遇單隻怪主動接近
   if (['enderman', 'witch'].includes(h.name)) return { action: 'flee', target: h.name, winChance: wc.chance, reason: h.name + 'High-risk mechanic (teleport/potion), win-rate model not applicable, retreat' }
   if (!s.weapon) return { action: h.d < 10 ? (s.nightExposed ? 'digIn' : 'flee') : 'watch', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 no weapon/tool, do not fight barehanded, make wooden/stone sword first' }
   if (Math.abs(h.dy || 0) >= 4 && h.d >= 6) return { action: 'watch', target: h.name, winChance: wc.chance, reason: 'height difference isolates, mobs cannot come down, not chasing' }
-  const ranged = ['skeleton', 'stray', 'pillager'].includes(h.name)
+  const ranged = ['skeleton', 'stray', 'pillager', 'drowned'].includes(h.name) // COVER_FIRST_V1 death#105:trident drowned is ranged, not melee
   const surround = surroundScore(hs) // NIGHT_FLEE_SURROUND_V1
   if (surround.score >= 1.15) return { action: s.nightExposed && h.d < 6 ? 'digIn' : 'flee', target: h.name, winChance: wc.chance, surround, reason: 'Siege score' + surround.score + '(nearby mob' + surround.close + 'Directions dispersed' + surround.angular + ') do not engage; first break out of encirclement and handle one by one; win chance' + wc.chance }
   // audit1825死亡#75:木鎬當武器主動接近骷髏,勝算模型未含遠程接近暴露/地形跌水/低飽食,hp15.5跌水被溺屍殺全裝掉
@@ -7010,7 +7108,7 @@ async function fleeOrFight () {
     setGoal(`actively engaging ${h.name}`)
     await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe'])
     log('[combat test-fight] Actively approach', h.name, 'distance', d.toFixed(1), 'Weapon', snap.weaponName, 'Odds of winning', dec.winChance, posStr())
-    if (['skeleton','stray','pillager'].includes(h.name) && d >= 8) await placeBarrierToward(h)
+    if (['skeleton','stray','pillager','drowned'].includes(h.name) && d >= 8) await placeBarrierToward(h) // COVER_FIRST_V1
     await gotoNear(h.position, 2, 9000)
     const d2 = h.isValid ? bot.entity.position.distanceTo(h.position) : 99
     log('[combat trial] Distance after approaching', d2.toFixed(1), 'Target alive=', !!h.isValid, 'hp=', bot.health.toFixed(1))
@@ -7080,7 +7178,7 @@ async function fleeOrFight () {
   log('[escape route] Score', _route.score, 'Open', _route.openness, 'Side exit', _route.exits, 'nearest enemy at destination', _route.minEndDist, 'Siege score', _surroundNow.score, 'hp=', bot.health.toFixed(1), posStr())
   // 路線普遍差+被圍:跑只會進死路,改墊高(近戰)/掩體封洞,連續比較而非硬門檻
   if (_route.score < 2.2 && _surroundNow.score > 0.8) {
-    if (!['skeleton','stray','pillager','spider','cave_spider','creeper'].includes(h.name) && await pillarEscape(h)) return true
+    if (!['skeleton','stray','pillager','drowned','spider','cave_spider','creeper'].includes(h.name) && await pillarEscape(h)) return true // COVER_FIRST_V1:pillaring does not stop tridents
     await placeBarrierToward(h)
     if (await digInNow('escape route poor and surrounded, sealing cave, not entering dead end')) return true
     log('[escape route] Pillar/seal failed, still leave via best route')
@@ -7088,7 +7186,7 @@ async function fleeOrFight () {
   try {
     await bot.look(fleeYaw, 0)
     bot.setControlState('sprint', true); bot.setControlState('forward', true)
-    const _zigzag = ['skeleton', 'stray', 'pillager', 'creeper'].includes(h.name); let _fleePrevPos = null // audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
+    const _zigzag = ['skeleton', 'stray', 'pillager', 'drowned', 'creeper'].includes(h.name); // COVER_FIRST_V1 zigzag vs trident let _fleePrevPos = null // audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
     for (let i = 0; i < 20; i++) { // audit2125死亡82-84:固定6x450ms=2.7s就判成功,敵仍0.8-4.8格;改跑到敵>12格或上限9s
       const _nh = nearestHostile(24)
       if (!_nh || bot.entity.position.distanceTo(_nh.position) > 12) break
@@ -7112,7 +7210,7 @@ async function fleeOrFight () {
     const fled = await goto(new goals.GoalNearXZ(_fx, _fz, 2), 20000, 'flee')
     if (!fled) await sleep(500)
   }
-  if (_endD <= 8 && bot.health > 0) { log('[combat v2] after fleeing, enemy still', _endD.toFixed(1), ' blocks, padding up/sealing cave, not counting as false success'); if (!['skeleton','stray','pillager','spider','cave_spider'].includes(_endH.name) && await pillarEscape(_endH)) return true; await digInNow('Enemy still close after fleeing; seal cave') } else if (nightExposed() && nightTradeoff().choice !== 'continue') await digInNow('After fleeing, night tradeoff shelter') // audit2125+NIGHT_TRADEOFF_V1
+  if (_endD <= 8 && bot.health > 0) { log('[combat v2] after fleeing, enemy still', _endD.toFixed(1), ' blocks, padding up/sealing cave, not counting as false success'); if (!['skeleton','stray','pillager','drowned','spider','cave_spider'].includes(_endH.name) && await pillarEscape(_endH)) return true; await digInNow('Enemy still close after fleeing; seal cave') } else if (nightExposed() && nightTradeoff().choice !== 'continue') await digInNow('After fleeing, night tradeoff shelter') // audit2125+NIGHT_TRADEOFF_V1
   if (bot.health < 16 && !nearestHostile(8)) await eatIfNeeded() // 低血拉開距離後立即進食回血
   return true
 }
@@ -7228,7 +7326,7 @@ function nightTradeoffDecision (s = {}) {
 function nightTradeoffSnapshot (risk) {
   const p = bot.entity.position
   const hostiles = hostilesWithin(32)
-  const dangerous = hostiles.filter(h => ['creeper','skeleton','stray','enderman','witch','pillager'].includes(h.name))
+  const dangerous = hostiles.filter(h => ['creeper','skeleton','stray','enderman','witch','pillager','drowned'].includes(h.name)) // COVER_FIRST_V1
   let animalsDist = 999; let sheepDist = 999
   try { for (const e of Object.values(bot.entities || {})) { if (!e || !e.position || !ANIMALS.includes(e.name)) continue; const d = e.position.distanceTo(p); animalsDist = Math.min(animalsDist, d); if (e.name === 'sheep') sheepDist = Math.min(sheepDist, d) } } catch {}
   const reserve = foodReserve()
@@ -7381,7 +7479,7 @@ function nightCapability () {
   const torches = count('torch')
   const blocks = countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS])
   const hostiles = hostilesWithin(16)
-  const dangerous = hostiles.filter(h => ['creeper','skeleton','stray','enderman','witch','pillager'].includes(h.name) && h.d < 16)
+  const dangerous = hostiles.filter(h => ['creeper','skeleton','stray','enderman','witch','pillager','drowned'].includes(h.name) && h.d < 16) // COVER_FIRST_V1
   const enclosed = (() => { try { return isEnclosedNow() } catch { return false } })()
   const anchors = [memory.base, memory.bed, memory.chest, memory.starterBase && memory.starterBase.center].filter(Boolean)
   const baseDist = anchors.length ? Math.min(...anchors.map(a => bot.entity.position.distanceTo(new Vec3(a.x, a.y, a.z)))) : 999
@@ -7454,6 +7552,24 @@ function applyFallRiskMovements (mv, hp, hostileDist = 999) {
   // canDig untouched here: unstuck/dig-to-surface legitimately enables it;
   // native goToGoal disables destructive digging itself at low hp.
   return mv
+}
+// COVER_FIRST_V1 (death #105, 2026-12-16): startup digIn at hp14 with 28
+// blocks, drowned 7 blocks away throwing tridents (5 hp/hit). emergencyHole
+// aborted (void below), then digInNow hunted soft-dirt pillars for ~6s and
+// only sealed walls last; hp 14->9->4->0 in the open. Cover vs dig is a
+// continuous tradeoff: ranged proximity + low hp + recent damage raise the
+// value of breaking line-of-sight with blocks already in hand, while having
+// few blocks or a distant melee mob leaves digging first cheaper.
+function digInCoverFirstDecision (i = {}) {
+  const ranged = ['drowned', 'skeleton', 'stray', 'pillager', 'witch'].includes(i.hostileName)
+  const dist = i.hostileDist ?? 999
+  const proximity = Math.exp(-Math.max(0, dist) / 6)
+  const vulnerability = Math.max(0, Math.min(1, (20 - (i.hp ?? 20)) / 20))
+  const recentDamage = i.recentDamageMs != null && i.recentDamageMs < 12000 ? Math.exp(-i.recentDamageMs / 6000) : 0
+  const blockFeasibility = Math.min(1, (i.blocks || 0) / 8)
+  const coverScore = blockFeasibility * (proximity * (ranged ? 1.7 : 0.75) + vulnerability * 0.55 + recentDamage * 0.6)
+  const digScore = 0.55
+  return { action: coverScore > digScore ? 'coverFirst' : 'digFirst', coverScore: +coverScore.toFixed(3), digScore, ranged }
 }
 function nightTaskAllowed (id) { return true } // NO_THRESHOLD:夜間任務白名單/tier 門全刪
 async function nightRoutine () {
@@ -7710,6 +7826,22 @@ async function digInNow (reason = '') {
       log('[dig-in seal] canopy underfoot, descend first', below.name, posStr())
       await unstuckMove()
       below = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))
+    }
+    { // COVER_FIRST_V1 death#105:有方塊+遠程敵近先掩體封牆斷射線,不先找軟土柱暴露移動
+      const _hCover = nearestHostile(16)
+      const _blocksCover = countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS])
+      if (_hCover && _blocksCover > 0 && !isInWaterNow()) {
+        const _decCover = digInCoverFirstDecision({ hostileName: _hCover.name, hostileDist: bot.entity.position.distanceTo(_hCover.position), hp: bot.health, blocks: _blocksCover, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null })
+        const _coverKey = bot.entity.position.floored().toString()
+        const _coverCooldown = globalThis.__digInCoverKey === _coverKey && Date.now() - (globalThis.__digInCoverAt || 0) < 15000 && bot.health >= (globalThis.__digInCoverHp ?? 0)
+        if (_decCover.action === 'coverFirst' && !_coverCooldown) {
+          globalThis.__digInCoverKey = _coverKey; globalThis.__digInCoverAt = Date.now(); globalThis.__digInCoverHp = bot.health
+          log('[dig-in cover first]', _hCover.name, bot.entity.position.distanceTo(_hCover.position).toFixed(1), 'blocks hp=', bot.health.toFixed(1), 'coverScore=', _decCover.coverScore, 'barrier+seal before digging COVER_FIRST_V1', posStr())
+          try { await placeBarrierToward(_hCover) } catch {}
+          if (bot.health > 0 && await sealShelter()) return true
+          log('[dig-in cover first] wall seal incomplete, barrier placed, continue emergency hole', posStr())
+        }
+      }
     }
     if (await emergencyHole()) return true
     // audit1555:空背包站在石路y69,emergencyHole無鎬不挖石、軟土柱移動距離判定失敗,夜間暴露循環。
@@ -8044,8 +8176,8 @@ async function collectSeeds (target = 12) { // FOOD_CORE_V1:種子保留4+播種
   let fails = 0
   const tried = new Set()
   while (count('wheat_seeds') < target && fails < 8 && outdoorWorkOk()) {
-    const pts = findBlocks(['short_grass','tall_grass','fern'], 24, 24, true)
-      .filter(v => !tried.has(v.toString()) && Math.abs(v.y - bot.entity.position.y) <= 6).sort((a, b) => (a.distanceTo(bot.entity.position) + Math.abs(a.y - bot.entity.position.y) * 2) - (b.distanceTo(bot.entity.position) + Math.abs(b.y - bot.entity.position.y) * 2)) // SURVIVAL_B_V1丘陵地同高度±3無草,放寬±6優先近/低差小
+    const pts = findBlocks(['short_grass','tall_grass','fern'], 48, 32, true)
+      .filter(v => !tried.has(v.toString()) && Math.abs(v.y - bot.entity.position.y) <= 10) // FOOD_CHAIN_V2:24格同高無草實證0種子,擴48格/高差10.sort((a, b) => (a.distanceTo(bot.entity.position) + Math.abs(a.y - bot.entity.position.y) * 2) - (b.distanceTo(bot.entity.position) + Math.abs(b.y - bot.entity.position.y) * 2)) // SURVIVAL_B_V1丘陵地同高度±3無草,放寬±6優先近/低差小
     if (!pts.length) { globalThis.__seedNoGrassAt = Date.now(); log('[seed collection cancelled] No reachable grass at same height within 24 blocks, hand to collectFood to change area'); globalThis.__policyCancel = true; break }
     const b = bot.blockAt(pts[0]); tried.add(pts[0].toString())
     if (await digBlock(b, [])) { await collectDrops(10) } else fails++
@@ -8467,7 +8599,7 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
   log('[food core start]', 'Cooked food on hand', startReserve.carryCooked + '/4', 'Chest cooked food', startReserve.chestCooked + '/8', 'Raw food', startReserve.carryRaw, 'Farm', !!memory.farm, 'animal pen', !!memory.animalPen, 'Seeds', JSON.stringify(startReserve.seeds), posStr())
   const progress = () => { const r = foodReserve(); return r.deficitScore < startReserve.deficitScore || r.carryCooked + r.chestCooked > startReserve.carryCooked + startReserve.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }
   const finish = async (finalize = true) => { if (finalize && count('wheat') >= 3) { sources.push('bread'); await craftBread() }
-    if (finalize && countAny(RAW_FOOD_ITEMS) && has('furnace')) { sources.push('cook'); await cookFood() }
+    if (finalize && (countAny(RAW_FOOD_ITEMS) || memory.pendingFurnace)) { sources.push('cook'); await cookFood() } // FOOD_CHAIN_V2無熔爐物品也烹飪,cookFood自合熔爐
     const r1 = foodReserve()
     if (finalize && (r1.carryCooked > FOOD_TARGET.carry || (r1.deficitCarry > 0 && r1.chestCooked > 0)) && chestFeasible()) { sources.push('chest'); await chestDepositWithdraw() }
     const r = foodReserve()
@@ -8477,7 +8609,8 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     return progress()
   }
   // NO_THRESHOLD:夜晚/地下食物門刪除
-  if (startReserve.carryRaw > 0) { sources.push('cook'); await cookFood() }
+  if (memory.pendingFurnace) { sources.push('retrieveFurnace'); await retrievePendingFurnace() }
+  if (countAny(RAW_FOOD_ITEMS) > 0) { sources.push('cook'); await cookFood() } // FOOD_CHAIN_V2取回生食後重判,不用舊快照
   // NO_THRESHOLD:熟食達標停收集門刪除
   { const r = foodReserve(); if (((r.deficitCarry > 0 && r.chestCooked > 0) || (!r.chestKnown && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && chestFeasible()) { sources.push('chest-check'); await chestDepositWithdraw() } }
   if (foodReserve().secure) return finish()
@@ -8486,7 +8619,9 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     if (animals === 0 && outdoorWorkOk() && nightRisk().secondsToSpawn > 120) {
       log('[bread chain] No adult animals within 48 blocks; farm chain takes priority (wheat', count('wheat'), 'Seeds', count('wheat_seeds'), 'Farm', !!memory.farm, ')')
       if (count('wheat') >= 3) { sources.push('bread-first'); await craftBread() }
-      if (memory.farm && bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 40) { sources.push('farmCycle-first'); await farmCycle() }
+      const _farmEmpty = memory.farm && farmEmptyDecision({ mature: memory.farm.lastHarvest > 0, immature: false, seeds: count('wheat_seeds'), wheat: count('wheat') }) && (memory.farm.emptyUntil || 0) > Date.now()
+      if (_farmEmpty) { log('[bread chain] farm is empty (no crops/seeds/wheat), collect seeds and replant instead of zero-harvest farmCycle loop FOOD_CHAIN_V2'); sources.push('seeds-reseed-first'); await collectSeeds(12); sources.push('farmStart-reseed-first'); await farmStart() }
+      else if (memory.farm && bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 40) { sources.push('farmCycle-first'); await farmCycle() }
       else if (!memory.farm) { sources.push('seeds-first'); await collectSeeds(12); sources.push('farmStart-first'); await farmStart(); if (memory.farm) { sources.push('farmCycle-first'); await farmCycle() } }
       if (foodReserve().carryCooked >= 4) return finish()
     } }
@@ -8550,6 +8685,8 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
 const CROPS = { wheat: { seed: 'wheat_seeds', mature: 7 }, carrots: { seed: 'carrot', mature: 7 }, potatoes: { seed: 'potato', mature: 7 }, beetroots: { seed: 'beetroot_seeds', mature: 3 } }
 async function farmCycle () { // FOOD_CORE_V1 farmCycle
   setGoal('Harvest farm, replant, keep seeds')
+  // FOOD_CHAIN_V2:空田冷卻中且無種子不遠征重跑零收穫
+  if (memory.farm && (memory.farm.emptyUntil || 0) > Date.now() && count('wheat_seeds') === 0 && count('wheat') < 3) { log('[farm empty deferral] no crops/seeds/wheat, deferred until seeds collected FOOD_CHAIN_V2'); globalThis.__policyCancel = true; lastFailureReason = 'Farm empty: collect seeds and replant first'; return false }
   // audit2225:刷怪夜+農場遠(>24)不離庇護遠征,死亡#89根因;農場近或tier3夜行能力才夜耕,白天照常前往
   if (memory.farm && isNight() && nightRisk().surfaceSpawn && nightCapability().tier < 3) {
     const _fd = bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z))
@@ -8582,10 +8719,16 @@ async function farmCycle () { // FOOD_CORE_V1 farmCycle
     }
   }
   await collectDrops(10)
+  // FOOD_CHAIN_V2:空耕地直接播種,不等farmStart重建
+  let plantedEmpty = 0
+  if (count('wheat_seeds') > 0) for (const pt of findBlocks(['farmland'], 20, 24)) { if (!count('wheat_seeds') || plantedEmpty >= 16) break; const above = bot.blockAt(pt.offset(0, 1, 0)); if (above && above.name !== 'air') continue; if (bot.entity.position.distanceTo(pt) > 3) await gotoNear(pt, 2, 12000); await equipBest(['wheat_seeds']); try { await lookAtSmooth(pt.offset(0.5, 1, 0.5)); await withTimeout(bot.activateBlock(bot.blockAt(pt)), 4000, 'Sow empty farmland'); plantedEmpty++ } catch {} }
+  if (plantedEmpty) log('[farm] sowed empty farmland', plantedEmpty, 'seeds remaining', count('wheat_seeds'))
+  replanted += plantedEmpty
   // 小麥留4繁殖飼料,超額做麵包;馬鈴薯留2種源,其餘烤熟
   await craftBread() // BREAD_CHAIN_V1
-  if (count('potato') > SEED_RESERVE.potato && has('furnace')) await cookFood()
-  if (memory.farm) { memory.farm.lastCycleAt = new Date().toISOString(); memory.farm.lastHarvest = harvested; saveMemory() }
+  if (count('potato') > SEED_RESERVE.potato) await cookFood()
+  const _immature = Object.keys(CROPS).some(n => findBlocks([n], 20, 4).length > 0)
+  if (memory.farm) { memory.farm.lastCycleAt = new Date().toISOString(); memory.farm.lastHarvest = harvested; if (farmEmptyDecision({ mature: harvested > 0, immature: _immature, seeds: count('wheat_seeds'), wheat: count('wheat') })) { memory.farm.emptyUntil = Date.now() + 10 * 60000; log('[farm empty] zero harvest, no crops/seeds/wheat; defer farmCycle 10min, collect seeds and replant FOOD_CHAIN_V2') } else memory.farm.emptyUntil = 0; saveMemory() }
   log('[farm income]', 'Harvest', harvested, 'Replant', replanted, 'Wheat', before.wheat, '->', count('wheat'), 'Carrot', before.carrot, '->', count('carrot'), 'Potato', before.potato, '->', count('potato'), 'Seeds', before.seeds, '->', count('wheat_seeds') + count('beetroot_seeds'), 'Cooked food', before.cooked, '->', countAny(COOKED_FOODS))
   return harvested > 0 || countAny(COOKED_FOODS) > before.cooked
 }
