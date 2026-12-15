@@ -7,6 +7,7 @@ src/js/30-hud.js.html
 src/js/40-inventory.js.html
 src/js/50-info-keys.js.html
 src/js/60-reconnect.js.html
+src/js/68-vanilla-render.js.html
 src/js/70-fidelity-steve.js.html
 src/styles/20-advancements.css.html
 src/js/80-advancements.js.html

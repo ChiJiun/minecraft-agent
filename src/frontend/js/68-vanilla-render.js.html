@@ -1,0 +1,212 @@
+    <script>
+// [Muse render-fidelity] 原版 1.21.4 渲染對齊層（RENDER_FIDELITY_V1）
+// 1) 接住 worker 產生的每頂點光照（天空光/方塊光）掛成 museLight 屬性：bundle 的 WorldRenderer 只認
+//    position/normal/color/uv，所以在 Worker.onmessage 與 BufferGeometry.setIndex 之間接力補上。
+//    必須在 index.js（建立 worker）之前載入，MANIFEST 順序保證這點。
+// 2) 世界材質改原版 lightmap：顏色 = 材質 × 頂點色(染色×面向明暗×AO) × lightmap(天空光×日夜, 方塊光)，
+//    不再吃 three 的環境光/平行光（原版方塊不受太陽方向影響）。
+// 3) 霧改原版圓柱距離 smoothstep，起點 = 渲染距離 - clamp(渲染距離/10, 4, 64)。
+// 4) 提供 window.__museVanilla：天體角度、天空/霧顏色、lightmap 計算，給 70-fidelity 的天空與實體光照用。
+// 全部只在觀眾瀏覽器執行，不碰 socket、不碰 bot。
+;(function () {
+  // ---------- 1. worker 光照屬性接力 ----------
+  let pendingLight = null
+  function installSetIndexHook () {
+    const THREE = window.THREE
+    if (!THREE || THREE.BufferGeometry.prototype.__museLightHook) return !!THREE
+    const orig = THREE.BufferGeometry.prototype.setIndex
+    THREE.BufferGeometry.prototype.setIndex = function (index) {
+      const r = orig.call(this, index)
+      if (pendingLight) {
+        const pos = this.attributes.position
+        // light 是 vec2(sky, block)，補第三分量 1 表示「有光照資料」
+        const n = pos ? pos.count : 0
+        if (pendingLight.length === n * 2) {
+          const a = new Float32Array(n * 3)
+          for (let i = 0; i < n; i++) { a[i * 3] = pendingLight[i * 2]; a[i * 3 + 1] = pendingLight[i * 2 + 1]; a[i * 3 + 2] = 1 }
+          this.setAttribute('museLight', new THREE.BufferAttribute(a, 3))
+        }
+        pendingLight = null
+      }
+      return r
+    }
+    THREE.BufferGeometry.prototype.__museLightHook = true
+    return true
+  }
+  ;(function hookWorker () {
+    if (typeof Worker === 'undefined') return
+    let proto = Worker.prototype; let desc = null
+    while (proto && !(desc = Object.getOwnPropertyDescriptor(proto, 'onmessage'))) proto = Object.getPrototypeOf(proto)
+    if (!desc || !desc.set) return
+    Object.defineProperty(Worker.prototype, 'onmessage', {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get () { return this.__museOnMessage || null },
+      set (fn) {
+        this.__museOnMessage = fn
+        if (typeof fn !== 'function') return desc.set.call(this, fn)
+        desc.set.call(this, function (ev) {
+          const d = ev && ev.data
+          if (d && d.type === 'geometry' && d.geometry && d.geometry.light) {
+            installSetIndexHook()
+            pendingLight = d.geometry.light
+            try { return fn.call(this, ev) } finally { pendingLight = null }
+          }
+          return fn.call(this, ev)
+        })
+      }
+    })
+    window.__museWorkerHook = true
+  })()
+
+  // ---------- 2. 原版數學 ----------
+  const clamp01 = v => Math.max(0, Math.min(1, v))
+  // 原版 DimensionType.timeOfDay：dayTime → 天體角度（0=正午，0.25=日落，0.5=午夜，0.75=日出）
+  function celestialAngle (dayTime) {
+    const d = ((dayTime / 24000 - 0.25) % 1 + 1) % 1
+    const e = 0.5 - Math.cos(d * Math.PI) / 2
+    return (d * 2 + e) / 3
+  }
+  // 原版 Level.getSkyDarken（無雨）：0.2..1.0
+  function skyDarken (f) {
+    let g = 1 - (Math.cos(f * Math.PI * 2) * 2 + 0.2)
+    g = 1 - clamp01(g)
+    return g * 0.8 + 0.2
+  }
+  // 原版 1.21.4 lightmap.fsh（gamma = 亮度選項，預設 0.5）
+  function getBrightness (level, ambient) { const c = level / (4 - 3 * level); return c + (1 - c) * ambient }
+  function lightmap (sky, block, p) {
+    const bb = getBrightness(block, p.ambient) * p.blockFactor
+    const sb = getBrightness(sky, p.ambient) * p.skyFactor
+    let c = [bb, bb * ((bb * 0.6 + 0.4) * 0.6 + 0.4), bb * (bb * bb * 0.6 + 0.4)]
+    c = c.map((v, i) => v + p.skyLightColor[i] * sb)
+    c = c.map(v => clamp01(v * 0.96 + 0.75 * 0.04))
+    c = c.map(v => { const ng = 1 - Math.pow(1 - v, 4); return v + (ng - v) * p.gamma })
+    return c.map(v => clamp01(v * 0.96 + 0.75 * 0.04))
+  }
+  // 原版 OverworldBiomes.calculateSkyColor(temperature)
+  const BIOME_TEMP = { plains: 0.8, sunflower_plains: 0.8, snowy_plains: 0, ice_spikes: 0, desert: 2, swamp: 0.8, mangrove_swamp: 0.8, forest: 0.7, flower_forest: 0.7, birch_forest: 0.6, old_growth_birch_forest: 0.6, dark_forest: 0.7, pale_garden: 0.7, old_growth_pine_taiga: 0.3, old_growth_spruce_taiga: 0.25, taiga: 0.25, snowy_taiga: -0.5, savanna: 2, savanna_plateau: 2, windswept_savanna: 2, windswept_hills: 0.2, windswept_gravelly_hills: 0.2, windswept_forest: 0.2, jungle: 0.95, sparse_jungle: 0.95, bamboo_jungle: 0.95, badlands: 2, eroded_badlands: 2, wooded_badlands: 2, meadow: 0.5, cherry_grove: 0.5, grove: -0.2, snowy_slopes: -0.3, frozen_peaks: -0.7, jagged_peaks: -0.7, stony_peaks: 1, river: 0.5, frozen_river: 0, beach: 0.8, snowy_beach: 0.05, stony_shore: 0.2, warm_ocean: 0.5, lukewarm_ocean: 0.5, deep_lukewarm_ocean: 0.5, ocean: 0.5, deep_ocean: 0.5, cold_ocean: 0.5, deep_cold_ocean: 0.5, frozen_ocean: 0, deep_frozen_ocean: 0.5, mushroom_fields: 0.9, dripstone_caves: 0.8, lush_caves: 0.5, deep_dark: 0.8 }
+  function hsvToRgb (h, s, v) {
+    const i = Math.floor(h * 6) % 6; const f = h * 6 - Math.floor(h * 6)
+    const p = v * (1 - s); const q = v * (1 - f * s); const t = v * (1 - (1 - f) * s)
+    return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i]
+  }
+  function biomeSkyColor (biome) {
+    const name = String(biome || 'plains').replace(/^minecraft:/, '')
+    const special = { pale_garden: [0xB9 / 255, 0xB9 / 255, 0xB9 / 255] }
+    if (special[name]) return special[name]
+    const t = BIOME_TEMP[name] !== undefined ? BIOME_TEMP[name] : 0.8
+    const f = Math.max(-1, Math.min(1, t / 3))
+    return hsvToRgb(0.62222224 - f * 0.05, 0.5 + f * 0.1, 1)
+  }
+  const FOG_BASE = [0xC0 / 255, 0xD8 / 255, 0xFF / 255]
+  // 原版 FogRenderer.setupColor（無雨、無日出橙光混色）：天空色 × 亮度、霧色依渲染距離往天空色混
+  function skyAndFog (dayTime, biome, renderDistanceChunks) {
+    const f = celestialAngle(dayTime)
+    const h = clamp01(Math.cos(f * Math.PI * 2) * 2 + 0.5)
+    const sky = biomeSkyColor(biome).map(v => v * h)
+    let fog = [FOG_BASE[0] * (h * 0.94 + 0.06), FOG_BASE[1] * (h * 0.94 + 0.06), FOG_BASE[2] * (h * 0.91 + 0.09)]
+    if (renderDistanceChunks >= 4) {
+      const v = 1 - Math.pow(0.25 + 0.75 * renderDistanceChunks / 32, 0.25)
+      fog = fog.map((c, i) => c + (sky[i] - c) * v)
+    }
+    return { f, h, sky, fog }
+  }
+  // 原版日出/日落天際光（DimensionSpecialEffects.getSunriseOrSunsetColor）
+  function sunriseColor (f) {
+    const g = Math.cos(f * Math.PI * 2)
+    if (g < -0.4 || g > 0.4) return null
+    const i = (g + 0) / 0.4 * 0.5 + 0.5
+    let a = 1 - (1 - Math.sin(i * Math.PI)) * 0.99; a *= a
+    return [i * 0.3 + 0.7, i * i * 0.7 + 0.2, 0.2, a]
+  }
+
+  const params = { skyFactor: 1, blockFactor: 1.5, ambient: 0, gamma: 0.5, skyLightColor: [1, 1, 1] }
+  function updateParams (dayTime, gamma) {
+    const f = celestialAngle(dayTime)
+    const sd = skyDarken(f)
+    params.skyFactor = sd * 0.95 + 0.05
+    params.skyLightColor = [sd + (1 - sd) * 0.35, sd + (1 - sd) * 0.35, 1]
+    params.gamma = gamma
+    return params
+  }
+
+  // ---------- 3. 世界材質：lightmap + 圓柱霧 ----------
+  const uniforms = {
+    museSkyFactor: { value: 1 }, museBlockFactor: { value: 1.5 }, museAmbient: { value: 0 },
+    museGamma: { value: 0.5 }, museSkyLightColor: { value: null }
+  }
+  const GLSL_LIGHTMAP = [
+    'uniform float museSkyFactor; uniform float museBlockFactor; uniform float museAmbient; uniform float museGamma; uniform vec3 museSkyLightColor;',
+    'varying vec3 vMuseLight;',
+    'float museBr(float l){ float c = l / (4.0 - 3.0 * l); return mix(c, 1.0, museAmbient); }',
+    'vec3 museLightmap(vec2 l){',
+    '  float bb = museBr(l.y) * museBlockFactor; float sb = museBr(l.x) * museSkyFactor;',
+    '  vec3 c = vec3(bb, bb * ((bb * 0.6 + 0.4) * 0.6 + 0.4), bb * (bb * bb * 0.6 + 0.4));',
+    '  c += museSkyLightColor * sb;',
+    '  c = clamp(mix(c, vec3(0.75), 0.04), 0.0, 1.0);',
+    '  vec3 nc = 1.0 - c; vec3 ng = 1.0 - nc * nc * nc * nc;',
+    '  c = mix(c, ng, museGamma);',
+    '  return clamp(mix(c, vec3(0.75), 0.04), 0.0, 1.0);',
+    '}'
+  ].join('\n')
+  function patchWorldMaterial (mat) {
+    if (mat.__museVanilla) return
+    mat.__museVanilla = true
+    const THREE = window.THREE
+    uniforms.museSkyLightColor.value = new THREE.Vector3(1, 1, 1)
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms)
+      shader.vertexShader = 'attribute vec3 museLight;\nvarying vec3 vMuseLight;\n' + shader.vertexShader
+        .replace('#include <fog_vertex>', [
+          'vMuseLight = museLight;',
+          '#ifdef USE_FOG',
+          // MeshLambertMaterial 在 three r128 拿不到 cameraPosition（只上傳給 Phong/Standard/Shader），
+          // 所以用 view 矩陣把 mvPosition 轉回世界軸向：rel = Rᵀ·mv
+          '  vec3 museRel = vec3(dot(viewMatrix[0].xyz, mvPosition.xyz), dot(viewMatrix[1].xyz, mvPosition.xyz), dot(viewMatrix[2].xyz, mvPosition.xyz));',
+          '  fogDepth = max(length(museRel.xz), abs(museRel.y));', // 原版 1.18+ 圓柱霧
+          '#endif'
+        ].join('\n'))
+      shader.fragmentShader = GLSL_LIGHTMAP + '\n' + shader.fragmentShader
+        .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+          // 沒有光照資料的舊 geometry（museLight.z=0）當作露天全亮
+          'vec2 museL = vMuseLight.z > 0.5 ? vMuseLight.xy : vec2(1.0, 0.0);\n' +
+          'vec3 outgoingLight = diffuseColor.rgb * museLightmap(museL);')
+    }
+    mat.needsUpdate = true
+  }
+
+  window.__museVanilla = {
+    celestialAngle, skyDarken, lightmap, skyAndFog, sunriseColor, biomeSkyColor,
+    params,
+    // 每幀由 70-fidelity 呼叫：更新 lightmap 參數，並把世界材質換成原版光照
+    update (scene, dayTime, gamma) {
+      updateParams(dayTime, gamma)
+      uniforms.museSkyFactor.value = params.skyFactor
+      uniforms.museBlockFactor.value = params.blockFactor
+      uniforms.museAmbient.value = params.ambient
+      uniforms.museGamma.value = params.gamma
+      if (uniforms.museSkyLightColor.value) uniforms.museSkyLightColor.value.set(...params.skyLightColor)
+      if (!this.__patched && scene) {
+        scene.traverse(o => {
+          if (!this.__patched && o.isMesh && o.material && o.material.vertexColors && o.material.isMeshLambertMaterial) {
+            patchWorldMaterial(o.material); this.__patched = true
+          }
+        })
+      }
+      return params
+    },
+    // 原版地形霧：渲染距離 R 格，起點 R - clamp(R/10, 4, 64)
+    terrainFog (renderDistanceChunks) {
+      const R = renderDistanceChunks * 16
+      return { near: R - Math.max(4, Math.min(64, R / 10)), far: R }
+    },
+    stats () {
+      let withLight = 0; let without = 0
+      const s = window.__museScene
+      if (s) s.traverse(o => { if (o.isMesh && o.material && o.material.vertexColors) { if (o.geometry.attributes.museLight) withLight++; else without++ } })
+      return { workerHook: !!window.__museWorkerHook, patched: !!this.__patched, sectionsWithLight: withLight, sectionsWithout: without, params }
+    }
+  }
+})()
+    </script>
