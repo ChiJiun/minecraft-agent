@@ -353,6 +353,124 @@ if (KNOWLEDGE.humanTechniques && (!memory.humanTechniquesSeed || memory.humanTec
 }
 // 反射/規劃查詢人類技巧：techniqueFor('combat') 等，查不到回 null 不影響主迴圈
 function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; const cat = (ht.reflexIndex || {})[key] || key; return (ht.categories || {})[cat] || null } catch { return null } }
+// KB_RETRIEVAL_V1 (2026-12-15 使用者:怎麼讓知識庫真的有用)
+// 問題:616條攻略只被planner讀摘要,bot決策從不查(techniqueFor從未被呼叫)。
+// 解法:局面標籤(技能+即時狀態)->reflexIndex分類+關鍵字評分->只取最相關~8條,
+// 注入 situation-brief(planner每輪讀)+state.knowledgeRetrieval+[知識檢索]log引用,
+// 並記 memory.knowledgeUse 使用計數,成效可量測(引用次數/分類/後續成敗由審計對照)。
+// 門檻式舊規則(hp<12不迎戰類)降權不刪除,與NO_THRESHOLD方向一致:資訊非門檻。
+const KB_SKILL_KEYS = { collectFood: ['food', 'hunt', 'forage'], huntFood: ['hunt', 'animal', 'food'], cookFood: ['cook', 'smelt'], mineCoal: ['mine', 'cave'], mineIron: ['mine', 'cave'], mineStone: ['mine'], staircaseMine: ['mine', 'nightmine', 'staircase'], nightShelter: ['night', 'shelterhole'], sealShelter: ['night', 'shelterhole'], escapeWater: ['water', 'drown'], fleeOrFight: ['combat', 'creeper'], getWoolBed: ['wool', 'animal'], farmCycle: ['farm', 'crop'], farmStart: ['farm', 'crop'], farmAutomation: ['farm'], gatherWood: [], craftChain: [], chestStore: ['inventory'], organizeInventory: ['inventory'], strategyDeathReset: ['death', 'respawn', 'daybudget'], returnBase: ['respawn', 'night'], returnBed: ['night', 'respawn'], explore: ['forage'], dragonFight: ['dragon'], enchantGear: ['enchant'], tradeVillager: ['village', 'trader'], scanVillage: ['village'], breedAnimals: ['animal', 'pen'], animalPen: ['animal', 'pen', 'lure'], smeltIron: ['smelt'], craftIronGear: [], craftTorches: [], pillarUp: ['pillar'], bridgeSneak: ['pillar'], escapeEnclosed: ['shelterhole'], unstuck: [], starterBase: ['night'], respawnChest: ['respawn', 'inventory'], collectSeeds: ['crop', 'farm'], collectDrops: ['death'], placeTorch: [], equipArmor: ['combat'], buildNetherPortal: [], treehouse: [], discardJunk: ['inventory'], scanSurroundings: [] }
+const KB_SKILL_WORDS = { gatherWood: ['砍樹', '原木', '樹幹'], craftChain: ['合成', '工作台', '2x2'], craftIronGear: ['鐵', '盾', '盔甲'], craftTorches: ['火把', '木炭', '煤'], placeTorch: ['火把', '光照'], unstuck: ['脫困', '階梯'], starterBase: ['基地', '封洞', '牆'], buildNetherPortal: ['地獄', '傳送門'], treehouse: ['樹屋', '基地'], scanSurroundings: ['環顧', '資源'] }
+const KB_TAG_WORDS = { water: ['水', '上岸', '游泳'], drown: ['溺', '氧氣', '上浮'], critical: ['瀕死', '低血', '回血'], food: ['食物', '熟食', '飽食', '烹飪'], forage: ['覓食', '野果', '蘋果'], night: ['夜晚', '黃昏', '封洞', '刷怪'], combat: ['戰鬥', '走位', '盾'], creeper: ['苦力怕', '爆炸'], skeleton: ['骷髏', '掩體', '箭'], zombie: ['殭屍'], enderman: ['終界使者', '直視'], cave: ['洞窟', '地下', '火把'], mine: ['挖掘', '礦', '鎬'], wool: ['羊毛', '床', '羊'], storm: ['雷雨', '雨'], respawn: ['重生', '取回', '裝備'], death: ['死亡', '掉落', '回收'], inventory: ['背包', '箱子', '快捷欄'], farm: ['農場', '小麥', '種子'], hunt: ['狩獵', '獵', '動物'], notools: ['木鎬', '石工具', '工作台', '原木'] }
+function kbSituationTags (ctx = {}) {
+  const tags = new Set(KB_SKILL_KEYS[ctx.skill] || [])
+  if (ctx.inWater) tags.add('water')
+  if ((ctx.oxygen ?? 20) < 15) tags.add('drown')
+  if ((ctx.hp ?? 20) <= 8) { tags.add('critical'); tags.add('food') }
+  if ((ctx.food ?? 20) <= 6 || ctx.cooked === 0) { tags.add('food'); tags.add('forage') }
+  if (ctx.isNight || (ctx.secondsToSpawn != null && ctx.secondsToSpawn < 180)) tags.add('night')
+  if (ctx.underground) { tags.add('cave'); tags.add('mine') }
+  if (ctx.raining) tags.add('storm')
+  if (ctx.hasPickaxe === false) tags.add('notools')
+  if (ctx.hasBed === false) tags.add('wool')
+  for (const n of ctx.hostiles || []) { tags.add('combat'); if (KB_TAG_WORDS[n]) tags.add(n) }
+  return [...tags]
+}
+function kbRetrieve (tags, skill, limit = 8) {
+  const ht = KNOWLEDGE.humanTechniques || {}; const cats = ht.categories || {}; const idx = ht.reflexIndex || {}
+  const words = [...(KB_SKILL_WORDS[skill] || []), ...tags.flatMap(t => KB_TAG_WORDS[t] || [])]
+  const wanted = new Set(tags.map(t => idx[t] || t))
+  const scored = []
+  for (const [key, cat] of Object.entries(cats)) {
+    for (const rule of cat.rules || []) {
+      let score = wanted.has(key) ? 10 : 0
+      for (const w of words) if (rule.includes(w)) score += 2
+      if (/(hp|血量|飽食|food)\s*[<≤>=]/i.test(rule)) score -= 3 // 門檻式舊規則降權
+      if (/tod\s*[=約]|座標\s*\(?-?\d|當前批次|位置約|批次稽核/.test(rule)) score -= 3 // 快照型過期資訊降權
+      if (score > 0) scored.push({ category: key, name: cat.name || key, rule, score })
+    }
+  }
+  scored.sort((a, b) => b.score - a.score)
+  const out = []; const perCat = {}; const seen = new Set()
+  for (const r of scored) { if (seen.has(r.rule) || (perCat[r.category] || 0) >= 2) continue; seen.add(r.rule); perCat[r.category] = (perCat[r.category] || 0) + 1; out.push(r); if (out.length >= limit) break }
+  return out
+}
+function kbLiveCtx (skill) {
+  const p = bot.entity.position
+  return { skill, hp: bot.health, food: bot.food, cooked: countAny(COOKED_FOODS), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20,
+    isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
+    hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
+    hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
+    rawFood: countAny(['beef','porkchop','chicken','mutton','rabbit','cod','salmon']), iron: count('iron_ingot') + count('raw_iron'), coal: count('coal') + count('charcoal'),
+    torches: count('torch'), wood: inv().filter(i => i.name.endsWith('_log') || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
+    seeds: count('wheat_seeds'), blocks: inv().filter(i => ['dirt','cobblestone','stone'].includes(i.name) || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
+    hasShield: has('shield'), hasWeapon: inv().some(i => /_(sword|axe)$/.test(i.name)), hasStonePickaxe: inv().some(i => ['stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'].includes(i.name)),
+    dark: p.y < 55 || isNight(), surplus: Math.max(0, inv().length - 20), emptyInventory: inv().length === 0 }
+}
+
+// KB_CHECKS_V1 (2026-12-15 使用者同意:約30條攻略轉可執行檢查)
+// 每條是連續資訊/評分,不是門檻:agent依分數與局面權衡。citeKnowledge一併輸出。
+function kbExecutableChecks (ctx = {}) {
+  const c = { hp: 20, food: 20, oxygen: 20, cooked: 0, rawFood: 0, iron: 0, coal: 0, torches: 0, wood: 0, stone: 0, woolSame: 0, seeds: 0, hostiles: [], ...ctx }
+  const out = []; const add = (id, score, advice) => { if (score > 0) out.push({ id, score: Math.round(score * 100) / 100, advice }) }
+  add('iron-shield-first', c.iron > 0 && !c.hasShield ? 3 + Math.min(c.iron, 7) * 0.2 : 0, '有鐵先做盾,防禦收益高於先做劍')
+  add('tool-tier', c.nearOre && !c.hasStonePickaxe ? 4 : 0, '礦物需對應鎬階才掉落,無合適工具先升級或記錄座標')
+  add('torch-place-not-hold', c.dark && c.torches > 0 ? 3.5 : 0, '手持火把不發光,要放置才照明防刷怪')
+  add('charcoal-bootstrap', c.dark && c.torches === 0 && c.wood > 0 ? 3 : 0, '無煤可用原木燒木炭做火把自舉')
+  add('craft-2x2', c.needSmallCraft ? 2 : 0, '木板木棍火把等2x2合成不必跑工作台')
+  add('table-carry', c.tablesNearby > 1 ? 2.5 : 0, '路邊工作台回收攜帶,基地只留一個')
+  add('regen-saturation', c.hp < 20 && c.food < 18 && (c.cooked > 0 || c.rawFood > 0) ? (18 - c.food) * 0.25 : 0, '飽食到18才慢速回血、20加飽和快速回血,吃夠份量')
+  add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, '生食批次烹飪,燃料一煤燒8件精算')
+  add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, '無煤營火可煮食兼照明')
+  add('food-reserve-gap', Math.max(0, 12 - c.cooked) * 0.18, '熟食儲備缺口越大,狩獵農場麵包優先序越高')
+  add('bread-chain', c.cooked === 0 && c.seeds > 0 ? 2.6 : 0, '無動物走小麥麵包鏈,種子留種與食用權衡')
+  add('seed-reserve', c.seeds > 0 && c.seeds < 8 ? 1.5 : 0, '種子少時留種擴產價值高於全吃掉')
+  add('bed-same-wool', c.woolSame >= 3 && !c.hasBed ? 3.2 : (c.sheepNear && !c.hasBed ? 1.8 : 0), '床需3塊同色羊毛,機會型取得後回基地安放設重生')
+  add('zombie-detect', c.hostiles.includes('zombie') ? 3 : 0, '殭屍偵測距離遠且會增援,拉開距離或掩體')
+  add('skeleton-cover', c.hostiles.includes('skeleton') ? 3.4 : 0, '骷髏先立2格掩體再接近,橫移躲箭')
+  add('creeper-distance', c.hostiles.includes('creeper') ? 4 : 0, '苦力怕保持距離,引信後退開爆炸半徑')
+  add('enderman-gaze', c.hostiles.includes('enderman') ? 3.6 : 0, '不直視終界使者頭部,誤惹進2格高掩體')
+  add('combat-winchance', c.hostiles.length && c.hasWeapon ? 2 + Math.max(0, c.hp - 8) * 0.12 : 0, '依武器盾甲血量食物估勝算再決定試打或撤退')
+  add('fall-damage', c.dropHeight > 3 ? (c.dropHeight - 3) * 0.5 : 0, '墜落傷害約落差-3,高處用階梯水柱軟著陸')
+  add('oxygen-budget', c.inWater ? Math.max(0, 15 - c.oxygen) * 0.4 + 1 : 0, '氧氣約15秒預算,先上浮換氣再挖方塊自救')
+  add('water-shore-place', c.inWater && c.blocks > 0 ? 2.8 : 0, '水中可放方塊墊階梯上岸,不只游泳找岸')
+  add('dig-reach-eyes', c.digTargetHigh ? 2.4 : 0, '挖掘距離從眼睛算約4.5格,頭頂原木先清葉再挖')
+  add('leaves-decay', c.leavesBlocking ? 1.8 : 0, '清連通樹葉或等枯萎,準星被擋先清障')
+  add('night-spawn-light', c.secondsToSpawn != null && c.secondsToSpawn < 300 ? 3 - c.secondsToSpawn / 150 : 0, '夜晚風險看刷怪光照與回庇護距離,黃昏安全光可續作')
+  add('night-tradeoff', c.isNight ? 2.2 : 0, '夜間權衡繼續工作封洞睡覺的死亡成本與收益,不一律躲')
+  add('chest-anchor', c.surplus > 0 ? 2 + Math.min(c.surplus, 32) * 0.05 : 0, '盈餘存箱並記錄內容座標,重生可取回不用重收集')
+  add('strategy-store-capacity', c.strategyDeath ? 4.5 : 0, '策略死亡先依箱容量與重要程度存物資,不夠擴雙箱或做新箱')
+  add('respawn-chest', c.emptyInventory ? 3 : 0, '空背包先查資訊記憶箱子與重生箱取備份')
+  add('reserve-stock', c.stockGap > 0 ? Math.min(3.5, c.stockGap * 0.1) : 0, '木石煤鐵火把熟食安全庫存看總量,缺口順路補')
+  add('opportunistic-ore', c.nearOre ? 2.6 : 0, '路過礦物動物作物掉落順路採集,價值減繞路風險評分')
+  add('home-build', c.homeIncomplete && !c.isNight ? 2.3 : 0, '家牆屋頂門床箱農場生活圈,白天權衡續建與食物')
+  return out.sort((a, b) => b.score - a.score)
+}
+
+let _kbSig = ''
+function citeKnowledge (skill) { // 技能開始時引用:log+計數+state,同局面60s內不重複洗版
+  try {
+    if (!bot.entity) return null
+    const _ctx = kbLiveCtx(skill); const tags = kbSituationTags(_ctx); const cited = kbRetrieve(tags, skill); const checks = kbExecutableChecks(_ctx).slice(0, 5)
+    if (!cited.length) return null
+    const sig = skill + '|' + tags.sort().join(',')
+    globalThis.__knowledgeRetrieval = { skill, tags, cited: cited.map(c => ({ category: c.category, rule: c.rule })), checks, at: new Date().toISOString() }
+    memory.knowledgeUse = memory.knowledgeUse || { total: 0, byCategory: {}, lastAt: null }
+    if (sig !== _kbSig || Date.now() - (globalThis.__kbLogAt || 0) > 60000) {
+      _kbSig = sig; globalThis.__kbLogAt = Date.now()
+      memory.knowledgeUse.total++; memory.knowledgeUse.lastAt = globalThis.__knowledgeRetrieval.at
+      for (const c of cited) memory.knowledgeUse.byCategory[c.category] = (memory.knowledgeUse.byCategory[c.category] || 0) + 1
+      log('[知識檢索]', skill, '標籤', tags.join('/'), '引用', cited.map(c => c.category + ':' + c.rule.slice(0, 40)).join(' | '), '檢查', checks.map(c => c.id + ':' + c.score).join(','))
+    }
+    return cited
+  } catch { return null }
+}
+function knowledgeBriefLine () { // planner brief:只給當前局面最相關攻略,不塞616條
+  const k = globalThis.__knowledgeRetrieval
+  if (!k || !k.cited.length) return ''
+  return `- 相關攻略(知識庫依局面檢索,技能 ${k.skill},標籤 ${k.tags.join('/')}): ` + k.cited.map(c => '[' + c.category + '] ' + c.rule).join('; ') + '。可執行檢查: ' + (k.checks || []).map(c => c.id + '(' + c.score + ') ' + c.advice).join('; ') + '。以上是資訊與經驗,agent依局面判斷,不是門檻。\n'
+}
+
 // AWARENESS_V1 (2026-12-15): spatial memory, whole-scene threat + time budget, task feasibility,
 // executable rules (rules.json/knowledge.json), situation-keyed experience, goal scoring, planner brief.
 // Pure modules in runtime/; awareness.json is runtime-only (git-ignored). Kill switch MUSE_AWARENESS=0,
@@ -1418,6 +1536,7 @@ async function runSkillInner (name, fn, verify) {
     globalThis.__awarenessSuggest = { task: name, instead: _awPre.rule.instead, rule: _awPre.rule.id, at: Date.now() }
     log('[意識警告] NO_THRESHOLD 不擋', name, '規則:', _awPre.rule.id, '建議改:', _awPre.rule.instead)
   }
+  citeKnowledge(name) // KB_RETRIEVAL_V1 技能開始引用相關攻略
   const t0 = Date.now()
   const gen = taskGeneration
   // TASK_COMMIT_V1:小目標承諾開始,最小執行時間內planner/佇列刷新不得覆蓋
@@ -2461,7 +2580,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- 夜間權衡: agent選擇 ${_nt.choice}; 死亡成本 ${_nt.deathCost.score}(${_nt.deathCost.valuable.join(',') || '無貴重物'}), 續推進效用 ${_nt.utilities.continue}/死亡機率 ${_nt.deathProbability.continue}, 庇護效用 ${_nt.utilities.shelter}/死亡機率 ${_nt.deathProbability.shelter}, 睡床效用 ${_nt.utilities.sleep}; 推進收益 ${_nt.progressGain}, 庇護收益 ${_nt.shelterGain}; ${_nt.reason}。這是資訊與本地選擇,planner可依主線/機會改判,不要用空背包或有物資二分。\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- 備料安全庫存(身上+箱子,缺口連續評分非門檻): ${_rc2.summary}; 存箱調節評分 ${_rc2.depositScore}。缺料順路多採多存,囤滿降權不擋主線。\n` + `- 重生點物資箱: 錨點 ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : '未學'} 距離 ${_rc.anchorDist} 箱子 ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : '無'} 評分 ${_rc.score}; ${_rc.reason}。respawnChest 技能可放箱存備份套裝或空背包取回,agent 依機會判斷。\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- 資訊記憶(info-memory.json,動態更新): 自己 ${_im.self ? JSON.stringify(_im.self) : '未知'} 背包 ${JSON.stringify(_im.inventory)} 裝備 ${JSON.stringify(_im.equipment)} 進度 ${JSON.stringify(_im.progress)} 世界 ${JSON.stringify(_im.world)}; 錨點 ${_im.anchors || '無'}; 箱子 ${_im.chests.join(' | ') || '無'}; 資源點 ${_im.counts.resources} 動物 ${_im.counts.animals}。座標/內容可能失效,agent 依距離與新鮮度判斷引用。\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[意識] 快照失敗', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -2487,6 +2606,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
       skills: memory.skills || {}, blocks43: BLOCKS43, parallelActions: PARALLEL_ACTIONS, handUseBusy, worldQueryCount: Object.keys(WORLD_QUERIES).length, world: runWorldQueries(),
+      knowledgeRetrieval: globalThis.__knowledgeRetrieval || null, knowledgeUse: memory.knowledgeUse || null, // KB_RETRIEVAL_V1
       humanTechniques: KNOWLEDGE.humanTechniques ? { categories: Object.keys(KNOWLEDGE.humanTechniques.categories || {}).length, rules: Object.values(KNOWLEDGE.humanTechniques.categories || {}).reduce((a, c) => a + (c.rules || []).length, 0) } : null, // NO_BLOCK_V1: full rules live in knowledge.json; serializing 340 rules every snapshot blocked the loop
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
