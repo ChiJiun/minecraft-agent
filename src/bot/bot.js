@@ -120,7 +120,11 @@ function commitDelta (before, after) { const parts = []; let gained = 0; for (co
 function commitLabel (id) { const t = taskQueue.find(x => x.id === id); return (t && t.label) || (SKILLS[id] && SKILLS[id].provides) || id }
 function pendingCommits () { if (!Array.isArray(memory.taskCommitQueue)) memory.taskCommitQueue = memory.taskCommit && memory.taskCommit.pending ? [memory.taskCommit] : []; return memory.taskCommitQueue } // TASK_COMMIT_V11
 function firstPendingCommit () { return pendingCommits()[0] || null }
-function duePendingCommit () { return pendingCommits().find(x => Date.now() >= (x.resumeAfter || 0)) || null } // SURVIVAL_B_V1:head冷卻不得擋住後面已到期任務(collectFood被getWoolBed 90s冷卻擋)
+function pendingReady (x) { // RAW_EAT_V1:缺前置的待恢復不立即重跑(無燃料cookFood每2s迴圈66次),前置補齊才恢復
+  try { if (x.id === 'cookFood') return countAny(RAW_FOOD_ITEMS) > 0 && !!chooseFuel(1)[0] } catch {}
+  return true
+}
+function duePendingCommit () { return pendingCommits().find(x => Date.now() >= (x.resumeAfter || 0) && pendingReady(x)) || null } // SURVIVAL_B_V1:head冷卻不得擋住後面已到期任務(collectFood被getWoolBed 90s冷卻擋)
 function huntCooling (prefer = null) { const e = (globalThis.__huntNoAnimalMap || {})[prefer || 'any']; return !!(e && e.until > Date.now() && bot.entity && Math.hypot(bot.entity.position.x - e.x, bot.entity.position.z - e.z) < 32) } // SURVIVAL_B_V1
 function pushPendingCommit (c) { const q = pendingCommits().filter(x => x.id !== c.id); q.push(c); memory.taskCommitQueue = q.slice(-4); memory.taskCommit = q[0] || null }
 function clearPendingCommit (id) { memory.taskCommitQueue = pendingCommits().filter(x => x.id !== id); memory.taskCommit = memory.taskCommitQueue[0] || null }
@@ -573,13 +577,9 @@ function buildInfoMemory (now = Date.now()) {
   const pl = memory.places || {}
   const anchors = {}
   for (const [k, v] of Object.entries({ home: pl.home || memory.base, base: memory.base, starterBase: memory.starterBase && memory.starterBase.site, bed: pl.bed || memory.bed, farm: pl.farm || memory.farm, animalPen: pl.animalPen || memory.animalPen, village: pl.village || memory.village, mineEntrance: pl.mineEntrance || memory.mineEntrance, shelter: pl.shelter || memory.shelter, spawn: pl.spawn, respawn: pl.respawn || memory.lastRespawnPos, death: pl.death || memory.lastDeath, respawnChest: pl.respawnChest || memory.respawnChest, tableHome: memory.tableHome, chest: memory.chest })) { const a = _infoAnchor(v); if (a) anchors[k] = a }
-  const chests = []
-  const seenChest = new Set()
-  for (const c of [...(Array.isArray(pl.chests) ? pl.chests : []), ...(memory.chest ? [{ ...memory.chest, contents: memory.chestContents || null, seenAt: memory.chestAt ? Date.parse(memory.chestAt) : null }] : [])]) {
-    const a = _infoAnchor(c); if (!a) continue; const key = a.x + ',' + a.y + ',' + a.z; if (seenChest.has(key)) continue; seenChest.add(key)
-    const contents = c.contents || null
-    chests.push({ ...a, contents, contentsStale: !contents || !a.seenAt || now - a.seenAt > 86400000 })
-  }
+  // CHEST_MEMORY_RETRIEVE_V1:合併所有來源箱內容(places/主箱/重生箱/策略存箱),同座標取最新,不因去重丟棄已知內容;附距離
+  const _distOf = c => { try { return bot.entity ? Math.round(Math.hypot(c.x - bot.entity.position.x, c.y - bot.entity.position.y, c.z - bot.entity.position.z)) : null } catch { return null } }
+  const chests = (typeof chestEntriesMerged === 'function' ? chestEntriesMerged() : []).map(c => ({ x: c.x, y: c.y, z: c.z, contents: c.contents || null, contentsAt: c.contentsAt || null, seenAt: c.seenAt || null, dist: _distOf(c), contentsStale: !c.contents || !(c.contentsAt || c.seenAt) || now - (c.contentsAt || c.seenAt) > 86400000 }))
   // INFO_RESOURCES_V1:recordPlaceMemory 舊格式 {what,pos:[x,y,z],at} 與新格式 {name,x,y,z,seenAt} 都要讀,
   // 否則資源/動物/危險記錄被 list() 濾掉,資訊記憶看不到(使用者問工作台/村莊/神殿是否包含時查出)。
   const list = (arr, ttl) => { const seen = new Map(); for (const e of (Array.isArray(arr) ? arr : [])) { if (!e) continue; const px = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const py = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const pz = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null); if (!Number.isFinite(+px) || !Number.isFinite(+pz)) continue; const seenAt = e.seenAt || e.at || null; const item = { kind: e.kind || e.name || e.what || null, name: e.name || e.what || e.kind || null, x: Math.round(+px), y: Math.round(+py || 0), z: Math.round(+pz), count: e.count ?? null, seenAt, stale: !!e.stale || (!!seenAt && now - seenAt > ttl) }; if (seenAt && now - seenAt > ttl * 2) continue; const key = item.name + '@' + item.x + ',' + item.y + ',' + item.z; if (!seen.has(key) || (seenAt || 0) > (seen.get(key).seenAt || 0)) seen.set(key, item) } return [...seen.values()].sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0)).slice(0, 200) }
@@ -627,7 +627,7 @@ function buildInfoMemory (now = Date.now()) {
     villages: list(mergeLists(pl.villages, pl.village), 30 * 86400000),
     dangers: list(mergeLists(pl.dangers, pl.danger), 86400000),
     unreachable: list(pl.unreachable, 900000),
-    stock: { chestContents: memory.chestContents || null, chestAt: memory.chestAt || null },
+    stock: { chestContents: (typeof allChestContents === 'function' ? allChestContents() : memory.chestContents) || null, chestAt: memory.chestAt || null, chestKnownContents: chests.filter(c => c.contents).length, chestTotal: chests.length },
     counts: {} }
   _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, structuresTotal: _out.structures.length }
   return _out
@@ -832,7 +832,70 @@ setInterval(() => { if (started && bot.entity && bot.health > 0) closeStaleWindo
 // chest在舊基地(-65,947)距現址>100格,findBaseChest遠距直接null永不放新箱,cobble103全背身上。
 function ironGearDone () { return has('shield') && has('iron_pickaxe') && has('iron_chestplate') }
 function ironReady () { return true } // NO_THRESHOLD:挖鐵資格門刪除
-function chestCount (name) { return (memory.chestContents && memory.chestContents[name]) || 0 }
+// CHEST_MEMORY_RETRIEVE_V1 (2026-12-15 使用者:物資保存位置知道嗎,看它好像沒有去拿)
+// 缺口:開箱只寫單一 memory.chestContents,places.chests 內容不更新(5箱3箱未知),
+// chestCount 只算單箱(其他箱熟食/煤/火把全當0),findBaseChest 只去最近認領箱不依內容選箱。
+// 修:每箱內容逐箱記錄+合併所有來源+庫存跨箱加總+依需求內容/距離/新鮮度評分選取回箱。
+function chestEntriesMerged () {
+  const map = new Map()
+  const add = (pos, contents, at, extra = {}) => {
+    if (!pos || !Number.isFinite(pos.x)) return
+    const k = pos.x + ',' + pos.y + ',' + pos.z
+    const cur = map.get(k) || { x: pos.x, y: pos.y, z: pos.z, contents: null, contentsAt: null, seenAt: null }
+    const t = at ? (typeof at === 'number' ? at : Date.parse(at) || 0) : 0
+    if (contents && t >= (cur.contentsAt || 0)) { cur.contents = contents; cur.contentsAt = t || cur.contentsAt }
+    if (t > (cur.seenAt || 0)) cur.seenAt = t
+    Object.assign(cur, extra); map.set(k, cur)
+  }
+  for (const c of ((memory.places && memory.places.chests) || [])) add(c, c.contents || null, c.contentsAt || c.seenAt, c.strategyDeposit ? { strategyDeposit: true } : {})
+  if (memory.chest) add(memory.chest, memory.chestContents || null, memory.chestAt)
+  const rc = memory.respawnChest || (memory.places && memory.places.respawnChest)
+  if (rc) add(rc, memory.respawnChestContents || null, memory.respawnChestAt, { respawnChest: true })
+  const sd = memory.strategyDeath
+  if (sd && sd.deposited && !sd.retrievedAt && sd.contents) {
+    const targets = (Array.isArray(sd.chests) && sd.chests.length ? sd.chests : (sd.chest ? [sd.chest] : []))
+    if (targets.length === 1) add(targets[0], sd.contents, sd.at, { strategyDeposit: true })
+    else targets.forEach(t => add(t, null, sd.at, { strategyDeposit: true }))
+  }
+  return [...map.values()]
+}
+function allChestContents () {
+  const out = {}
+  for (const c of chestEntriesMerged()) if (c.contents) for (const [n, v] of Object.entries(c.contents)) out[n] = (out[n] || 0) + v
+  return out
+}
+function recordChestContents (pos, contents) {
+  if (!pos || !Number.isFinite(pos.x)) return
+  const now = Date.now()
+  memory.places = memory.places || {}; memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
+  // 先保留舊主箱內容進 places,切換主箱不得遺失其他箱已知內容
+  if (memory.chest && !(memory.chest.x === pos.x && memory.chest.y === pos.y && memory.chest.z === pos.z) && memory.chestContents) {
+    let old = memory.places.chests.find(c => c.x === memory.chest.x && c.y === memory.chest.y && c.z === memory.chest.z)
+    if (!old) { old = { x: memory.chest.x, y: memory.chest.y, z: memory.chest.z }; memory.places.chests.push(old) }
+    if (!old.contents) { old.contents = memory.chestContents; old.contentsAt = memory.chestAt ? Date.parse(memory.chestAt) : now; old.seenAt = old.contentsAt }
+  }
+  let e = memory.places.chests.find(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)
+  if (!e) { e = { x: pos.x, y: pos.y, z: pos.z }; memory.places.chests.push(e) }
+  e.contents = contents || {}; e.contentsAt = now; e.seenAt = now; e.stale = false
+  memory.chest = { x: pos.x, y: pos.y, z: pos.z }; memory.chestContents = contents || {}; memory.chestAt = new Date(now).toISOString()
+  saveMemory(); try { touchInfoMemory('chest-contents') } catch {}
+}
+function chestRetrieveDecision (chests, needs, fromPos) {
+  const scored = (chests || []).map(c => {
+    const dist = fromPos ? Math.hypot(c.x - fromPos.x, c.y - fromPos.y, c.z - fromPos.z) : 999
+    let useful = 0; const hits = []
+    if (c.contents) for (const [n, need] of Object.entries(needs || {})) {
+      const have = c.contents[n] || 0; if (!have || !need.want) continue
+      useful += Math.min(have, need.want) * need.weight; hits.push(n + 'x' + Math.min(have, need.want))
+    }
+    const ageH = c.contentsAt ? (Date.now() - c.contentsAt) / 3600000 : 999
+    const staleFactor = c.contents ? Math.max(0.4, 1 - ageH / 72) : 1
+    const explore = c.contents ? 0 : Math.max(0, 3 - dist * 0.05)
+    return { ...c, dist: +dist.toFixed(1), useful: +(useful * staleFactor).toFixed(1), hits, score: +(useful * staleFactor + explore - dist * 0.3).toFixed(1) }
+  }).sort((a, b) => b.score - a.score)
+  return { best: scored[0] || null, scored }
+}
+function chestCount (name) { return allChestContents()[name] || 0 }
 function isBabyAnimal (e) { const m = e && e.metadata; const v = m && m[16]; return typeof v === 'number' ? v < 0 : !!(v && typeof v.value === 'number' && v.value < 0) }
 function adultAnimalCounts (radius = 48) {
   const out = {}
@@ -1246,7 +1309,7 @@ function refreshQueue (reason) {
   taskQueue = planQueue()
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
-  const pin = taskCommit || firstPendingCommit()
+  const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
   if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? '進行中:' : '待恢復:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
   if (preview && preview !== queuePreview) {
@@ -4367,6 +4430,36 @@ function nearBase () {
   return anchor ? p.distanceTo(new Vec3(anchor.x, anchor.y, anchor.z)) < 20 : false
 }
 async function findBaseChest () {
+  // CHEST_MEMORY_RETRIEVE_V1:先依已知內容選箱——缺的熟食/煤/火把/工具在哪個箱就去哪個,不只去最近認領箱空轉
+  try {
+    const needs = {}
+    const want = (names, w, weight) => { for (const n of names) if (w > 0) needs[n] = { want: w, weight } }
+    want(COOKED_FOODS, Math.max(0, 8 - countAny(COOKED_FOODS)), 3)
+    want(RAW_FOOD_ITEMS, countAny(COOKED_FOODS) === 0 ? 4 : 0, 1.5)
+    want(['coal', 'charcoal'], Math.max(0, 8 - count('coal') - count('charcoal')), 1.2)
+    want(['torch'], Math.max(0, 16 - count('torch')), 0.8)
+    want(['iron_ingot', 'raw_iron'], Math.max(0, 6 - count('iron_ingot') - count('raw_iron')), 2)
+    if (!inv().some(i => i.name.endsWith('_pickaxe'))) want(['stone_pickaxe', 'iron_pickaxe', 'wooden_pickaxe'], 1, 6)
+    if (!inv().some(i => i.name.endsWith('_sword') || i.name.endsWith('_axe'))) want(['stone_sword', 'iron_sword', 'wooden_sword', 'stone_axe'], 1, 5)
+    if (!has('shield')) want(['shield'], 1, 6)
+    want(['stick'], Math.max(0, 8 - count('stick')), 0.5)
+    const dec = chestRetrieveDecision(chestEntriesMerged(), needs, bot.entity.position)
+    if (dec.best && dec.best.useful >= 6) {
+      const memKey = memory.chest ? memory.chest.x + ',' + memory.chest.y + ',' + memory.chest.z : ''
+      const bestKey = dec.best.x + ',' + dec.best.y + ',' + dec.best.z
+      const memEntry = dec.scored.find(c => c.x + ',' + c.y + ',' + c.z === memKey)
+      if (bestKey !== memKey && dec.best.score > (memEntry ? memEntry.score : -999) + 4 && dec.best.dist <= 128) {
+        if (!(dec.best.dist > 24 && nightRisk().mustShelter)) {
+          log('[箱子取回決策] 依內容選箱', bestKey, '距', dec.best.dist, '命中', dec.best.hits.join(','), '評分', dec.best.score, '候選', dec.scored.slice(0, 3).map(c => '(' + c.x + ',' + c.y + ',' + c.z + ' 距' + c.dist + ' 分' + c.score + ' ' + (c.hits.join('/') || (c.contents ? '無需求物' : '內容未知')) + ')').join(' '))
+          const pos = new Vec3(dec.best.x, dec.best.y, dec.best.z)
+          if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, 90000)
+          const b = bot.blockAt(pos)
+          if (b && ['chest', 'trapped_chest', 'barrel'].includes(b.name)) { memory.chest = { x: dec.best.x, y: dec.best.y, z: dec.best.z }; saveMemory(); return b }
+          log('[箱子取回決策] 到達後箱子不存在/未載入', bestKey)
+        } else log('[箱子取回決策] 已知需求物在', bestKey, dec.best.hits.join(','), '但夜間庇護權衡不遠行,天亮再取')
+      }
+    }
+  } catch (e) { log('[箱子取回決策] 評估失敗', e.message) }
   // 只認基地箱子（memory.chest 或基地附近的箱子），不把礦坑/地牢箱子當倉庫
   if (memory.chest) {
     const pos = new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)
@@ -4455,11 +4548,10 @@ function respawnChestInfo () {
 }
 function recordRespawnChest (pos, contents) {
   memory.respawnChest = { x: pos.x, y: pos.y, z: pos.z }
-  if (contents) memory.respawnChestContents = contents
-  memory.places = memory.places || {}
-  memory.places.respawnChest = { ...memory.respawnChest, seenAt: Date.now(), stale: false }
-  memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
-  if (!memory.places.chests.some(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)) memory.places.chests.push({ ...memory.respawnChest, seenAt: Date.now(), stale: false })
+  memory.places = memory.places || {}; memory.places.respawnChest = memory.respawnChest
+  if (contents) { memory.respawnChestContents = contents; memory.respawnChestAt = Date.now(); recordChestContents(pos, contents) } // CHEST_MEMORY_RETRIEVE_V1
+  else { memory.places.chests = Array.isArray(memory.places.chests) ? memory.places.chests : []
+    if (!memory.places.chests.some(c => c.x === pos.x && c.y === pos.y && c.z === pos.z)) memory.places.chests.push({ x: pos.x, y: pos.y, z: pos.z, seenAt: Date.now(), stale: false }) }
   saveMemory()
 }
 async function respawnChest () {
@@ -4598,7 +4690,7 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
         remain -= move; await sleep(100)
       }
     }
-    try { const ci2 = chest.containerItems(); memory.chestContents = Object.fromEntries([...new Set(ci2.map(i => i.name))].map(name => [name, ci2.filter(j => j.name === name).reduce((a,j)=>a+j.count,0)])); memory.chestAt = new Date().toISOString(); saveMemory(); log('[箱子庫存]', JSON.stringify(memory.chestContents), '位置', JSON.stringify(memory.chest)) } catch {}
+    try { const ci2 = chest.containerItems(); const _cc = Object.fromEntries([...new Set(ci2.map(i => i.name))].map(name => [name, ci2.filter(j => j.name === name).reduce((a,j)=>a+j.count,0)])); recordChestContents(chestBlock.position, _cc); log('[箱子庫存]', JSON.stringify(_cc), '位置', JSON.stringify(memory.chest), '已知內容箱', chestEntriesMerged().filter(c => c.contents).length + '/' + chestEntriesMerged().length, '跨箱總庫存', JSON.stringify(allChestContents())) } catch {} // CHEST_MEMORY_RETRIEVE_V1
     try { chest.close() } catch {}
   } catch (e) { log('[箱子存取失敗]', e.message) }
   const r = foodReserve()
@@ -6741,7 +6833,7 @@ async function nightRoutine () {
   if (_ntRoutine.choice === 'shelter') {
     await placeTorchIfDark(true)
     if (memory.farm && nc.baseDist <= 24) return await runSkill('farmCycle', () => farmCycle(), () => true)
-    if (countAny(RAW_FOOD_ITEMS) > 0) return await runSkill('cookFood', () => cookFood(), () => true)
+    if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if (needsStorage()) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
     if (inv().some(i => i.name.endsWith('_pickaxe'))) return await runSkill('staircaseMine', () => staircaseMine(), () => count('raw_iron') + count('iron_ingot') > 0)
@@ -6751,7 +6843,7 @@ async function nightRoutine () {
   if (nc.tier >= 3 && !nc.bedReachable) {
     // 有限夜行一輪一件事,每輪重評;敵對/血食變化反射與分級立即降級
     if (memory.farm && nc.baseDist <= 24) return await runSkill('farmCycle', () => farmCycle(), () => true)
-    if (countAny(RAW_FOOD_ITEMS) > 0) return await runSkill('cookFood', () => cookFood(), () => true)
+    if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if (needsStorage()) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
     if (!ironGearDone() && ['stone_pickaxe','iron_pickaxe','diamond_pickaxe'].some(n => has(n))) return await runSkill('mineIron', () => mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', count('raw_iron') + 6), () => count('raw_iron') + count('iron_ingot') > 0) // audit1855d:舊呼叫未定義mineIron()夜間連續熔斷18次;無鎬不排挖鐵
@@ -6761,7 +6853,7 @@ async function nightRoutine () {
   if (nc.tier === 2) {
     await placeTorchIfDark(true)
     if (memory.farm && nc.baseDist <= 24) return await runSkill('farmCycle', () => farmCycle(), () => true)
-    if (countAny(RAW_FOOD_ITEMS) > 0) return await runSkill('cookFood', () => cookFood(), () => true)
+    if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if (needsStorage()) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
     return await runSkill('staircaseMine', () => staircaseMine(), () => count('raw_iron') + count('iron_ingot') > 0) // BOLD tier2夜間階梯挖礦,不整理乾等
@@ -8084,7 +8176,7 @@ async function depositAllValuables (storeDec) { // STRATEGY_STORE_CAPACITY_V3 �
       catch (e) { log('[策略死亡存箱失敗]', it.name, e.message) }
       await sleep(60)
     }
-    try { const ci = chest.containerItems(); memory.chestContents = Object.fromEntries([...new Set(ci.map(i => i.name))].map(n => [n, ci.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)])); memory.chestAt = new Date().toISOString() } catch {}
+    try { const ci = chest.containerItems(); recordChestContents(cpos, Object.fromEntries([...new Set(ci.map(i => i.name))].map(n => [n, ci.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)]))) } catch {} // CHEST_MEMORY_RETRIEVE_V1
     try { chest.close() } catch {}
     const remaining = toStoreItems()
     if (!remaining.length) break
@@ -8185,6 +8277,7 @@ async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實
       await sleep(60)
     }
     remainingTotal += chest.containerItems().filter(ci => !(['dirt', 'cobblestone', 'gravel'].includes(ci.name) && count(ci.name) >= 32)).length
+    try { const ci2 = chest.containerItems(); recordChestContents(target, Object.fromEntries([...new Set(ci2.map(i => i.name))].map(n => [n, ci2.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)]))) } catch {} // CHEST_MEMORY_RETRIEVE_V1
     try { chest.close() } catch {}
   }
   if (took > 0 && remainingTotal === 0 && reached === targets.length) { memory.strategyDeath.retrievePending = false; memory.strategyDeath.retrievedAt = new Date().toISOString(); saveMemory(); globalThis.__strategyRetrieveBusy = false; log('[策略死亡取回完成] 取回', took, '背包=', invStr()); return true }
