@@ -3699,6 +3699,7 @@ async function eatIfNeeded () {
     if (physicallyInWater() && !bot.vehicle) return false
   }
   let ateAny = false
+  const prevGoal = currentGoal // EAT_GOAL_RESTORE_V1:進食是子步驟,吃完還原原目標,飽食滿不殘留顯示進食
   const prevJump = !!(bot.controlState && bot.controlState.jump)
   let floatTimer = null
   handUseBusy = 'eat'
@@ -3735,6 +3736,7 @@ async function eatIfNeeded () {
     if (floatTimer) clearInterval(floatTimer)
     globalThis.__eatingInWater = false
     if (handUseBusy === 'eat') handUseBusy = ''
+    if (String(currentGoal).startsWith('進食 ') && prevGoal && !String(prevGoal).startsWith('進食 ')) setGoal(prevGoal, '進食完成還原目標') // EAT_GOAL_RESTORE_V1
     // 控制還原:仍在水中保持 jump 上浮;陸上且 pathfinder 未移動才還原原 jump 狀態,不搶移動控制
     try {
       if (physicallyInWater() && !bot.vehicle) bot.setControlState('jump', true)
