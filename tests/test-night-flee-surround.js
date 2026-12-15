@@ -1,0 +1,43 @@
+// NIGHT_FLEE_SURROUND_V1: 夜間遊蕩/死路圍攻修復單測
+const fs = require('fs')
+const assert = require('assert')
+const bot = fs.readFileSync(require('path').join(__dirname, '../src/bot/bot.js'), 'utf8')
+function extract (name) {
+  const m = bot.match(new RegExp('function ' + name + ' \\([\\s\\S]*?\\n\\}'))
+  assert.ok(m, name + ' extract')
+  return eval('(' + m[0].replace('function ' + name, 'function') + ')')
+}
+const surroundScore = extract('surroundScore')
+const MOB_STATS = { zombie: { hp: 20, dmg: 3, interval: 1 }, skeleton: { hp: 20, dmg: 3, interval: 1.6 }, creeper: { hp: 20, dmg: 20, interval: 1.5 }, enderman: { hp: 40, dmg: 7, interval: 1 } }
+const combatWinChance = eval('(' + bot.match(/function combatWinChance \(s, h\) \{[\s\S]*?\n\}/)[0].replace('function combatWinChance', 'function') + ')')
+const combatDecision = extract('combatDecision')
+const nightTradeoffDecision = extract('nightTradeoffDecision')
+
+// 圍攻:同方向兩怪 < 四面兩怪
+const sameDir = surroundScore([{ d: 5, dx: 5, dz: 0 }, { d: 6, dx: 6, dz: 0 }])
+const surrounded = surroundScore([{ d: 5, dx: 5, dz: 0 }, { d: 5, dx: -5, dz: 0 }, { d: 6, dx: 0, dz: 6 }, { d: 6, dx: 0, dz: -6 }])
+assert.ok(surrounded.score > sameDir.score * 1.8, `surround ${surrounded.score} vs same ${sameDir.score}`)
+assert.ok(surrounded.score >= 1.15, 'surrounded score high')
+
+// 四面圍攻不迎戰
+const enc = combatDecision({ hp: 20, food: 20, armor: 0, shield: false, weapon: true, weaponName: 'stone_sword', weaponDps: 5, cooked: 0, nightExposed: true, hostiles: [{ name: 'zombie', d: 5, dx: 5, dz: 0 }, { name: 'zombie', d: 5, dx: -5, dz: 0 }, { name: 'zombie', d: 6, dx: 0, dz: 6 }, { name: 'zombie', d: 6, dx: 0, dz: -6 }] })
+assert.ok(['flee', 'digIn'].includes(enc.action), 'encircled flee/digIn got ' + enc.action)
+
+// 白天孤立單隻仍主動試打(設計保留)
+const day = combatDecision({ hp: 20, food: 20, armor: 0, shield: false, weapon: true, weaponName: 'stone_sword', weaponDps: 5, cooked: 2, nightExposed: false, hostiles: [{ name: 'zombie', d: 14, dx: 14, dz: 0 }] })
+assert.strictEqual(day.action, 'approachFight', 'day isolated approach ' + JSON.stringify(day))
+
+// 夜間地表+附近還有怪:不為試打走進怪群
+const night = combatDecision({ hp: 20, food: 20, armor: 0, shield: false, weapon: true, weaponName: 'stone_sword', weaponDps: 5, cooked: 0, nightExposed: true, hostiles: [{ name: 'zombie', d: 14, dx: 14, dz: 0 }, { name: 'skeleton', d: 18, dx: -10, dz: 12 }] })
+assert.strictEqual(night.action, 'watch', 'night approach watch ' + JSON.stringify(night))
+
+// 夜間權衡:空背包滿血、刷怪夜、敵14格2隻、機會高 -> 不再整夜遊蕩(舊版 continue 15.6 vs shelter -9.6)
+const nt = nightTradeoffDecision({ hp: 20, food: 20, cooked: 0, armor: 0, shield: false, weaponDps: 1, torches: 0, blocks: 0, hostileDist: 14, hostileCount: 2, dangerousCount: 0, surfaceSpawn: true, minsToDawn: 5.8, enclosed: false, opportunityScore: 11.8, missingPick: true, missingStonePick: true, missingSword: true, missingFurnace: true, ironDone: false, baseDone: false, chestKnown: false, deathCostScore: 0, respawnDist: 96, chestDist: 999 })
+assert.notStrictEqual(nt.choice, 'continue', 'night empty hostile shelter ' + JSON.stringify(nt.utilities))
+assert.ok(nt.deathProbability.shelter < nt.deathProbability.continue * 0.6, 'shelter risk much lower ' + JSON.stringify(nt.deathProbability))
+
+// 無怪安全夜+高機會仍可續推進(不是硬門檻封洞)
+const safe = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 2, shield: true, weaponDps: 5, torches: 16, blocks: 32, hostileDist: 999, hostileCount: 0, surfaceSpawn: true, minsToDawn: 5, enclosed: false, opportunityScore: 10, missingPick: false, missingStonePick: false, missingSword: false, missingFurnace: false, ironDone: false, baseDone: false, chestKnown: true, deathCostScore: 20, respawnDist: 32, chestDist: 16 })
+assert.strictEqual(safe.choice, 'continue', 'safe equipped continue ' + JSON.stringify(safe.utilities))
+
+console.log('test-night-flee-surround PASS', { sameDir, surrounded, day: day.action, night: night.action, nt: nt.choice, ntUtil: nt.utilities, safe: safe.choice })

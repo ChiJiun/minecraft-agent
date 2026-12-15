@@ -1164,7 +1164,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('nightShelter', '夜間權衡選擇庇護:先封閉/回基地再工作', ['stone_sword'])
       if (reserve.carryRaw > 0) push('cookFood', '夜間庇護內烹飪全部生食', [])
       if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', '庇護所箱子調節熟食與多餘物資', [])
-      if (memory.farm && _rQ.enclosed) push('farmCycle', '已封閉基地夜間農耕', ['stone_hoe'])
+      if (memory.farm && _rQ.enclosed && bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 24) push('farmCycle', '已封閉基地夜間農耕', ['stone_hoe']) // audit2225:臨時封洞≠基地,農場174格外夜間排farmCycle挖穿庇護外出致死亡#89;與nightWork baseDist<=24一致
       { const nmQ = nightMine(); if (nmQ.ok) push('staircaseMine', '庇護內地下挖礦:' + nmQ.reason, ['stone_pickaxe','wooden_pickaxe']) }
       push('organizeInventory', '庇護內整理背包', [])
       return q.slice(0, 4)
@@ -1561,7 +1561,8 @@ async function runSkillInner (name, fn, verify) {
   // 成功驗證防誤判：死亡中斷、或瞬間完成且背包/位置毫無變化，不算成功
   if (gen !== taskGeneration) { verified = false; lastFailureReason = '任務中死亡中斷' }
   const moved = bot.entity.position.distanceTo(beforePos)
-  if (verified && Date.now() - t0 < 800 && moved < 0.5 && invStr() === beforeInv && !['nightShelter', 'craftChain', 'organizeInventory', 'scanSurroundings', 'equipArmor', 'discardJunk', 'chestStore', 'craftTorches', 'collectDrops', 'sealShelter', 'starterBase'].includes(name)) { // 審計2058:背包本來就整齊時瞬間完成是真成功
+  // audit2225:placeTorch從副手放置,invStr不含副手槽,成功插火把被誤判失敗,故豁免
+  if (verified && Date.now() - t0 < 800 && moved < 0.5 && invStr() === beforeInv && !['nightShelter', 'craftChain', 'organizeInventory', 'scanSurroundings', 'equipArmor', 'discardJunk', 'chestStore', 'craftTorches', 'collectDrops', 'sealShelter', 'starterBase', 'placeTorch'].includes(name)) { // 審計2058:背包本來就整齊時瞬間完成是真成功
     verified = false; lastFailureReason = '驗證誤判防護:瞬間完成但無狀態變化'
     log('[驗證誤判防護]', name, '改判失敗')
   }
@@ -5791,7 +5792,7 @@ const RAW_MEATS = { beef: 'cooked_beef', porkchop: 'cooked_porkchop', chicken: '
 async function cookFood () { // FOOD_CORE_V1 cook:全部生食種類逐批烹飪並取完整產出
   if (!countAny(RAW_FOOD_ITEMS)) return false
   if (!has('furnace') && countAny(['cobblestone','cobbled_deepslate']) >= 8) await ensureBasics()
-  if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) return false
+  if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) { const _cb = countAny(['cobblestone', 'cobbled_deepslate']); log('[烹飪前置] 無熔爐且圓石', _cb + '/8,先挖石補熔爐再烹,不計失敗 audit2225'); globalThis.__policyCancel = true; lastFailureReason = '缺熔爐前置:圓石' + _cb + '/8,先mineStone補熔爐'; return false }
   if (!chooseFuel(1)[0]) { log('[烹飪取消] 無可用燃料(保留木棍4/原木2)'); return false }
   const cookedBefore = countAny(COOKED_FOODS); const rawBefore = countAny(RAW_FOOD_ITEMS)
   setGoal('烹飪全部生食成熟食')
@@ -5905,7 +5906,7 @@ async function mineOre (oreNames, dropName, target) {
 async function smeltGeneric (inputName, outputName, maxCount = 8) {
   if (!has(inputName)) return false
   if (!has('furnace') && countAny(['cobblestone','cobbled_deepslate']) >= 8) await ensureBasics()
-  if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) return false
+  if (!has('furnace') && !findBlocks(['furnace'], 6, 4).length) { const _cb = countAny(['cobblestone', 'cobbled_deepslate']); log('[冶煉前置] 無熔爐且圓石', _cb + '/8,先挖石補熔爐再冶煉,不計失敗 audit2225'); globalThis.__policyCancel = true; lastFailureReason = '缺熔爐前置:圓石' + _cb + '/8,先mineStone補熔爐'; return false }
   const smeltBatch = Math.min(maxCount, count(inputName))
   const [fuelName, fuelCount] = chooseFuel(smeltBatch)
   if (!fuelName) return false
@@ -6116,13 +6117,27 @@ async function farmAutomationCheck () {
 // 以擊殺時間 vs 被擊殺時間估勝算:武器DPS/命中率、怪血量/傷害/攻擊間隔、甲盾減傷、食物回血、怪數。
 // 數值採 Normal 保守估計(Easy 實際更有利);苦力怕爆炸/終界使者傳送屬機制風險,不以DPS硬打。
 const MOB_STATS = { zombie:{hp:20,dmg:3,interval:1.0}, husk:{hp:20,dmg:3,interval:1.0}, drowned:{hp:20,dmg:3,interval:1.0}, zombie_villager:{hp:20,dmg:3,interval:1.0}, spider:{hp:16,dmg:2,interval:0.8}, cave_spider:{hp:12,dmg:2,interval:0.8}, skeleton:{hp:20,dmg:3,interval:1.6}, stray:{hp:20,dmg:3,interval:1.6}, creeper:{hp:20,dmg:20,interval:1.5}, enderman:{hp:40,dmg:7,interval:1.0}, witch:{hp:26,dmg:4,interval:1.5}, pillager:{hp:24,dmg:4,interval:1.6} }
+// NIGHT_FLEE_SURROUND_V1 (2026-12-15 使用者:晚上外面遊蕩/躲怪躲到死路被圍攻)
+// 圍攻是連續量:怪越近權重越大,方向越分散(向量抵消)圍攻分越高;同方向多怪可背對拉距,四面來怪不行。
+function surroundScore (hostiles = []) {
+  let pressure = 0; let vx = 0; let vz = 0; let close = 0
+  for (const h of hostiles || []) {
+    const d = Math.max(0.5, h.d ?? 12); const w = Math.exp(-d / 7)
+    pressure += w; if (d < 8) close++
+    const dx = h.dx ?? 0; const dz = h.dz ?? 0; const len = Math.hypot(dx, dz)
+    if (len > 0.1) { vx += dx / len * w; vz += dz / len * w }
+  }
+  const angular = pressure > 0 ? Math.max(0, Math.min(1, 1 - Math.hypot(vx, vz) / pressure)) : 0
+  return { pressure: +pressure.toFixed(2), close, angular: +angular.toFixed(2), score: +(pressure * (0.55 + 0.9 * angular)).toFixed(2) }
+}
 function combatWinChance (s, h) {
   const mob = MOB_STATS[h.name] || { hp: 20, dmg: 3, interval: 1 }
   const dps = (s.weaponDps || (s.weapon ? 5 : 1)) * 0.6 // audit2125校準:實測石劍4秒僅命中1下、殭屍約每秒打2.5,hp11.8勝算0.77迎戰→hp1.8;命中率折算0.6,滿血仍可試打、半血改拉距
   const ttk = mob.hp / Math.max(0.5, dps)
   const armorCut = Math.min(0.6, (s.armor || 0) * 0.12)
   const shieldCut = s.shield ? 0.45 : 0 // 冷卻期間舉盾擋下約半數近戰/箭
-  const incoming = (mob.dmg / mob.interval) * 0.9 * /* audit2125:近戰貼身幾乎每秒命中,0.75低估 */ (1 - armorCut) * (1 - shieldCut) * Math.max(1, (s.hostiles || []).length)
+  const _weightedMobs = Math.max(1, (s.hostiles || []).reduce((a, x) => a + Math.exp(-Math.max(0, (x.d ?? 3) - 2) / 7), 0)) // NIGHT_FLEE_SURROUND_V1 遠怪不全額計入,近怪+圍攻方向計入
+  const incoming = (mob.dmg / mob.interval) * 0.9 * (1 - armorCut) * (1 - shieldCut) * _weightedMobs * (1 + surroundScore(s.hostiles || []).angular * 0.35)
   const effectiveHp = s.hp + Math.min(8, (s.cooked || 0) * 2) // 有熟食可戰後/間隙回血
   const ttd = effectiveHp / Math.max(0.1, incoming)
   const ratio = ttd / Math.max(0.1, ttk)
@@ -6140,14 +6155,19 @@ function combatDecision (s) { // COMBAT_TRY_V2:有武器遇單隻怪主動接近
   if (!s.weapon) return { action: h.d < 10 ? (s.nightExposed ? 'digIn' : 'flee') : 'watch', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 無武器/工具不空手打,先做木劍/石劍' }
   if (Math.abs(h.dy || 0) >= 4 && h.d >= 6) return { action: 'watch', target: h.name, winChance: wc.chance, reason: '高低差隔離,怪下不來不追' }
   const ranged = ['skeleton', 'stray', 'pillager'].includes(h.name)
-  if (hs.length >= 3) return { action: 'flee', target: h.name, winChance: wc.chance, reason: '多怪先拉距逐隻打,勝算' + wc.chance }
+  const surround = surroundScore(hs) // NIGHT_FLEE_SURROUND_V1
+  if (surround.score >= 1.15) return { action: s.nightExposed && h.d < 6 ? 'digIn' : 'flee', target: h.name, winChance: wc.chance, surround, reason: '圍攻分' + surround.score + '(近怪' + surround.close + '方向分散' + surround.angular + ')不迎戰,先脫離包圍逐隻處理,勝算' + wc.chance }
   // audit1825死亡#75:木鎬當武器主動接近骷髏,勝算模型未含遠程接近暴露/地形跌水/低飽食,hp15.5跌水被溺屍殺全裝掉
   const realWeapon = /_(sword|axe)$/.test(s.weaponName || '')
   if (ranged && !realWeapon && !s.shield) return { action: h.d < 12 ? 'barrierFlee' : 'watch', target: h.name, winChance: wc.chance, reason: 'audit1825 遠程怪+只有工具(' + (s.weaponName || 'tool') + ')無盾不主動接近,掩體拉距先做劍盾' }
   if (wc.chance < 0.4) return { action: ranged ? 'barrierFlee' : 'flee', target: h.name, winChance: wc.chance, reason: 'audit1825 勝算' + wc.chance + '過低不試打,拉距補裝備食物' }
   if (h.d >= 10 || (ranged && h.d >= 8)) {
-    if (wc.chance < 0.55) return { action: 'watch', target: h.name, winChance: wc.chance, reason: 'audit1825 勝算' + wc.chance + '<0.55不主動接近' + h.name + ',觀察拉距' }
-    return { action: 'approachFight', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 有武器(' + (s.weaponName || 'tool') + ')主動接近單隻' + h.name + '試打,勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)', record: true }
+    // NIGHT_FLEE_SURROUND_V1 主動試打是連續效用,不是有武器就衝:勝算/孤立程度/夜間暴露/圍攻/血食一起算。
+    // 白天孤立單隻仍會試打學習;夜間刷怪地表+附近還有怪時效用自動低於觀察,不再為試打走進怪群。
+    const isolation = Math.exp(-surround.score * 1.6)
+    const approachUtility = wc.chance * 2.2 + isolation * 0.9 + Math.min(0.3, (s.hp - 10) * 0.03) - (s.nightExposed ? 0.55 : 0) - surround.score * 0.8
+    if (approachUtility < 1.35) return { action: 'watch', target: h.name, winChance: wc.chance, surround, reason: '接近效用' + approachUtility.toFixed(2) + '低於觀察(勝算' + wc.chance + '孤立' + isolation.toFixed(2) + '圍攻' + surround.score + (s.nightExposed ? '夜間暴露' : '') + ')不主動接近' + h.name }
+    return { action: 'approachFight', target: h.name, winChance: wc.chance, surround, reason: 'COMBAT_TRY_V2 接近效用' + approachUtility.toFixed(2) + '有武器(' + (s.weaponName || 'tool') + ')試打孤立' + h.name + ',勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)', record: true }
   }
   return { action: 'fight', target: h.name, winChance: wc.chance, reason: 'COMBAT_TRY_V2 勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)agent 試打學習', record: true }
 }
@@ -6168,7 +6188,7 @@ function combatSnapshot () {
     cooked: (() => { try { return foodReserve().carryCooked } catch { return 0 } })(),
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), nightTradeoff: nightTradeoff(), // NIGHT_TRADEOFF_V1:暴露是事實,是否庇護看權衡; audit0325白天敵對交戰鬥反射
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
-    hostiles: hostilesWithin(24).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y }))
+    hostiles: hostilesWithin(24).map(h => ({ name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z })), food: bot.food
   }
 }
 async function placeBarrierToward (h) {
@@ -6273,9 +6293,45 @@ async function fleeOrFight () {
   // 手動之字衝刺逃離(不依賴pathfinder,箭下最快拉開距離+橫移躲箭)
   const fleeStart = p.clone()
   // SURVIVAL_B_V1死亡#64:之字逃跑落點查水/落差,低血禁入水;前方2格水/深落差轉60度
-  const fleeBadAhead = (yaw) => { const fx = Math.floor(bot.entity.position.x - Math.sin(yaw) * 2); const fz = Math.floor(bot.entity.position.z - Math.cos(yaw) * 2); let ground = null; for (let gy = Math.floor(bot.entity.position.y) + 2; gy > bot.entity.position.y - 8; gy--) { const gb = bot.blockAt(new Vec3(fx, gy, fz)); if (gb && (gb.name === 'water' || gb.name === 'lava')) return gb.name; if (gb && gb.boundingBox === 'block' && !gb.name.endsWith('_leaves')) { ground = gy; break } } return (ground === null || ground < bot.entity.position.y - 3) ? 'drop' : null }
-  let fleeYaw = Math.atan2(-dx / len, -dz / len)
-  for (const da of [0, Math.PI / 3, -Math.PI / 3, Math.PI * 2 / 3, -Math.PI * 2 / 3]) { if (!fleeBadAhead(fleeYaw + da)) { if (da) log('[逃跑落點] 直向水/落差改向', Math.round(da * 180 / Math.PI), '度 hp=', bot.health.toFixed(1)); fleeYaw += da; break } }
+  // NIGHT_FLEE_SURROUND_V1 逃跑路線評分:16方向x前方3/6/9/12格取樣地面/水/落差/牆,
+  // 加終點與所有敵對距離、側向出口(死路偵測)、背離怪群向量。只背對最近怪會跑進死路被圍。
+  const fleeGroundAt = (x, z) => { for (let gy = Math.floor(bot.entity.position.y) + 2; gy > bot.entity.position.y - 9; gy--) { const gb = bot.blockAt(new Vec3(Math.floor(x), gy, Math.floor(z))); if (!gb) continue; if (gb.name === 'water' || gb.name === 'lava') return { hazard: gb.name, y: gy }; if (gb.boundingBox === 'block' && !gb.name.endsWith('_leaves')) return { y: gy } } return { hazard: 'drop', y: null } }
+  const fleeRoute = () => {
+    const p0 = bot.entity.position; const hsAll = hostilesWithin(28)
+    let best = null
+    for (let k = 0; k < 16; k++) {
+      const th = k * Math.PI / 8; const ux = Math.cos(th); const uz = Math.sin(th)
+      let open = 0; let hazardPenalty = 0; let wallPenalty = 0
+      for (const dist of [3, 6, 9, 12]) {
+        const g = fleeGroundAt(p0.x + ux * dist, p0.z + uz * dist)
+        if (g.hazard) hazardPenalty += g.hazard === 'lava' ? 6 : 2.5
+        else if (g.y > p0.y + 1.5) wallPenalty += 1.6 // 前方高牆=死路
+        else if (g.y < p0.y - 3.5) hazardPenalty += 2
+        else open++
+      }
+      // 側向出口:6格處左右各3格有地面=不是窄死巷
+      let exits = 0
+      for (const side of [-1, 1]) { const g = fleeGroundAt(p0.x + ux * 6 - uz * side * 3, p0.z + uz * 6 + ux * side * 3); if (!g.hazard && g.y <= p0.y + 1.5 && g.y >= p0.y - 3.5) exits++ }
+      const endX = p0.x + ux * 12; const endZ = p0.z + uz * 12
+      let minEndDist = 28; let awayScore = 0
+      for (const hh of hsAll) { const w = Math.exp(-hh.d / 9); minEndDist = Math.min(minEndDist, Math.hypot(endX - hh.e.position.x, endZ - hh.e.position.z)); awayScore += w * (ux * (p0.x - hh.e.position.x) / Math.max(1, hh.d) + uz * (p0.z - hh.e.position.z) / Math.max(1, hh.d)) }
+      const openness = open / 4
+      const score = openness * 4 + exits * 0.9 + Math.min(14, minEndDist) * 0.28 + awayScore * 1.6 - hazardPenalty - wallPenalty
+      if (!best || score > best.score) best = { yaw: Math.atan2(-ux, -uz), score: +score.toFixed(2), openness: +openness.toFixed(2), exits, minEndDist: +minEndDist.toFixed(1) }
+    }
+    return best
+  }
+  let _route = fleeRoute()
+  let fleeYaw = _route.yaw
+  const _surroundNow = surroundScore(snap.hostiles)
+  log('[逃跑路線] 評分', _route.score, '開闊', _route.openness, '側出口', _route.exits, '終點最近敵', _route.minEndDist, '圍攻分', _surroundNow.score, 'hp=', bot.health.toFixed(1), posStr())
+  // 路線普遍差+被圍:跑只會進死路,改墊高(近戰)/掩體封洞,連續比較而非硬門檻
+  if (_route.score < 2.2 && _surroundNow.score > 0.8) {
+    if (!['skeleton','stray','pillager','spider','cave_spider','creeper'].includes(h.name) && await pillarEscape(h)) return true
+    await placeBarrierToward(h)
+    if (await digInNow('逃跑路線差且被圍,封洞不進死路')) return true
+    log('[逃跑路線] 墊高/封洞未成,仍沿最佳路線脫離')
+  }
   try {
     await bot.look(fleeYaw, 0)
     bot.setControlState('sprint', true); bot.setControlState('forward', true)
@@ -6283,8 +6339,8 @@ async function fleeOrFight () {
     for (let i = 0; i < 20; i++) { // audit2125死亡82-84:固定6x450ms=2.7s就判成功,敵仍0.8-4.8格;改跑到敵>12格或上限9s
       const _nh = nearestHostile(24)
       if (!_nh || bot.entity.position.distanceTo(_nh.position) > 12) break
-      const _p2 = bot.entity.position; fleeYaw = Math.atan2(-(_p2.x - _nh.position.x), -(_p2.z - _nh.position.z)) // 每步重瞄遠離最近敵,不沿舊方向被跟上
-      if (fleeBadAhead(fleeYaw)) { fleeYaw += Math.PI / 3; if (i % 4 === 0) log('[逃跑落點] 前方水/落差轉向 hp=', bot.health.toFixed(1), posStr()) }
+      _route = fleeRoute(); fleeYaw = _route.yaw // NIGHT_FLEE_SURROUND_V1 每步重評16方向路線,不背對最近怪跑進死路
+      if (i % 4 === 0) log('[逃跑路線] 重評', _route.score, '開闊', _route.openness, '側出口', _route.exits, '終點最近敵', _route.minEndDist, posStr())
       await bot.look(fleeYaw, 0)
       if (_zigzag) { bot.setControlState(i % 2 ? 'left' : 'right', true); bot.setControlState(i % 2 ? 'right' : 'left', false) } else { bot.setControlState('left', false); bot.setControlState('right', false) }
       if (bot.entity.onGround && i % 2 === 0) { bot.setControlState('jump', true); await sleep(120); bot.setControlState('jump', false) }
@@ -6366,7 +6422,7 @@ function nightTradeoffDecision (s = {}) {
   const hazardContinue = (0.01 + spawnIntensity * 0.055 + hostilePressure * 0.45) * vulnerability * enclosedFactor * waterFactor
   const pContinue = clamp(1 - Math.exp(-hazardContinue * horizonMin), 0.005, 0.97)
   const shelterSetupExposure = s.enclosed ? 0.03 : clamp(0.25 + hostilePressure * 0.55 + Math.min(0.35, (s.shelterDist || 0) / 160) - Math.min(0.18, (s.blocks || 0) * 0.006), 0.08, 0.85)
-  const pShelter = clamp(1 - Math.exp(-(0.003 + hazardContinue * shelterSetupExposure) * horizonMin), 0.002, 0.9)
+  const pShelter = clamp(1 - Math.exp(-(0.003 + hazardContinue * shelterSetupExposure) * Math.min(horizonMin, 1.5)), 0.002, 0.9) // NIGHT_FLEE_SURROUND_V1 封洞暴露只有設置那1-2分鐘,封好後風險低;舊版用整個horizon使庇護死亡機率接近續推進,效用永遠輸
   const bedDist = s.bedDist == null ? 999 : s.bedDist
   const sleepTravel = s.bedItem ? 0.18 : clamp(bedDist / 90, 0.1, 1.4)
   const pSleep = s.bedReachable ? clamp(1 - Math.exp(-(0.006 + hazardContinue * sleepTravel) * Math.min(horizonMin, 4)), 0.003, 0.9) : 1
@@ -6381,16 +6437,21 @@ function nightTradeoffDecision (s = {}) {
   const opportunity = clamp(s.opportunityScore || 0, 0, 14)
   const need = clamp((s.missingPick ? 7 : 0) + (s.missingStonePick ? 4 : 0) + (s.missingSword ? 3 : 0) + (s.missingFurnace ? 2.5 : 0) +
     Math.max(0, 6 - cooked) * 1.15 + (s.ironDone ? 0 : 4.5) + (s.baseDone ? 0 : 2.5) + (s.chestKnown ? 0 : 1.5) + Math.max(0, 8 - (s.torches || 0)) * 0.22, 0, 24)
-  const progressGain = +((2.5 + need + opportunity) * horizonMin / 10 * (s.enclosed ? 0.55 : 1)).toFixed(2) // 已封閉時外出推進要付脫困/暴露成本,地下工作收益另計shelterGain
+  // NIGHT_FLEE_SURROUND_V1 推進收益要乘實際做得成的比例:怪壓/刷怪/無武器甲食時夜間地表多半在逃跑遊蕩,
+  // 缺料need再高也兌現不了。舊版空背包need+機會灌爆progressGain,死亡成本低就整夜外面遊蕩。
+  const progressEffectiveness = clamp(1 - hostilePressure * 0.62 - spawnIntensity * (0.34 - Math.min(0.2, (s.weaponDps || 1) * 0.028) - armor * 0.03 - (s.shield ? 0.05 : 0)) - Math.max(0, 10 - hp) * 0.02 - Math.max(0, 8 - food) * 0.015, 0.08, 1)
+  const progressGain = +((2.5 + need + opportunity) * horizonMin / 10 * (s.enclosed ? 0.55 : 1) * progressEffectiveness).toFixed(2)
   const shelterWork = clamp((s.enclosed ? 3 : 0) + (s.hasPick ? 3.5 : 0) + (s.rawFood > 0 ? 2.5 : 0) + (s.rawIron > 0 ? 3 : 0) +
     (s.farmNear ? 2 : 0) + (s.chestNear ? 1.5 : 0) + Math.min(2, (s.torches || 0) * 0.2), 0, 14)
-  const shelterGain = +(shelterWork * horizonMin / 10).toFixed(2)
+  const shelterBaseline = spawnIntensity * (3.2 + hostilePressure * 5 + vulnerability * 1.6) + Math.min(3, minsToDawn * 0.35) // NIGHT_FLEE_SURROUND_V1 庇護本身價值:避開刷怪夜+等天亮,無鎬無生食時shelterWork=0不代表庇護沒價值
+  const shelterGain = +((shelterWork + shelterBaseline) * horizonMin / 10).toFixed(2)
   const sleepGain = s.bedReachable ? +(2 + Math.min(9, minsToDawn * 0.85) + (s.hasRespawn ? 0 : 2.5)).toFixed(2) : -999
   const shelterSetupCost = s.enclosed ? 0.3 : clamp(1.2 + Math.min(4, (s.shelterDist || 0) / 28) + Math.max(0, 12 - (s.blocks || 0)) * 0.12, 0.5, 7)
   const switchingCost = clamp(s.switchingCost ?? 0.7, 0, 3)
+  const inertia = 1.4 // NIGHT_FLEE_SURROUND_V1 選擇遲滯:效用接近時不每2秒翻轉continue/shelter目標亂跳;怪壓大時效用差自然蓋過
   const utilities = {
-    continue: +(progressGain - pContinue * netDeathLoss - injuryCost + (s.enclosed ? 0 : switchingCost)).toFixed(2),
-    shelter: +(shelterGain - pShelter * netDeathLoss - shelterSetupCost + (s.enclosed ? switchingCost : 0)).toFixed(2),
+    continue: +(progressGain - pContinue * netDeathLoss - injuryCost + (s.enclosed ? 0 : switchingCost) + (s.previousChoice === 'continue' ? inertia : 0)).toFixed(2),
+    shelter: +(shelterGain - pShelter * netDeathLoss - shelterSetupCost + (s.enclosed ? switchingCost : 0) + (s.previousChoice === 'shelter' ? inertia : 0)).toFixed(2),
     sleep: s.bedReachable ? +(sleepGain - pSleep * netDeathLoss - sleepTravel * 1.5).toFixed(2) : -999
   }
   const choice = Object.entries(utilities).sort((a, b) => b[1] - a[1])[0][0]
@@ -6443,7 +6504,7 @@ function nightTradeoffSnapshot (risk) {
     hasPick: inv().some(i => i.name.endsWith('_pickaxe')), ironDone: ironGearDone(),
     baseDone: !!(memory.starterBase && memory.starterBase.done), chestKnown: has('chest') || !!memory.chest,
     farmNear: !!(memory.farm && p.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 32), chestNear: chestDist <= 24,
-    deathCostScore: dc.score, deathCost: dc }
+    deathCostScore: dc.score, deathCost: dc, previousChoice: globalThis.__lastNightTradeoffChoice || null }
 }
 function nightTradeoff (risk) {
   const now = Date.now()
@@ -7684,7 +7745,11 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
 const CROPS = { wheat: { seed: 'wheat_seeds', mature: 7 }, carrots: { seed: 'carrot', mature: 7 }, potatoes: { seed: 'potato', mature: 7 }, beetroots: { seed: 'beetroot_seeds', mature: 3 } }
 async function farmCycle () { // FOOD_CORE_V1 farmCycle
   setGoal('農場收割重種留種子')
-  // NO_THRESHOLD:農場夜耕門刪除
+  // audit2225:刷怪夜+農場遠(>24)不離庇護遠征,死亡#89根因;農場近或tier3夜行能力才夜耕,白天照常前往
+  if (memory.farm && isNight() && nightRisk().surfaceSpawn && nightCapability().tier < 3) {
+    const _fd = bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z))
+    if (_fd > 24) { log('[農場夜間延後] 農場', Math.round(_fd), '格外,刷怪夜先庇護內工作,天亮再收割,不計失敗 audit2225'); globalThis.__policyCancel = true; lastFailureReason = '夜間農場遠距' + Math.round(_fd) + '格延後天亮'; return false }
+  }
   if (memory.farm) {
     const f = new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)
     if (bot.entity.position.distanceTo(f) > 24) await gotoNear(f, 3, 30000)
