@@ -23,7 +23,7 @@ assert.ok(m, 'combatDecision extract');
 const _wc = bot.match(/const MOB_STATS = \{[^\n]*\}\nfunction combatWinChance \(s, h\) \{[\s\S]*?\n\}/);
 const combatDecision = eval('(() => { ' + (_wc ? _wc[0] : '') + ' return (' + m[0].replace('function combatDecision', 'function') + '); })()');
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: false, nightTier: 0, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
-assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'digIn');
+assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'barrierFlee');
 assert.ok(bot.includes('nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })()'), 'snapshot nightExposed = spawn-risk only, not daytime hostileClose (audit0325)');
 
 // 4. every while(true) body yields (await) within first 12 lines

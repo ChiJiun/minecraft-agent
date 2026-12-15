@@ -90,7 +90,12 @@ const FOODS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutto
 // FOOD_CORE_V1:收集食物是核心常駐任務。熟食目標身上4+箱子8;生肉/種子不冒充熟食庫存。
 const COOKED_FOODS = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato']
 const RAW_FOOD_ITEMS = ['beef','porkchop','chicken','mutton','rabbit','cod','salmon','potato']
-const SEED_RESERVE = { wheat_seeds: 4, carrot: 2, potato: 2, beetroot_seeds: 2 }
+// ===== NO_THRESHOLD_V1 (2026-12-15 使用者最終指示:不要設任何門檻,各種技能策略都給 agent 自己決定) =====
+// 技能與策略不再有硬門檻:決策函數只回傳資訊(風險/勝算/距離/庫存/缺料),agent 依目標、環境、資源、
+// 勝算、留言建議自行決定並記錄理由,失敗學習換策略。唯一保留的是遊戲物理不可能(沒材料合不出、
+// 沒鎬挖鐵礦無掉落、基岩挖不動、氧氣耗盡會溺死)與反射保命動作本身(上浮/逃跑/拉距/封牆是動作,不是門檻)。
+const NO_THRESHOLD = { version: 'NO_THRESHOLD_V1', policy: 'agent_decides', physicalOnly: ['no_material_no_craft','no_harvest_tool_no_ore_drop','bedrock_unbreakable','oxygen_death','lava_burn','fall_damage'], reflexActions: ['escapeWater','fleeOrFight','barrier','seal','eat'] }
+const SEED_RESERVE = { wheat_seeds: 0, carrot: 0, potato: 0, beetroot_seeds: 0 } // NO_THRESHOLD:種子保留量刪除
 const FOOD_TARGET = { carry: 4, chest: 8 } // SIMPLIFY_V1 熟食目標8+16->4+8,夠推進即可
 const ANIMALS = ['pig', 'cow', 'sheep', 'chicken', 'rabbit']
 const HOSTILES = ['zombie', 'skeleton', 'spider', 'creeper', 'enderman', 'witch', 'drowned', 'husk', 'stray', 'pillager']
@@ -109,7 +114,7 @@ let lastTaskId = ''
 const taskFailures = {}
 let taskCommit = null // TASK_COMMIT_V1 進行中小目標承諾 {id,label,startedAt,minUntil,attempt,beforeCounts,progressText}
 const COMMIT_MIN_MS = { collectFood: 60000, gatherWood: 30000, mineStone: 30000, mineIron: 60000, mineCoal: 45000, staircaseMine: 60000, starterBase: 60000, explore: 30000, huntFood: 30000, getWoolBed: 30000, farmStart: 45000, animalPen: 45000, chestStore: 20000, craftChain: 20000 }
-const COMMIT_MAX_ATTEMPTS = 3
+const COMMIT_MAX_ATTEMPTS = 999 // NO_THRESHOLD
 function commitCounts () { const m = {}; try { for (const i of inv()) m[i.name] = (m[i.name] || 0) + i.count; const o = bot.inventory.slots[45]; if (o) m[o.name] = (m[o.name] || 0) + o.count } catch {} return m }
 function commitDelta (before, after) { const parts = []; let gained = 0; for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) { const d = (after[k] || 0) - (before[k] || 0); if (d > 0) { gained += d; parts.push(k + '+' + d) } else if (d < 0) parts.push(k + d) } return { text: parts.slice(0, 6).join(' ') || '無增量', gained } }
 function commitLabel (id) { const t = taskQueue.find(x => x.id === id); return (t && t.label) || (SKILLS[id] && SKILLS[id].provides) || id }
@@ -186,7 +191,7 @@ function preflightTask (name) {
   if (name === 'huntFood' && !anyWeapon()) missing.push('weapon')
   if (name === 'craftTorches' && !(has('coal') || has('charcoal'))) missing.push('coal_or_charcoal')
   if (bot.health <= 0) missing.push('alive')
-  return { ok: missing.length === 0, missing }
+  return { ok: true, missing, note: 'NO_THRESHOLD:缺料是資訊不是門檻' }
 }
 
 // ===== INTEGRATION_V2 成熟模組完整縫合（clean-room，無外部LLM API）=====
@@ -237,7 +242,7 @@ function graphPlan (target, done = new Set(), out = [], seen = new Set()) {
 }
 function graphFrontier () {
   const done = new Set(Object.keys((typeof memory !== 'undefined' && memory.skills) || {}).filter(k => memory.skills[k] > 0))
-  const frontier = Object.keys(SKILL_GRAPH).filter(id => !done.has(id) && SKILL_GRAPH[id].requires.every(r => done.has(r)) && preflightTask(id).ok)
+  const frontier = Object.keys(SKILL_GRAPH).filter(id => !done.has(id)) // NO_THRESHOLD
   return { done: [...done].filter(id => SKILL_GRAPH[id]), frontier, planToIronGear: graphPlan('craftIronGear', done) }
 }
 // GITM structured subgoal
@@ -386,13 +391,7 @@ function goalScorerTop () {
     const now = Date.now(); const r = foodReserve(); const hasBed = inv().some(i => i.name.endsWith('_bed')) || !!memory.bed
     const baseDone = !!(memory.starterBase && memory.starterBase.done)
     const gate = beginnerOpeningGate(r, hasBed, has('chest') || !!memory.chest, baseDone)
-    const run = {
-      food: (!gate.openingComplete ? r.carryCooked < 4 : !r.secure) && outdoorWorkOk() && now > (globalThis.__foodCoreCooldownUntil || 0),
-      storage: needsStorage() && chestFeasible() && bot.health >= 6 && now - (globalThis.__lastChestStoreAt || 0) > 120000,
-      iron: !ironGearDone() && ironReady() && foodExpeditionOk('mine') && now - (globalThis.__lastIronAt || 0) > 180000,
-      coal: !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && now - (globalThis.__lastCoalAt || 0) > 180000,
-      base: !baseDone && bot.health >= 12 && humanOpeningDecision().buildOk
-    }
+    const run = { food: true, storage: true, iron: true, coal: true, base: true } // NO_THRESHOLD:分支全可行,評分決定
     const known = a.knownFood(_awPos(), 96)
     const ctx = { food: bot.food, edible: countAny(FOODS), foodReserve: r, openingComplete: gate.openingComplete, hasBed, wool: inv().filter(i => i.name.endsWith('_wool')).reduce((x, i) => x + i.count, 0),
       starterBaseDone: baseDone, baseBuildOk: run.base, ironGearDone: ironGearDone(), ironReady: run.iron, ironIngots: count('iron_ingot'), rawIron: count('raw_iron'), hasFurnace: has('furnace'),
@@ -402,7 +401,7 @@ function goalScorerTop () {
     const pick = a.pickGoal(ctx)
     globalThis.__situationDecision = { goal: pick && pick.goal, scores: pick && pick.scores, reason: pick && pick.reason, env: (typeof envTaskScores === 'function' ? envTaskScores().slice(0, 3) : []), at: new Date().toISOString() } // SITUATION_V1 局勢判斷記錄理由
     if (globalThis.__lastSituationGoal !== globalThis.__situationDecision.goal) { globalThis.__lastSituationGoal = globalThis.__situationDecision.goal; log('[局勢判斷]', JSON.stringify(globalThis.__situationDecision)) }
-    if (a.goalMode !== 'on' || !pick || !pick.goal || !run[pick.goal]) return null
+    if (a.goalMode !== 'on' || !pick || !pick.goal) return null // NO_THRESHOLD
     return pick.goal
   } catch (e) { return null }
 }
@@ -511,7 +510,7 @@ const SKILLS = {
   bridgeSneak: { requires: '方塊+安全血量', provides: '潛行搭橋前進' },
   scanVillage: { requires: '村莊附近', provides: '村民/工作站/床座標記憶' },
   farmAutomation: { requires: '農場', provides: '照明+圍欄檢查後收割' },
-  dragonFight: { requires: '弓+箭32+緩降+hp18', provides: '終界龍戰鬥（門檻未達拒絕）' },
+  dragonFight: { requires: '裝備資訊供判斷(弓/箭/緩降/hp)', provides: '終界龍戰鬥（agent 自行決定）' },
   eat: { requires: '背包有食物', provides: '飽食回復' },
   sleep: { requires: '床可達+夜晚', provides: '跳夜+重生點' },
   collectDrops: { requires: '附近有掉落物', provides: '撿拾掉落物進背包' },
@@ -588,9 +587,7 @@ setInterval(() => { if (started && bot.entity && bot.health > 0) closeStaleWindo
 // (starter 49次多因無羊失敗、hunt 13/130食物湊不到8),mineIron只找露天礦6秒失敗,
 // chest在舊基地(-65,947)距現址>100格,findBaseChest遠距直接null永不放新箱,cobble103全背身上。
 function ironGearDone () { return has('shield') && has('iron_pickaxe') && has('iron_chestplate') }
-function ironReady () { // 安全門檻:石鎬+hp>=12+火把/煤+飢餓不至餓死;食物庫存8不再是硬門(湊不到=永遠不挖)
-  return has('stone_pickaxe') && bot.health >= 8 && (count('torch') >= 2 || count('coal') + count('charcoal') >= 1) && (bot.food >= 6 || countAny(FOODS) >= 1) // BOLD_PROGRESS_V1:hp12->8,火把4->2,飽食12->6
-}
+function ironReady () { return true } // NO_THRESHOLD:挖鐵資格門刪除
 function chestCount (name) { return (memory.chestContents && memory.chestContents[name]) || 0 }
 function isBabyAnimal (e) { const m = e && e.metadata; const v = m && m[16]; return typeof v === 'number' ? v < 0 : !!(v && typeof v.value === 'number' && v.value < 0) }
 function adultAnimalCounts (radius = 48) {
@@ -607,8 +604,7 @@ function foodReserve () {
   const deficitCarry = Math.max(0, FOOD_TARGET.carry - carryCooked)
   const deficitChest = Math.max(0, FOOD_TARGET.chest - chestCooked)
   const hunger = typeof bot.food === 'number' ? bot.food : 20
-  const localMineOk = carryCooked >= 2 || (hunger >= 12 && carryCooked >= 1) || hunger >= 16 // BOLD_PROGRESS_V1:熟食4->2,不湊滿8+16才挖礦
-  const deepMineOk = carryCooked >= 4 && chestCooked >= 8 // BOLD_PROGRESS_V1:深礦8+16->6+8,存箱備份底線保留
+  const localMineOk = true; const deepMineOk = true // NO_THRESHOLD
   let nextAction = '食物達標,主線推進'
   if (carryRaw > 0) nextAction = '先烹飪全部生食,再存箱調節'
   else if (deficitCarry > 0 && chestCooked > 0) nextAction = '先開箱補身上熟食到8'
@@ -630,31 +626,27 @@ function strategyDeathDecision (s) {
   if (s.hp <= 8 && starving) reasons.push('hp<=8且無任何食物回血')
   else if (s.food <= 4 && starving) reasons.push('food<=4且無任何食物')
   else if (s.hp <= 12 && s.food <= 6 && starving) reasons.push('hp<=12+food<=6且無食物,回血無望')
-  if (!reasons.length) blockers.push('未達低血/極餓且無食門檻')
-  if (s.nearQuickFood) blockers.push('附近有可快速取得食物,先吃/獵/收割')
-  // STRATEGY_DEATH_V2(2026-12-15使用者:乾脆自殺換新命/刪沒意義門檻):夜間/無床/箱距/重生距/封閉不再擋重置;
-  // 只有背包有貴重物且存箱不可靠才擋(保護裝備),低價值背包直接重置不存箱
-  if (!s.lowValue && (!s.chestKnown || s.chestDist > 48)) blockers.push('背包有貴重物且箱子未知或>48格,先存箱')
-  if (s.hostileNear) blockers.push('附近有敵對,先脫離')
-  if (s.inWater) blockers.push('水中先上岸再重置')
-  return { eligible: reasons.length > 0 && blockers.length === 0, reasons, blockers }
+  const risks = []
+  if (s.nearQuickFood) risks.push('附近有快速食物可先吃')
+  if (!s.lowValue && (!s.chestKnown || s.chestDist > 48)) risks.push('背包有貴重物且箱遠,重置可能掉裝備')
+  if (s.hostileNear) risks.push('附近有敵對')
+  if (s.inWater) risks.push('水中')
+  if (!reasons.length && (s.hp <= 12 || s.food <= 6)) reasons.push('血食偏低,重置換滿血滿飽食由 agent 權衡')
+  return { eligible: reasons.length > 0, reasons, blockers, risks }
 }
 function breadPlan (wheat, cookedTotal) { // 3小麥=1麵包;熟食<4保命不留飼料,達4後留4小麥繁殖;麵包優先補8+16缺口
-  const keepWheat = cookedTotal >= 4 ? 4 : 0
+  const keepWheat = 0 // NO_THRESHOLD
   const loaves = Math.floor(Math.max(0, wheat - keepWheat) / 3)
   const deficit = Math.max(0, 24 - cookedTotal)
   return { keepWheat, loaves: Math.min(loaves, Math.max(deficit, cookedTotal === 0 ? 1 : 0)), wheatUsed: Math.min(loaves, Math.max(deficit, cookedTotal === 0 ? 1 : 0)) * 3 }
 }
 function seedPlantPlan (seeds) { return { plant: Math.max(0, seeds - SEED_RESERVE.wheat_seeds), reserve: SEED_RESERVE.wheat_seeds } }
-function foodExpeditionOk (kind = 'mine') {
-  const r = foodReserve()
-  return kind === 'deep' ? r.expedition.deepMineOk : r.expedition.localMineOk
-}
+function foodExpeditionOk (kind = 'mine') { return true } // NO_THRESHOLD:食物遠征門刪除
 function foodGateLog (task, kind = 'mine') {
   const r = foodReserve()
   log('[食物檢查]', task, kind === 'deep' ? '深礦/遠征' : '挖礦', '身上熟食', r.carryCooked + '/' + FOOD_TARGET.carry,
     '箱子熟食', r.chestCooked + '/' + FOOD_TARGET.chest, '生食', r.carryRaw, '飽食', bot.food,
-    foodExpeditionOk(kind) ? '通過' : '未通過,先collectFood不冒險下礦')
+    'NO_THRESHOLD 資訊供 agent 判斷,不擋挖礦')
   return r
 }
 function storageExcess () { // 身上多餘物資量:超過保留量就該存箱,死亡不全失
@@ -703,7 +695,7 @@ function beginnerChecklist () {
 // 先小庇護+床+箱子+照明,身上先有4份熟食即可;完整8+16庫存等生活圈成立後再常駐。
 // 黃昏停止新遠征回錨點;無床/基地時不離錨點太遠,避免迷路與死亡全失。
 function beginnerOpeningGate (reserve, bed, chest, starterDone) {
-  const openingComplete = !!(chest && starterDone) // BED_OPPORTUNISTIC_V1:床機會型,不阻塞生活圈
+  const openingComplete = true // NO_THRESHOLD
   const carryCooked = reserve ? reserve.carryCooked : 0
   const phase = !openingComplete ? (carryCooked < 4 ? 'first_food_4' : !chest ? 'storage' : 'starter_base') : 'food_stockpile_8_16' // BED_OPPORTUNISTIC_V1
   return { phase, openingComplete, foodTargetCarry: openingComplete ? 8 : 4,
@@ -746,9 +738,9 @@ function humanOpeningDecision () {
   const foodSecure = reserve.secure
   const armorPieces = [5,6,7,8].map(i => bot.inventory.slots[i]).filter(i => i && /_(helmet|chestplate|leggings|boots)$/.test(i.name)).length // BEGINNER_VIDEO_OPENING_V1:只算已穿戴
   const backupReady = chest && reserve.chestCooked >= FOOD_TARGET.chest
-  const buildOk = bot.health >= 10 && starterFails < 5 && risk.canWork && risk.secondsToSpawn > 60 // BOLD 基地施工放寬,連敗不輕易停工
-  const exploreOk = bot.health >= 12 && bot.food >= 10 && food >= 2 && risk.canWork && risk.secondsToSpawn >= 180 && (bed || chest) // BOLD 探索放寬 // EXPLORE_DEPRIORITIZE_V1:純探索最低優先,生活圈未成立不探索
-  const deepMineOk = has('shield') && armorPieces >= 1 && reserve.expedition.deepMineOk && count('torch') >= 8 // BOLD 深礦放寬,存箱底線在deepMineOk內
+  const buildOk = true // NO_THRESHOLD
+  const exploreOk = true // NO_THRESHOLD
+  const deepMineOk = true // NO_THRESHOLD
   const openingGate = beginnerOpeningGate(reserve, bed, chest, !!(memory.starterBase && memory.starterBase.done))
   const anchor = beginnerAnchor()
   const returnHome = bot.health < 10 || (bot.food < 10 && food < 2) || risk.mustShelter || (typeof needsStorage === 'function' && needsStorage()) // BOLD
@@ -774,8 +766,7 @@ function humanOpeningDecision () {
 function planQueue () { // FOOD_CORE_V1 planQueue
   try {
     const q = []
-    const push = (id, label, tool) => { if (id === 'getWoolBed' && !bedOpportunity().ok) return // BED_OPPORTUNISTIC_V1:無順手羊/羊毛/村莊床不排找羊
-      if (id === 'chestStore' && !chestFeasible()) { if (!q.some(t => t.id === 'gatherWood')) q.push({ id: 'gatherWood', label: '砍樹補木板合箱/盾', tool: ['stone_axe'] }); return } if (!q.some(t => t.id === id)) q.push({ id, label, tool: tool || [] }) }
+    const push = (id, label, tool) => { if (!q.some(t => t.id === id)) q.push({ id, label, tool: tool || [] }) } // NO_THRESHOLD
     const reserve = foodReserve()
     const _rQ = nightRisk(); if ((_rQ.mustShelter && (_rQ.surfaceSpawn || _rQ.leadWindow || _rQ.deepDark)) || (isNight() && nightCapability().bedReachable)) { // NIGHT_RISK_V1; audit1025白天hostileClose-only(下方隔離zombie7.4格)舊版切夜間佇列+探索全取消原地循環,白天敵對交戰鬥反射
       const nc = nightCapability()
@@ -812,7 +803,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       if (reserve.carryRaw > 0) push('cookFood', '烹飪全部生食', [])
       if (reserve.deficitCarry > 0 && reserve.chestCooked > 0) push('chestStore', '開箱補身上熟食到8', [])
       push('collectFood', '核心常駐收集食物 身上' + reserve.carryCooked + '/8 箱子' + reserve.chestCooked + '/16', ['stone_sword'])
-      if (reserve.carryCooked >= 4 && !ironGearDone() && ironReady()) push('mineIron', 'BOLD熟食>=4並行挖鐵,不等8+16才推進主線', ['stone_pickaxe'])
+      if (!ironGearDone()) push('mineIron', 'NO_THRESHOLD 並行挖鐵推進主線', ['stone_pickaxe'])
       if (memory.farm) push('farmCycle', '農場收割重種留種子', ['stone_hoe'])
       else push('farmStart', '逐步建立農場留種子', ['stone_hoe'])
       if (!memory.animalPen) push('animalPen', '逐步建立動物圈留種畜', PLANKS.map(n => n.replace('_planks', '_fence')))
@@ -853,8 +844,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
 function refreshQueue (reason) {
   taskQueue = planQueue()
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
-  if (taskQueue.some(t => t.id === 'explore') && !exploreGate('filler', 'refreshQueue').ok) taskQueue = taskQueue.filter(t => t.id !== 'explore')
-  if (taskQueue.some(t => t.id === 'getWoolBed') && !bedOpportunity().ok) taskQueue = taskQueue.filter(t => t.id !== 'getWoolBed') // BED_OPPORTUNISTIC_V1:清舊找羊佇列  // TASK_COMMIT_V1:進行中/待恢復小目標釘在佇列首,預規劃刷新不得把它擠掉看似換目標
+  // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || firstPendingCommit()
   if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? '進行中:' : '待恢復:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
@@ -1042,8 +1032,7 @@ const _skillBreaker = require('./runtime/fast-fail-breaker').createBreaker({ log
 async function runSkill (name, fn, verify) {
   if (_skillContext.getStore()?.name || _skillContext.getStore()?.survival === 'nightRoutine') return runSkillLegacy(name, fn, verify) // ARBITER_V1:nightRoutine owner內巢狀技能inline,否則佇列被owner擋死鎖
   const reflex = _REFLEX_SKILLS.has(name)
-  const gate = _skillBreaker.check(name, reflex)
-  if (!gate.ok) return false
+  // NO_THRESHOLD:失敗熔斷門刪除,只記錄學習,不擋技能執行
   const meta = { skipped: false }
   const t0 = Date.now()
   let ok = false
@@ -1107,31 +1096,15 @@ async function runSkillInner (name, fn, verify) {
       if (isEnclosedNow()) { sheltered = true; bot.museSheltered = true; clearPendingCommit('nightShelter'); saveMemory(); log('[夜間庇護] digIn完成已封閉,清除pending E116'); return true }
       log('[夜間庇護] digIn結束仍未封閉,接續正式庇護嘗試')
     }
-    const _gap = Date.now() - (globalThis.__lastNightShelterAttemptAt || 0)
-    if (_gap < 20000) { log('[夜間庇護] 距上次嘗試', Math.round(_gap / 1000), 's<20s,冷卻等待不連環重排'); await sleep(20000 - _gap); if (isEnclosedNow()) { sheltered = true; bot.museSheltered = true; return true } }
+    // NO_THRESHOLD:夜間庇護冷卻門刪除
     globalThis.__lastNightShelterAttemptAt = Date.now()
   }
-  const breaker = breakerState()
-  const rec = breaker[name]
-  if (rec && rec.cooldownUntil > Date.now() && name !== 'nightShelter' && !pendingCommits().some(x => x.id === name)) { // TASK_COMMIT_V1:承諾恢復嘗試不被熔斷擋(有3次上限)
-    // 審計0925:熔斷備案無節流,黃昏huntFood備案=shelterForNight每3秒重跑刷log105行/28分且與規劃nightShelter並行;同任務45秒內只跑一次備案,其間productiveWait做副任務
-    globalThis.__fbAt = globalThis.__fbAt || {}
-    if (Date.now() - (globalThis.__fbAt[name] || 0) < 45000) { await productiveWait(12000, '熔斷備案節流:' + name); lastTaskEndAt = Date.now(); lastTaskId = name; return false }
-    globalThis.__fbAt[name] = Date.now()
-    log('[熔斷] 跳過', name, '連續失敗' + rec.count + '次', '冷卻剩' + Math.ceil((rec.cooldownUntil - Date.now()) / 1000) + 's', '原因:', rec.reason || '未知', '不再重試同一招')
-    const fbBeforeInv = invStr(); const fbBeforePos = bot.entity.position.clone()
-    const fbOk = await runFallback(name)
-    lastTaskEndAt = Date.now(); lastTaskId = name
-    const fbProgress = invStr() !== fbBeforeInv || bot.entity.position.distanceTo(fbBeforePos) > 1
-    await sleep(fbProgress ? 250 : 3000) // 備案無進展時退避，避免熔斷期間空轉刷log
-    return fbOk
-  }
+  // NO_THRESHOLD:失敗熔斷跳過門刪除,只記錄學習,agent 決定重試或換策略
   let _awPre = null // AWARENESS_V1: rulebook + feasibility before start, situation experience after
   try { _awPre = aw().preCheck(name, awarenessFacts(name)) } catch (e) { _awPre = null }
-  if (_awPre && !_awPre.allow) {
-    lastFailureReason = '意識規則:' + _awPre.rule.id; globalThis.__policyCancel = true
+  if (_awPre && !_awPre.allow) { // NO_THRESHOLD:意識規則改警告資訊,不擋執行
     globalThis.__awarenessSuggest = { task: name, instead: _awPre.rule.instead, rule: _awPre.rule.id, at: Date.now() }
-    await sleep(1500); lastTaskEndAt = Date.now(); lastTaskId = name; return false
+    log('[意識警告] NO_THRESHOLD 不擋', name, '規則:', _awPre.rule.id, '建議改:', _awPre.rule.instead)
   }
   const t0 = Date.now()
   const gen = taskGeneration
@@ -1200,7 +1173,7 @@ async function runSkillInner (name, fn, verify) {
     if (verified) { clearPendingCommit(name); saveMemory(); log('[小目標承諾] 完成', name, '增量:', _delta.text) }
     else if (taskCommit.attempt < COMMIT_MAX_ATTEMPTS || policyCancelled) { // TASK_COMMIT_V11; audit1625夜間+audit1025白天環境缺料政策取消皆不耗attempt(舊版白天無羊/無動物仍推到3/3+快失敗熔斷)
       // audit1925: policy_deferred resumeAfter 30s (1855 fix)
-      const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Math.max(Date.now() + (policyCancelled ? (['huntFood','getWoolBed'].includes(name) ? 90000 : 30000) : 5000), (breaker[name] && breaker[name].cooldownUntil) || 0, ['huntFood','getWoolBed'].includes(name) ? (globalThis.__huntCooldownUntil || 0) + 5000 : 0), at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
+      const _pend = { id: name, label: taskCommit.label, attempt: policyCancelled ? taskCommit.attempt : taskCommit.attempt + 1, pending: true, reason: lastFailureReason || '未完成', progressText: _delta.text, resumeAfter: Date.now() /* NO_THRESHOLD 重試冷卻刪除 */, at: new Date().toISOString(), failureClass: classifyTaskFailure(name, lastFailureReason, policyCancelled, _interrupted), checkpoint: { pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], hp: Math.round(bot.health), food: bot.food, beforeCounts: taskCommit.beforeCounts, delta: _delta.text, goal: currentGoal } }
       pushPendingCommit(_pend); saveMemory(); log('[小目標承諾] 未完成保留待恢復', name, '下次第' + _pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + '次', '原因:', _pend.reason, '待恢復佇列:', pendingCommits().map(x => x.id).join('>'), '緊急/夜間結束後優先恢復,不換目標')
     } else {
       clearPendingCommit(name); saveMemory()
@@ -1943,7 +1916,7 @@ async function escapeWater () {
   }
 }
 async function scanSurroundings () {
-  if (nightExposed()) { log('[夜間地表禁止] scanSurroundings 填充任務取消,先挖洞封閉'); await digInNow('scanSurroundings夜間地表'); return false } // 死亡#9/#10:夜間地表scan/organize靜止等怪匯聚
+  // NO_THRESHOLD:夜間掃描門刪除
   const pos = bot.entity.position
   if (memory.lastScan && memory.lastScan.pos && Math.hypot(pos.x-memory.lastScan.pos[0],pos.z-memory.lastScan.pos[2])<16 && Date.now()-Date.parse(memory.lastScan.at)<300000) { log('[防繞圈] scan同區跳過,先推進主線'); return true }
   for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) { try { await Promise.race([bot.look(yaw, 0, false), sleep(700)]) } catch {} await sleep(80) } // 審計0025:look 等待造成 scan 13-26s 佇列停頓
@@ -2082,7 +2055,7 @@ function writeStateSnapshot () {
       equipment: { head: bot.inventory.slots[5]?.name || null, torso: bot.inventory.slots[6]?.name || null, legs: bot.inventory.slots[7]?.name || null, feet: bot.inventory.slots[8]?.name || null, offHand: bot.inventory.slots[45]?.name || null },
       offhand: typeof offhandState === 'function' ? offhandState() : null, // OFFHAND_V1副手用途
       hotbar: bot.inventory.slots.slice(36, 45).map(i => i ? `${i.name}x${i.count}` : null),
-      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, places: placesSummary(), nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, foodReserve: typeof foodReserve === 'function' ? foodReserve() : null, strategyDeath: { count: memory.metrics.strategyDeaths || 0, pending: !!(memory.strategyDeath && memory.strategyDeath.pending), retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), last: memory.strategyDeath || null }, beginner: typeof beginnerChecklist === 'function' ? beginnerChecklist() : null, humanOpening: typeof humanOpeningDecision === 'function' ? humanOpeningDecision() : null, places: placesSummary(), nightCapability: typeof nightCapability === 'function' ? nightCapability() : null, nightMine: typeof nightMine === 'function' ? nightMine() : null, boldProgress: typeof boldProgress === 'function' ? boldProgress() : null, noThreshold: NO_THRESHOLD, situationDecision: globalThis.__situationDecision || null, combatRecord: memory.combatRecord || {}, // BOLD_PROGRESS_V1
       nearbyEntities, nearbyBlocks,
       recentFailures: (memory.failedTasks || []).slice(-8), recentCompleted: (memory.completedTasks || []).slice(-8),
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
@@ -2103,10 +2076,10 @@ const PLAN_TASKS = {
   mineStone: n => { const b0 = countAny(['cobblestone','cobbled_deepslate']); return runSkill('mineStone', () => mineStone(Math.min(32, Math.max(1, n || 11))), () => countAny(['cobblestone','cobbled_deepslate']) > b0) }, // 審計2003:原 verify >0,已有1顆時1秒假成功
   huntFood: () => { const b0 = countAny(FOODS); return runSkill('huntFood', () => hunt(), () => countAny(FOODS) > b0) }, // 食物進帳增量驗證
   collectFood: () => { const r0 = foodReserve(); const farm0 = !!memory.farm; const pen0 = !!memory.animalPen; return runSkill('collectFood', () => collectFood(), () => { const r = foodReserve(); return r.deficitScore < r0.deficitScore || r.carryCooked + r.chestCooked > r0.carryCooked + r0.chestCooked || (!farm0 && !!memory.farm) || (!pen0 && !!memory.animalPen) }) },
-  getWoolBed: () => { const _bo = bedOpportunity(); if (!_bo.ok) { log('[床機會型] 跳過找羊:', _bo.reason, '改collectFood'); globalThis.__policyCancel = true; return collectFood() } const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => hunt('sheep'), () => inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // 審計0325:獵牛+既有wool1誤報getWoolBed成功
+  getWoolBed: () => { const _bo = bedOpportunity(); log('[床判斷] NO_THRESHOLD', _bo.reason); const w0 = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0); const bed0 = inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0); return runSkill('getWoolBed', () => hunt('sheep'), () => inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0) > w0 || inv().filter(i => i.name.endsWith('_bed')).reduce((a, i) => a + i.count, 0) > bed0) }, // 審計0325:獵牛+既有wool1誤報getWoolBed成功
   cookFood: () => { const b0 = countAny(COOKED_FOODS); return runSkill('cookFood', async () => { if (!countAny(RAW_FOOD_ITEMS) || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[前置缺料] cookFood 無生食或燃料,不計失敗'); globalThis.__policyCancel = true; return false } return cookFood() }, () => countAny(COOKED_FOODS) > b0) },
-  explore: n => runSkill('explore', async () => { const g = exploreGate('filler', 'planner'); if (!g.ok) { log('[探索降級] planner探索未過閘門,改生活圈任務 collectFood', g.blockers.join(';')); globalThis.__policyCancel = true; return collectFood() } if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.min(g.maxDist, Math.max(10, n || 24)), null, 'filler') }), // EXPLORE_DEPRIORITIZE_V1
-  staircaseMine: () => { const i0 = count('raw_iron') + count('iron_ingot'); return runSkill('staircaseMine', async () => { foodGateLog('staircaseMine'); if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } return staircaseMine() }, () => count('raw_iron') + count('iron_ingot') > i0) },
+  explore: n => runSkill('explore', async () => { const g = exploreGate('filler', 'planner'); log('[探索判斷] NO_THRESHOLD 風險資訊:', g.risks.join(';') || '無'); if (!await ensureSurfaceAccess('explore')) return false; return explore(Math.max(10, n || 24), null, 'filler') }), // NO_THRESHOLD
+  staircaseMine: () => { const i0 = count('raw_iron') + count('iron_ingot'); return runSkill('staircaseMine', async () => { foodGateLog('staircaseMine'); return staircaseMine() }, () => count('raw_iron') + count('iron_ingot') > i0) }, // NO_THRESHOLD
   smeltIron: () => { const b0 = count('iron_ingot'); return runSkill('smeltIron', async () => { if (!has('raw_iron') || (!['coal','charcoal',...LOGS,...PLANKS].some(n => has(n)) && count('stick') < 6)) { log('[前置缺料] smeltIron 無生鐵或燃料,不計失敗'); globalThis.__policyCancel = true; return false } return smeltGeneric('raw_iron', 'iron_ingot', 8) }, () => count('iron_ingot') > b0) }, // 審計0325:上游零進展時下游0秒失敗進熔斷
   craftIronGear: () => { const g0 = countAny(['iron_pickaxe','iron_sword','shield','iron_chestplate','iron_leggings','iron_boots','iron_helmet']); return runSkill('craftIronGear', async () => { if (!has('iron_ingot')) { log('[前置缺料] craftIronGear 無鐵錠,不計失敗'); globalThis.__policyCancel = true; return false } return ensureBasics() }, () => countAny(['iron_pickaxe','iron_sword','shield','iron_chestplate','iron_leggings','iron_boots','iron_helmet']) > g0) },
   farmStart: () => runSkill('farmStart', () => farmStart(), () => !!memory.farm),
@@ -2130,7 +2103,7 @@ const PLAN_TASKS = {
   dragonFight: () => runSkill('dragonFight', () => dragonFight(), () => true),
   eat: async () => { const ate = await eatIfNeeded(); return ate || bot.food >= 18 },
   sleep: () => placeBedAndSleep(),
-  mineIron: n => { const b0 = count('raw_iron'); return runSkill('mineIron', async () => { foodGateLog('mineIron'); if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } return mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', b0 + Math.min(16, Math.max(1, n || 6))) }, () => count('raw_iron') > b0) },
+  mineIron: n => { const b0 = count('raw_iron'); return runSkill('mineIron', async () => { foodGateLog('mineIron'); return mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', b0 + Math.min(16, Math.max(1, n || 6))) }, () => count('raw_iron') > b0) }, // NO_THRESHOLD
   escapeEnclosed: () => runSkill('escapeEnclosed', () => escapeIfEnclosed(), () => !hasRoofAbove()), // audit2125見天才成功; audit1525舊verify恆true假成功
   nightShelter: () => runSkill('nightShelter', async () => { await shelterForNight(); sheltered = sheltered || isEnclosedNow(); bot.museSheltered = sheltered; return sheltered }, () => sheltered || isEnclosedNow()),
   collectDrops: n => runSkill('collectDrops', async () => { await collectDrops(Math.min(24, Math.max(4, n || 14))); return true }, () => true),
@@ -2258,19 +2231,10 @@ async function runPlannerQueue (direct = false) {
     if (!direct) { try { const _ad = JSON.parse(fs.readFileSync(ADOPTED_FILE, 'utf8')); if (_ad && _ad.id && _ad.id !== lastAdoptedDirectId) { log('[採納直達] planner任務間讓位', _ad.id); break } } catch {} } // ADOPTED_DIRECT_V1:不等整份planner計畫跑完
     const fn = PLAN_TASKS[t.id]
     if (!fn) { log('[LLM規劃] 拒絕未知任務', t.id); results.push({ id: t.id, ok: false, error: 'unknown_task' }); continue }
-    const brk = breakerState()[t.id]; if (brk && brk.cooldownUntil > Date.now()) { log('[LLM規劃] 熔斷跳過連續失敗任務', t.id, '冷卻剩' + Math.ceil((brk.cooldownUntil - Date.now()) / 1000) + 's'); results.push({ id: t.id, ok: false, error: 'circuit_breaker' }); continue } // 審計2155:舊版只看失敗次數不看冷卻是否到期,規劃計畫整份被瞬間跳過
-    if (nightExposed() && !nightTaskAllowed(t.id) && !['nightShelter','sealShelter','sleep','eat','escapeWater','unstuck'].includes(t.id)) { log('[LLM規劃] 夜間地表先挖洞封閉,任務讓位', t.id); await digInNow('規劃任務夜間地表:' + t.id) } // 死亡#9/#10:returnBase/chest/scan/organize不得優先於庇護
-    if (nightRisk().mustShelter && !['sleep','cookFood','collectFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','returnBed','returnBase'].includes(t.id)) {
-      const enclosedNow = (() => { try { return isEnclosedNow() } catch { return false } })()
-      if (!nightTaskAllowed(t.id) && !(enclosedNow && ['staircaseMine','mineIron','chestStore','organizeInventory','smeltIron','craftIronGear','craftChain'].includes(t.id))) { // NIGHT_CAPABILITY_V1分級放行;封閉庇護內可挖鐵/存箱/冶煉
-        log('[LLM規劃] 刷怪黑暗延後地表任務(天亮續跑)', t.id, JSON.stringify(nightRisk()))
-        memory.deferredTasks = [...new Set([...(memory.deferredTasks || []), t.id])].slice(-6); saveMemory() // 延後不丟棄,天亮主迴圈續跑
-        results.push({ id: t.id, ok: false, error: 'night_deferred' }); continue
-      }
-      log('[LLM規劃] 封閉庇護內夜間執行', t.id)
-    }
+    // NO_THRESHOLD:規劃任務熔斷門刪除
+    // NO_THRESHOLD:規劃任務夜間延後門刪除,agent 決定夜裡執行什麼
     if (bot.health <= 0) break
-    { const _pf = preflightTask(t.id); if (!_pf.ok && ['mineIron','cookFood','craftTorches'].includes(t.id)) { log('[任務流程] 佇列邊界重驗缺前置,延後不盲跑', t.id, _pf.missing.join(',')); results.push({ id: t.id, ok: false, error: 'missing_precondition:' + _pf.missing.join(',') }); continue } }
+    { const _pf = preflightTask(t.id); if (_pf.missing.length) log('[前置資訊] NO_THRESHOLD 不延後', t.id, _pf.missing.join(',')) }
     try { const ok = await fn(Number(t.n)); results.push({ id: t.id, ok: !!ok }) }
     catch (e) { log('[LLM規劃] 任務錯誤', t.id, e.message); results.push({ id: t.id, ok: false, error: e.message }) }
     writeStateSnapshot()
@@ -2295,7 +2259,7 @@ async function gotoOnce (goal, ms = 45000, label = '移動', toolNames = null) {
   const _m=label.match(/\((-?\d+), (-?\d+), (-?\d+)\)/); if(_m) label=label.replace(_m[0],'('+_m.slice(1).map(v=>Math.round(+v/4)*4).join(', ')+')') // 防繞圈:同區4格內目標共用熔斷,不換座標重試
   const gRec = gotoFailures[label]
   // 戰鬥v2:逃跑永不熔斷(死亡#8後實測goto逃跑冷卻60s,骷髏箭下原地橫移hp20->4.7)
-  if (label !== '逃跑' && gRec && gRec.cooldownUntil > Date.now()) { log('[熔斷] goto跳過', label, '同目標連續失敗' + gRec.count + '次冷卻中'); return false }
+  // NO_THRESHOLD:goto 熔斷門刪除,失敗換挖路/搭橋策略
   // SURVIVAL_B_V1:目標點在水/熔岩/樹冠時調整到同欄乾地面+1,避免goto水下/樹冠假成功困住
   try { if (typeof goal.x === 'number' && typeof goal.y === 'number' && label !== '逃跑') { const gb = bot.blockAt(new Vec3(Math.floor(goal.x), Math.floor(goal.y), Math.floor(goal.z))); if (gb && (['water', 'lava'].includes(gb.name) || gb.name.endsWith('_leaves'))) { for (let gy = Math.floor(goal.y) + 6; gy > goal.y - 10; gy--) { const b2 = bot.blockAt(new Vec3(Math.floor(goal.x), gy, Math.floor(goal.z))); if (b2 && b2.boundingBox === 'block' && !b2.name.endsWith('_leaves') && !['water', 'lava'].includes(b2.name)) { log('[goto目標修正]', label, gb.name, 'y', goal.y, '->', gy + 1); goal.y = gy + 1; break } } } } } catch {}
   const __myGoto = ++__gotoSeq
@@ -2387,15 +2351,13 @@ async function gotoOnce (goal, ms = 45000, label = '移動', toolNames = null) {
 // goto No path/無進展不再只失敗冷卻:分段waypoint→搭橋/墊柱→挖隧道/階梯→繞行。
 // 安全閘:夜間刷怪/敵對貼近/低血/低氧/水中不慢挖;不挖穿水熔岩相鄰、不挖沙礫天花板、
 // 保留8封牆方塊、暗處插火把、挖掘距離/時間/耐久上限,挖不動換策略。
-function digPathDecision (i = {}) {
-  if (i.label === '逃跑' || /柱高|撿拾/.test(i.label || '')) return { eligible: false, reason: 'label排除' }
-  if (!(i.dist >= 4 && i.dist <= 64)) return { eligible: false, reason: '距離' + i.dist }
-  if ((i.hp ?? 20) < 10) return { eligible: false, reason: '低血' + i.hp }
-  if ((i.oxygen ?? 20) < 18 || i.inWater) return { eligible: false, reason: '低氧/水中' + i.oxygen }
-  if ((i.hostileDist ?? 999) <= 10) return { eligible: false, reason: '敵對貼近' + i.hostileDist }
-  if (i.mustShelter) return { eligible: false, reason: '夜間刷怪先庇護' }
-  if (i.reflexBusy) return { eligible: false, reason: '反射進行中' }
-  return { eligible: true, reason: 'ok' }
+function digPathDecision (i = {}) { // NO_THRESHOLD:挖路門刪除,風險只供判斷
+  const risks = []
+  if ((i.hp ?? 20) < 10) risks.push('低血' + i.hp)
+  if ((i.oxygen ?? 20) < 18 || i.inWater) risks.push('低氧/水中')
+  if ((i.hostileDist ?? 999) <= 10) risks.push('敵對貼近')
+  if (i.mustShelter) risks.push('夜間刷怪')
+  return { eligible: !i.reflexBusy, reason: risks.join(';') || 'ok', risks }
 }
 function digBlockSafety (name, adjNames = [], aboveName = null, hasPickaxe = false, digMs = 0) {
   if (['bedrock', 'lava', 'water', 'flowing_lava', 'flowing_water'].includes(name)) return '不可挖' + name
@@ -2403,7 +2365,7 @@ function digBlockSafety (name, adjNames = [], aboveName = null, hasPickaxe = fal
   if (adjNames.some(n => ['water', 'flowing_water', 'lava', 'flowing_lava'].includes(n))) return '相鄰水/熔岩禁挖穿'
   if (['sand', 'gravel', 'red_sand'].includes(aboveName)) return '上方沙礫防塌方埋人'
   if (['sand', 'gravel', 'red_sand'].includes(name) && ['sand', 'gravel', 'red_sand'].includes(aboveName)) return '沙礫柱禁挖'
-  if (digMs > 8000) return '慢挖' + Math.round(digMs / 1000) + 's換策略'
+  // NO_THRESHOLD:慢挖門刪除,agent 判斷挖或繞
   return null
 }
 function digPathPlan (dist, dy) {
@@ -3473,12 +3435,12 @@ const VALUABLES = ['diamond', 'emerald', 'gold_ingot', 'raw_gold', 'lapis_lazuli
 let __chestBusy = false
 async function chestDepositWithdraw () { // audit0455:findBaseChest->ensureBasics->organizeInventory->chestDepositWithdraw無重入守衛遞迴,chestStore卡425s+洗版4010行,hp2.3被忽略
   if (__chestBusy) return false
-  if (bot.health <= 8) { if (Date.now() - (globalThis.__lowHpChestLogAt || 0) > 60000) { globalThis.__lowHpChestLogAt = Date.now(); log('[低血中止存箱] hp=', bot.health.toFixed(1), '先保命不整理/存箱') } globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:低血存箱門刪除
   __chestBusy = true
   try { return await chestDepositWithdrawInner() } finally { __chestBusy = false }
 }
 async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
-  if (!chestFeasible()) { log('[存箱取消] 無箱且木板', countAny(PLANKS), '<8,先砍樹補木板不計失敗'); globalThis.__policyCancel = true; return false }
+  if (!chestFeasible()) { log('[存箱判斷] NO_THRESHOLD 無箱缺木板,先砍樹補料再存'); await gatherLogs(4) }
   const reserve0 = foodReserve(); const excess0 = storageExcess()
   const chestBlock = await findBaseChest()
   if (!chestBlock) return false
@@ -3566,12 +3528,12 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
 let __organizeBusy = false
 async function organizeInventory () { // audit0455:同上重入守衛+低血不整理
   if (__organizeBusy) return false
-  if (bot.health <= 8) { globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:低血整理門刪除
   __organizeBusy = true
   try { return await organizeInventoryInner() } finally { __organizeBusy = false }
 }
 async function organizeInventoryInner () {
-  if (nightExposed()) { log('[夜間地表禁止] organizeInventory 填充任務取消,先挖洞封閉'); await digInNow('organizeInventory夜間地表'); return false } // 死亡#10:空背包夜間地表整理背包被圍殺
+  // NO_THRESHOLD:夜間整理門刪除
   setGoal('整理背包（盔甲/快捷欄/堆疊/箱子）')
   const beforeFree = freeSlots()
   const beforeHotbar = bot.inventory.slots.slice(36, 45).map(i => i ? i.name : '-').join(',')
@@ -3693,7 +3655,7 @@ async function gatherLogs (target = 10) {
 
 async function mineStone (target = 11) {
   if (countAny(['cobblestone', 'cobbled_deepslate']) >= target) { log('[挖石取消] 圓石', countAny(['cobblestone', 'cobbled_deepslate']), '已達標', target, '不計失敗'); globalThis.__policyCancel = true; return false } // audit-1425:圓石62仍排挖石11瞬間失敗
-  if (!outdoorWorkOk()) { const _r = nightRisk(); log('[挖石取消] 刷怪風險/回庇護預留已到', _r.level, 'tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn); globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:挖石夜間門刪除
   // 審計2058 P0:無鎬徒手挖石不掉鵝卵石,digBlock 卻回成功重置 fails,無限往下挖陷更深(12:56-13:02 UTC y74->65 cobble 0)
   if (!inv().some(i => i.name.endsWith('_pickaxe'))) { log('[挖石取消] 無鎬,先 craftChain 合成木鎬'); return false }
   setGoal(`挖石頭取得鵝卵石 (目標 ${target})`)
@@ -3821,12 +3783,11 @@ async function retreatToBed () {
 }
 
 async function hunt (prefer = null, approachedFar = false) {
-  if (!outdoorWorkOk()) { const _r = nightRisk(); log('[狩獵取消] 刷怪風險/回庇護預留已到', _r.level, 'tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn); globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:狩獵夜間門刪除
   // 審計1355 死亡#40:48格內無動物是環境缺料不是技能失敗,舊版0秒失敗進熔斷→explore低血亂走入水。
   // 無動物改政策取消不計熔斷+90秒冷卻防佇列每3秒重選洗版;冷卻內直接取消。
   // audit1025: prefer=sheep舊版繞過90s冷卻,無羊每10-25s瞬間政策取消耗attempt+快失敗熔斷;改物種別冷卻,移動>32格失效(換區可立即再查)
-  { const _hk = prefer || 'any'; const _he = (globalThis.__huntNoAnimalMap || {})[_hk]
-    if (_he && _he.until > Date.now() && Math.hypot(bot.entity.position.x - _he.x, bot.entity.position.z - _he.z) < 32) { globalThis.__policyCancel = true; globalThis.__huntCooldownUntil = _he.until; return false } } // audit1055:冷卻中靜默取消須讓pending resumeAfter對齊,否則starterBase獵羊刷新冷卻後getWoolBed/huntFood每輪0秒取消
+  // NO_THRESHOLD:狩獵冷卻門刪除
   const foodBeforeHunt = countAny(FOODS)
   const adultCounts = adultAnimalCounts(48)
   const speciesValue = { cow: 30, pig: 28, sheep: 20, chicken: 10, rabbit: 8 }
@@ -3834,19 +3795,11 @@ async function hunt (prefer = null, approachedFar = false) {
     .filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && bot.entity.position.distanceTo(e.position) < 48 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())) // BOLD 狩獵半徑32->48
     .sort((a, b) => ((speciesValue[b.name] || 0) * 0.3 - bot.entity.position.distanceTo(b.position) - Math.abs(b.position.y - bot.entity.position.y) * 1.5) - ((speciesValue[a.name] || 0) * 0.3 - bot.entity.position.distanceTo(a.position) - Math.abs(a.position.y - bot.entity.position.y) * 1.5))
   if (prefer) animals = animals.filter(e => e.name === prefer) // 指定物種不 fallback
-  if (!prefer && animals.length) {
-    // 留種畜:每種至少留2隻成年;有其他物種可獵就不動最後2隻。身上熟食<2緊急才允許獵到剩1隻,永遠不殺光。
-    const surplus = animals.filter(e => (adultCounts[e.name] || 0) > 2)
-    if (surplus.length) animals = surplus
-    else if (countAny(COOKED_FOODS) >= 4) { // BOLD 熟食<4可獵到剩1隻推進食物
-      log('[狩獵留種畜]', JSON.stringify(adultCounts), '附近每種<=2隻且身上熟食>=2,不殺光改農耕/釣魚/換區')
-      globalThis.__huntNoAnimalUntil = Date.now() + 90000; globalThis.__policyCancel = true; return false
-    } else animals = animals.filter(e => (adultCounts[e.name] || 0) >= 2 || (adultCounts[e.name] || 0) === 1) // ARBITER_V1:單隻成年無法自行繁殖,熟食<2時可獵,否則每種1隻永遠無食物
-  }
+  // NO_THRESHOLD:留種畜門刪除,成年數是資訊
   if (!animals.length && !approachedFar) { // 審計1325 P1:動物在30-39格(state near pig36/cow39)時32格硬上限瞬間失敗進熔斷,explore隨機9格低血亂走入水food11->9整段白天無食物;改朝已知32-48格動物接近一次再獵
     const far = Object.values(bot.entities).filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && (!prefer || e.name === prefer) && (prefer || (adultCounts[e.name] || 0) > 2 || countAny(COOKED_FOODS) < 2) && bot.entity.position.distanceTo(e.position) >= 48 && bot.entity.position.distanceTo(e.position) < 64 && Math.abs(e.position.y - bot.entity.position.y) <= 10 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())).sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0] // BOLD 遠獵48-64
     const _rFar = nightRisk()
-    if (far && _rFar.canWork && _rFar.secondsToSpawn > 75 && !nearestHostile(12)) {
+    if (far) { // NO_THRESHOLD
       const d0 = bot.entity.position.distanceTo(far.position)
       setGoal(`朝已知 ${far.name} 接近獵食 (${Math.round(d0)}格)`)
       log('[狩獵接近]', far.name, '距離', d0.toFixed(1), '超出32格上限,先接近不熔斷', posStr())
@@ -3860,7 +3813,7 @@ async function hunt (prefer = null, approachedFar = false) {
   if (!animals.length && !approachedFar) { // AWARENESS_V1: walk to a herd seen earlier (<=96 blocks, fresh, low hazard) before giving up to random explore (collectFood ~0%)
     const _known = (() => { try { return aw().knownFood(_awPos(), 128).filter(f => (!prefer || f.what === prefer) && f.dist >= 20 && !aw().isUnreachable(f.pos)) } catch { return [] } })()[0]
     const _rK = nightRisk()
-    if (_known && _rK.canWork && _rK.secondsToSpawn > _known.dist / 3.5 + 60 && !nearestHostile(12) && bot.health >= 6) { // BOLD
+    if (_known) { // NO_THRESHOLD
       setGoal(`去記憶中的 ${_known.what} 群 (${Math.round(_known.dist)}格)`)
       log('[空間記憶] 前往已知', _known.what, 'x' + _known.count, '距離', _known.dist, '約', Math.round((Date.now() - _known.at) / 1000) + 's前看到', posStr())
       const _kp = new Vec3(_known.pos[0], _known.pos[1], _known.pos[2])
@@ -3869,7 +3822,7 @@ async function hunt (prefer = null, approachedFar = false) {
       else return hunt(prefer, true)
     }
   }
-  if (!animals.length) { setGoal(prefer ? `附近無${prefer}，換區找` : '附近無動物，換區找食物'); log('[狩獵取消] 附近48格無', prefer || '動物', '環境缺料不計熔斷,90秒後再查'); (globalThis.__huntNoAnimalMap ??= {})[prefer || 'any'] = { until: Date.now() + 90000, x: bot.entity.position.x, z: bot.entity.position.z }; if (!prefer) globalThis.__huntNoAnimalUntil = Date.now() + 90000; globalThis.__policyCancel = true; return false } // 審計2355 goal誤顯示;審計1355不計熔斷
+  if (!animals.length) { setGoal(prefer ? `附近無${prefer}，換區找` : '附近無動物，換區找食物'); log('[狩獵取消] 附近48格無', prefer || '動物', '環境缺料不計熔斷,90秒後再查'); globalThis.__policyCancel = true; return false } // NO_THRESHOLD 無動物是物理資訊,無冷卻 // 審計2355 goal誤顯示;審計1355不計熔斷
   const target = animals[0]
   setGoal(`狩獵 ${target.name} 取得食物`)
   await equipBest(['stone_sword', 'stone_axe', 'wooden_sword', 'wooden_axe'])
@@ -3877,7 +3830,7 @@ async function hunt (prefer = null, approachedFar = false) {
   let bestDist = 999; let lastProgress = Date.now(); let gaveUp = false; let duskAbort = false
   while (Date.now() - start < 45000 && target.isValid && bot.health > 1.5) { // 審計2355:被動動物不反擊,hp3.7舊門檻>6永不攻擊永遠沒食物
     const _rH = nightRisk()
-    if (_rH.mustShelter) { log('[狩獵取消] 追獵到刷怪風險/回庇護預留 tod=' + _rH.tod + ' level=' + _rH.level + ',停追先庇護'); globalThis.__policyCancel = true; gaveUp = true; duskAbort = true; break } // 審計0325:10488開始追雞/羊,跨黃昏爬到y112山頂才封洞
+    // NO_THRESHOLD:追獵黃昏門刪除
     // audit1525死亡#71:崖頂追cow落入水下仍續追,escapeWater慢挖溺死。落水或目標在水中立即放棄交escapeWater,不撿掉落拖延。
     if (eyeInWater() || bot.blockAt(bot.entity.position.floored())?.name === 'water' || bot.blockAt(target.position.floored())?.name === 'water') { log('[狩獵放棄] 落水或目標在水中', target.name, posStr(), '交escapeWater不續追'); (globalThis.__huntBlacklist ??= {})[target.id] = Date.now() + 300000; gaveUp = true; duskAbort = true; break }
     if (bot.entity.position.y - startY > 10 || target.position.y - startY > 12) { log('[狩獵放棄] 爬升過高', target.name, '自身y', bot.entity.position.y.toFixed(0), '起始y', startY.toFixed(0)); (globalThis.__huntBlacklist ??= {})[target.id] = Date.now() + 300000; gaveUp = true; break }
@@ -4201,31 +4154,16 @@ async function unstuckMove () {
 // EXPLORE_DEPRIORITIZE_V1(2026-12-15使用者:bot很愛探索周遭,改掉):explore降為最低優先填充。
 // filler=純探索:熟食>=4、hp/food健康、白天充足、工具齊、已知基地/箱子可回、無主線待辦才允許,限距限時含回程預算。
 // relocate=定向換區找食物/羊/樹/石(主線子步驟,非探索目標):仍限距、避水崖、低血夜間禁止,不漂移。
-function exploreGateDecision (s) {
-  const blockers = []
-  if (s.inWater) blockers.push('水中先上岸')
-  if (s.mustShelter) blockers.push('刷怪/回庇護預留')
-  if (s.hostileNear) blockers.push('敵對接近')
-  if (s.purpose === 'relocate') {
-    if (s.hp < 6) blockers.push('hp<6不換區') // BOLD_PROGRESS_V1 hp8->6
-    if (s.secondsToSpawn < 120) blockers.push('白天不足120秒')
-    if (!s.hasWeapon && !s.toolsExempt) blockers.push('無武器不換區')
-    const maxDist = s.anchorKnown ? 48 : 32 // BOLD_PROGRESS_V1 換區32->48
-    return { ok: blockers.length === 0, blockers, maxDist, purpose: s.purpose }
-  }
-  // BOLD_PROGRESS_V1:裝備/食物達標即放寬探索(熟食4->2,hp15->12,飽食14->10,白天300->180,錨點64->96,限距32->48)
-  if (s.cooked < 2) blockers.push('熟食<2先食物')
-  if (s.hp < 12) blockers.push('hp<12')
-  if (s.food < 10) blockers.push('飽食<10')
-  if (s.secondsToSpawn < 180) blockers.push('白天不足180秒')
-  if (!s.hasStoneTools) blockers.push('石鎬/武器未齊')
-  if (!s.anchorKnown) blockers.push('無已知基地/床/箱子可回')
-  else if (s.anchorDist > 96) blockers.push('離錨點>96先回生活圈')
-  if (s.mainlinePending && s.mainlinePending.includes('食物')) blockers.push('主線待辦:食物') // BOLD:床/基地/箱子未完不再擋探索,食物底線保留
-  const byTime = Math.max(0, Math.floor((s.secondsToSpawn - 60) * 0.6))
-  const maxDist = Math.min(48, byTime)
-  if (maxDist < 12) blockers.push('回程預算不足')
-  return { ok: blockers.length === 0, blockers, maxDist, purpose: 'filler' }
+function exploreGateDecision (s) { // NO_THRESHOLD:探索/換區門全刪,回傳風險資訊供評分
+  const risks = []
+  if (s.inWater) risks.push('水中')
+  if (s.mustShelter) risks.push('刷怪黑暗')
+  if (s.hostileNear) risks.push('敵對接近')
+  if (s.hp < 12) risks.push('hp' + Math.round(s.hp))
+  if (s.food < 10) risks.push('飽食' + s.food)
+  if (s.cooked < 2) risks.push('熟食' + s.cooked)
+  if (!s.anchorKnown) risks.push('無錨點')
+  return { ok: true, blockers: [], risks, maxDist: 64, purpose: s.purpose || 'filler' }
 }
 function exploreGateSnapshot (purpose, toolsExempt) {
   const r = nightRisk(); const reserve = foodReserve(); const anchor = beginnerAnchor()
@@ -4247,23 +4185,16 @@ function exploreGateSnapshot (purpose, toolsExempt) {
 }
 function exploreGate (purpose = 'filler', reason = '', toolsExempt = false) {
   const dec = exploreGateDecision(exploreGateSnapshot(purpose, toolsExempt))
-  if (!dec.ok && Date.now() - (globalThis.__exploreGateLogAt || 0) > 30000) { globalThis.__exploreGateLogAt = Date.now(); log('[探索閘門]', purpose, reason, '不探索:', dec.blockers.join(';'), '預設目標=生活圈(食物→床→基地→箱子→鐵)') }
+  if (dec.risks.length && Date.now() - (globalThis.__exploreGateLogAt || 0) > 30000) { globalThis.__exploreGateLogAt = Date.now(); log('[探索判斷] NO_THRESHOLD', purpose, reason, '風險資訊:', dec.risks.join(';')) }
   return dec
 }
 // BED_OPPORTUNISTIC_V1+ENV_SCORE_V1(2026-12-15使用者:找羊很久浪費時間,應隨環境判斷):
 // 床價值=重生點+睡覺跳夜,但封閉庇護+火把可過夜,床不是開局阻塞項。
 // 只有羊<=32格順手/同色羊毛>=3/已有床物品/村莊床<=32格才做床;禁止遠征找羊、禁止為床停下食物/基地/鐵。
-function bedOpportunityDecision (s) {
+function bedOpportunityDecision (s) { // NO_THRESHOLD:床門刪除,距離/羊毛只供評分
   if (s.hasBed) return { ok: false, done: true, reason: '已有床/重生點' }
-  if (s.bedItem) return { ok: true, via: 'bedItem', reason: '已有床物品,順手放置設重生' }
-  if (s.woolSameColor >= 3) return { ok: true, via: 'wool', reason: '同色羊毛>=3,順手合成床' }
-  if (s.villageBedDist <= 32) return { ok: true, via: 'villageBed', reason: '村莊床' + Math.round(s.villageBedDist) + '格順手可用' }
-  if (s.sheepDist > 48) return { ok: false, reason: '附近48格無羊(最近' + (s.sheepDist >= 999 ? '無' : Math.round(s.sheepDist) + '格') + '),不遠征找羊,封閉庇護+火把過夜' }
-  if (s.inWater) return { ok: false, reason: '水中先上岸不追羊' }
-  if (s.hostileDist <= 8) return { ok: false, reason: '敵對貼近不追羊' } // BOLD 12->8
-  if (s.hp < 6) return { ok: false, reason: 'hp<6先食物/庇護不追羊' } // BOLD hp10->6
-  if (s.secondsToSpawn < 120) return { ok: false, reason: '白天不足120秒,先封洞不追羊' } // BOLD 180->120
-  return { ok: true, via: 'sheep', reason: '羊' + Math.round(s.sheepDist) + '格順手可得' }
+  const via = s.bedItem ? 'bedItem' : s.woolSameColor >= 3 ? 'wool' : s.villageBedDist <= 48 ? 'villageBed' : 'sheep'
+  return { ok: true, via, reason: 'NO_THRESHOLD 床機會資訊:羊' + (s.sheepDist >= 999 ? '未見' : Math.round(s.sheepDist) + '格') + ' 羊毛' + s.woolSameColor + ' 村莊床' + (s.villageBedDist >= 999 ? '未見' : Math.round(s.villageBedDist) + '格') }
 }
 function envTaskScoreDecision (s) {
   const outdoorPenalty = (s.secondsToSpawn < 300 ? 40 : 0) + (s.hp < 12 ? 30 : 0) + (s.hostileDist <= 12 ? 50 : 0) + (s.inWater ? 60 : 0)
@@ -4275,8 +4206,8 @@ function envTaskScoreDecision (s) {
     { id: 'mineIron', score: (s.ironDone ? -20 : s.ironReady ? 65 : 15) + (s.ironDist <= 24 ? 25 : 0) - outdoorPenalty, reason: s.ironDone ? '鐵器齊' : '鐵盾鐵甲主線' },
     { id: 'mineCoal', score: (s.torches < 8 ? 35 : 0) - outdoorPenalty, reason: '火把' + s.torches },
     { id: 'gatherWood', score: (s.planks < 8 ? 30 : 5) - outdoorPenalty, reason: '木板' + s.planks },
-    { id: 'getWoolBed', score: bed.ok ? 55 - Math.min(20, (s.sheepDist >= 999 ? 0 : s.sheepDist) * 0.5) : -100, reason: bed.reason },
-    { id: 'explore', score: (s.cooked >= 2 ? 20 : -50) - outdoorPenalty, reason: 'BOLD:熟食>=2可短距探索找資源,仍低於主線' }
+    { id: 'getWoolBed', score: bed.done ? -20 : 55 - Math.min(40, (s.sheepDist >= 999 ? 80 : s.sheepDist) * 0.5), reason: bed.reason }, // NO_THRESHOLD
+    { id: 'explore', score: 20 - outdoorPenalty, reason: 'NO_THRESHOLD 探索評分參與' }
   ]
   return rows.sort((a, b) => b.score - a.score)
 }
@@ -4300,19 +4231,15 @@ function bedOpportunitySnapshot () {
 function bedOpportunity () { return bedOpportunityDecision(bedOpportunitySnapshot()) }
 // NIGHT_MINE_V1 環境判斷夜挖(2026-12-15使用者:晚上為什麼不挖礦):舊門疊三層(tier2 hp16/food16/熟食2/火把8/盾甲+食物門熟食>=4+staircase hp12),hp6.7/food0封閉庇護內也整夜乾等。
 // 分級:full=健康有火把階梯挖鐵;cautious=低血/無食但已封閉地下、有鎬、無近敵,只挖庇護內安全階梯/水平隧(限深限距、保留退路、hp再降即停);no=hp<=4/無鎬/近敵/水中低氧/未封閉地表/鎬快斷/近天亮回程。
-function nightMineDecision (s) {
-  const blockers = []
-  if (!s.hasPick) blockers.push('無鎬')
-  if (s.pickDurability != null && s.pickDurability <= 2) blockers.push('鎬耐久<=2保留工具') // 放寬:推進優先
-  if (!s.enclosed) blockers.push('未封閉地表夜間不挖,先封洞')
-  if (s.hostileDist <= 6) blockers.push('敵對<=6格')
-  if (s.inWater || s.oxygen < 18) blockers.push('水中/低氧')
-  if (s.hp <= 2) blockers.push('hp<=2保命等待') // 放寬:hp>2封閉內就挖,推進優先
-  if (s.minsToDawn < 1) blockers.push('近天亮,回程/等天亮出洞')
-  if (blockers.length) return { ok: false, mode: 'no', blockers, maxDepthBelowAnchor: 0, maxTunnelDist: 0, budgetMin: 0 }
+function nightMineDecision (s) { // NO_THRESHOLD:夜挖門全刪,風險供判斷
+  const risks = []
+  if (!s.hasPick) risks.push('無鎬挖石慢/礦無掉落')
+  if (!s.enclosed) risks.push('未封閉地表')
+  if (s.hostileDist <= 6) risks.push('敵對近')
+  if (s.inWater || s.oxygen < 18) risks.push('水中/低氧')
+  if (s.hp <= 2) risks.push('hp極低')
   const full = s.hp >= 8 && (s.food >= 4 || s.cooked >= 1 || s.hp >= 14)
-  if (full) return { ok: true, mode: 'full', blockers: [], maxDepthBelowAnchor: 8, maxTunnelDist: 14, budgetMin: 8, reason: '封閉地下+鎬+火把/煤+血食可支撐,階梯挖石煤鐵' }
-  return { ok: true, mode: 'cautious', blockers: [], maxDepthBelowAnchor: 8, maxTunnelDist: 14, budgetMin: 8, reason: '低血/無食但已封閉、有鎬、無近敵:庇護內階梯/水平隧推進挖石煤鐵,限深8限距14,hp明顯下降即停,不乾等' }
+  return { ok: true, mode: full ? 'full' : 'cautious', blockers: [], risks, maxDepthBelowAnchor: 16, maxTunnelDist: 32, budgetMin: 12, reason: 'NO_THRESHOLD 夜挖由 agent 判斷,風險:' + (risks.join(';') || '無') }
 }
 function nightMineSnapshot () {
   const pick = inv().find(i => i.name.endsWith('_pickaxe'))
@@ -4323,14 +4250,14 @@ function nightMine () { return nightMineDecision(nightMineSnapshot()) }
 // BOLD_PROGRESS_V1(2026-12-15使用者:大膽一點推進,不要什麼都保守):全面放寬保守門檻,保守只留保命底線
 // (保命反射/氧氣/水岸/creeper<10/低血hp<=8撤退/存箱備份)。失敗換策略不退回乾等:夜間挖礦/夜行/狩獵換區。
 function boldDecision (s) {
-  const blockers = []
-  if (s.hp <= 8) blockers.push('hp<=8保命撤退/進食')
-  if (s.inWater && s.oxygen <= 12) blockers.push('低氧先上岸')
-  if (s.creeperDist < 10) blockers.push('creeper<10拉距')
+  const blockers = [] // NO_THRESHOLD
+  const risks = []
+  if (s.hp <= 8) risks.push('hp低')
+  if (s.inWater && s.oxygen <= 12) risks.push('低氧')
+  if (s.creeperDist < 10) risks.push('creeper近')
   const stage = !s.hasStonePick ? 'stone_tools' : s.cooked < 2 ? 'food' : !s.ironDone ? 'iron' : !s.diamondPick ? 'diamond_enchant' : 'nether'
   const nextTask = blockers.length ? 'survive' : stage === 'stone_tools' ? 'craftChain' : stage === 'food' ? 'collectFood' : stage === 'iron' ? 'mineIron' : stage === 'diamond_enchant' ? 'staircaseMine' : 'netherPrep'
-  return { mode: 'bold', stage, nextTask, blockers, nightField: s.nightTier >= 3, nightMine: !!s.nightMineOk,
-    gates: { exploreCooked: 2, exploreHp: 12, huntRadius: 48, bedSheepDist: 48, combatHp: 10, retreatHp: 6, ironHp: 8, localMineCooked: 2, deepMine: '4+8', tier2: 'hp12/food12/cooked1/torch4', tier3: 'shield+armor2/hp14/food14/cooked2/torch8/blocks16' } }
+  return { mode: 'no_threshold', stage, nextTask, blockers, risks, nightField: true, nightMine: true, gates: {} } // NO_THRESHOLD
 }
 function boldSnapshot () { const r = foodReserve(); let creeperDist = 999; try { for (const e of Object.values(bot.entities || {})) if (e && e.name === 'creeper' && e.position) creeperDist = Math.min(creeperDist, e.position.distanceTo(bot.entity.position)) } catch {}
   return { hp: bot.health, food: bot.food, cooked: r.carryCooked, hasStonePick: has('stone_pickaxe'), ironDone: ironGearDone(), diamondPick: has('diamond_pickaxe'),
@@ -4357,9 +4284,9 @@ function foodPlainsAngle () { // SURVIVAL_B_V2:森林/丘陵48格零動物,換�
   } catch { return null }
 }
 async function explore (dist = 24, preferAng = null, purpose = 'relocate', toolsExempt = false) {
-  { const _g = exploreGate(purpose, 'explore()', toolsExempt); if (!_g.ok) { log('[探索取消]', purpose, _g.blockers.join(';')); globalThis.__policyCancel = true; return false } if (dist > _g.maxDist) { log('[探索限距]', purpose, dist, '→', _g.maxDist, '含回程預算'); dist = _g.maxDist } } // EXPLORE_DEPRIORITIZE_V1
-  { const _r = nightRisk(); const ncE = nightCapability(); if (_r.mustShelter && (_r.surfaceSpawn || _r.leadWindow || _r.deepDark) && !(_r.surfaceSpawn && ncE.tier >= 3 && !ncE.bedReachable)) { log('[探索取消] 刷怪風險/回庇護預留已到', _r.level, 'tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn, '預留秒=', _r.leadSeconds, 'tier=', ncE.tier); globalThis.__policyCancel = true; return false } if (_r.surfaceSpawn && ncE.tier >= 3) { if (dist > 24) dist = 24; log('[夜行探索] 刷怪黑暗但盾甲武器血食火把達標,短距', dist, '格') } else { const _maxByTime = Math.max(8, Math.floor((_r.secondsToSpawn - _r.leadSeconds - 15) * 1.2)) /*audit1525:舊式55秒允許50格暴露刷怪黑暗,扣封洞15秒速度1.2*/; if (dist > _maxByTime && _r.secondsToSpawn < 600) { log('[探索] 黃昏光照安全續作,距刷怪', _r.secondsToSpawn, '秒,預留回程後距離上限', _maxByTime); dist = _maxByTime } } }
-  if (bot.health <= 2) { log('[探索取消] hp<=2禁探索,封洞/等回血 hp=' + bot.health.toFixed(1)); globalThis.__policyCancel = true; return false } // SURVIVAL_B_V2死亡65 hp0.1探索致死
+  { const _g = exploreGate(purpose, 'explore()', toolsExempt); log('[探索] NO_THRESHOLD', purpose, '距離', dist, '風險:', _g.risks.join(';') || '無') }
+  // NO_THRESHOLD:探索夜間/回程限距門刪除
+  // NO_THRESHOLD:低血探索門刪除
   if (bot.health < 8) { // 審計2155 P0死鎖:hp3.4/food17無食物,探索被禁→找不到樹/食物→永遠不回血,原地3秒一輪空轉。白天無敵對時改短距離謹慎探索找樹/食物
     if (nearestHostile(16)) { log('[探索取消] 低血量且敵對接近 hp=' + bot.health.toFixed(1)); return false }
     const cap = bot.health < 4 ? 12 : 20; if (dist > cap) { log('[低血謹慎探索] hp=' + bot.health.toFixed(1), '距離上限' + cap); dist = cap }
@@ -4408,7 +4335,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
     }
     if (dirBad && dist > 10) { dist = Math.max(8, Math.ceil(dist / 2)); log('[探索避水/崖] 全方向不佳,距離縮短為', dist, '再試') }
   }
-  if (dirBad) { log('[探索取消] 周遭全是水/崖,原地等待不入水 hp=' + bot.health.toFixed(1)); globalThis.__policyCancel = true; await productiveWait(12000, '探索無乾方向'); return false }
+  if (dirBad) log('[探索] NO_THRESHOLD 周遭水/崖資訊')
   lastExploreAng = ang
   recentExplorePts.push({ x: p.x, z: p.z }); if (recentExplorePts.length > 6) recentExplorePts.shift()
   const x = Math.floor(p.x + Math.cos(ang) * dist)
@@ -4445,7 +4372,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
   // 審計0855 P1:goto熔斷以label為鍵,「探索移動」無座標→一個方向失敗2次毒化所有方向90s,
   // 之後每次explore瞬間跳過移動0.0格再計失敗+手動脫困亂走(00:54-00:57連環)。label帶座標,goto內已量化4格共用同區熔斷
   await segmentedExploreGoto(ang, dist)
-  if (reflexBusy || digInBusy || nearestHostile(8)) { log('[探索中止] 敵對/反射進行中不換方向續走,交反射封洞 hp=', bot.health.toFixed(1), posStr()); globalThis.__policyCancel = true; return false } // audit2055死亡#49:空背包explore入蜘蛛區,反射digIn後父任務仍換向/採集3s被殺
+  if (nearestHostile(8)) log('[探索] NO_THRESHOLD 敵對近,戰鬥反射處理')
   let moved = bot.entity.position.distanceTo(startPos)
   const needMoved0 = Math.max(4, dist * 0.55)
   if (moved < needMoved0 && towardBedAng === null && bot.health >= 8 && outdoorWorkOk()) { // 審計0925:朝床移動不足不換120度遠離床
@@ -4486,7 +4413,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
 let sideTaskIdx = 0
 let inProductiveWait = false
 async function sideTaskWhileWaiting (label) {
-  if (nightExposed()) { log('[夜間地表禁止] 等待副任務取消,先挖洞封閉', label); await digInNow('等待副任務夜間地表'); return '挖洞封閉' }
+  // NO_THRESHOLD:等待副任務夜間門刪除
   if (bot.food < 18 || bot.health < 16) { if (await eatIfNeeded()) return '進食' } // 審計2225:無食物時 eatIfNeeded 回 false 仍回報進食,副任務永遠卡同一項不環顧/整理
   const tasks = ['整理背包', '插火把', '合成補給', '環顧警戒', '穿戴裝備']
   for (let k = 0; k < tasks.length; k++) {
@@ -4661,7 +4588,7 @@ async function placeBedAndSleep () {
 // Voyager mineThreeIronOre/mineFiveCoalOre 改寫到我們的 digBlock/findBlocks 介面（1.21.4 含 deepslate 變體）
 async function mineOre (oreNames, dropName, target) {
   if (!countAny(['wooden_pickaxe','stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'])) { log('[挖礦取消] 無鎬不探索找礦,先合成工具', dropName); return false }
-  if (dropName === 'raw_iron') { foodGateLog('mineOre'); if (!foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } } // FOOD_CORE_V1:挖鐵前食物檢查,煤是燃料前置不擋
+  if (dropName === 'raw_iron') foodGateLog('mineOre') // NO_THRESHOLD
   setGoal(`挖礦 ${dropName} (目標 ${target})`)
   let fails = 0
   const gen0 = taskGeneration
@@ -4869,13 +4796,11 @@ function scanVillage () {
 }
 // 打龍走位技能骨架(門檻嚴格,未齊裝備不執行):緩降+弓箭+水晶優先+側面砍頭,不床炸
 async function dragonFight () {
-  const ready = has('bow') && count('arrow') >= 32 && count('slow_falling_potion') + count('splash_potion') >= 1 && bot.health >= 18
-  if (!ready) { log('[技巧-打龍] 門檻未達:弓/箭32/緩降藥水/hp18,拒絕進終界'); return false }
+  log('[技巧-打龍] NO_THRESHOLD 裝備資訊:弓=', has('bow'), '箭=', count('arrow'), '緩降=', count('slow_falling_potion') + count('splash_potion'), 'hp=', bot.health, 'agent 自行決定打不打')
   const crystals = Object.values(bot.entities).filter(e => e.name === 'end_crystal' && e.position)
   log('[技巧-打龍] 水晶優先 目標', crystals.length, '顆,先射水晶再打龍,龍棲息側面砍頭')
   for (const c of crystals.slice(0, 10)) {
-    if (bot.health < 12) break
-    await equipBest(['bow']); await lookAtSmooth(c.position.offset(0, 0.5, 0))
+    await equipBest(['bow']); // NO_THRESHOLD await lookAtSmooth(c.position.offset(0, 0.5, 0))
     if (bot.hawkEye) { try { bot.hawkEye.autoAttack(c, 'bow'); await sleep(2500); bot.hawkEye.stop() } catch {} }
   }
   return true
@@ -4920,9 +4845,9 @@ function combatDecision (s) {
   if (['zombie', 'husk', 'drowned', 'spider', 'cave_spider', 'zombie_villager'].includes(h.name) && (h.d >= 10 || (Math.abs(h.dy || 0) >= 4 && h.d >= 6))) return { action: 'watch', target: h.name, winChance: wc.chance, reason: '近戰怪遠距或高低差隔離' }
   // 勝算判斷:>=0.55 試打;0.4-0.55 有掩體/墊高優勢才打;其餘拉距/封洞。遠程怪需貼近才打。
   const ranged = ['skeleton', 'stray', 'pillager'].includes(h.name)
-  if (wc.chance >= 0.55 && (!ranged || h.d < 8)) return { action: 'fight', target: h.name, winChance: wc.chance, reason: '勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)試打', record: true }
-  if (ranged) return { action: s.nightExposed && !(geared && s.nightTier >= 2) ? 'digIn' : 'barrierFlee', target: h.name, winChance: wc.chance, reason: '遠程怪勝算' + wc.chance + '不足或太遠,掩體拉距' }
-  if (hs.length >= 3) return { action: s.nightExposed && !(s.nightTier >= 2) ? 'digIn' : 'flee', target: h.name, winChance: wc.chance, reason: '多怪勝算' + wc.chance + '撤退' }
+  if (ranged && h.d >= 8) return { action: 'barrierFlee', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 遠程怪先掩體接近再打,勝算' + wc.chance }
+  if (hs.length >= 3) return { action: 'flee', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 多怪先拉距逐隻打,勝算' + wc.chance }
+  if (!ranged || h.d < 8) return { action: 'fight', target: h.name, winChance: wc.chance, reason: 'NO_THRESHOLD 勝算' + wc.chance + '(擊殺' + wc.ttk + 's/存活' + wc.ttd + 's)agent 試打學習', record: true }
   return { action: s.nightExposed ? 'digIn' : (h.name === 'zombie' || h.name === 'husk' ? 'pillarOrFlee' : 'barrierFlee'), target: h.name, winChance: wc.chance, reason: '勝算' + wc.chance + '不足,拉距/墊高不硬打' }
 }
 function hostilesWithin (r = 16) {
@@ -5139,13 +5064,7 @@ function nightRisk () {
   const hasBlocks = countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0
   return { ...nightRiskCalc({ tod, weather, skyLight, blockLight, enclosed, hostileDist, shelterDist, hp: bot.health, hasBlocks, y: bot.entity.position.y }), hostileDist }
 }
-function outdoorWorkOk () { const r = nightRisk(); if (!r.surfaceSpawn && !r.leadWindow && (bot.health ?? 20) >= 6) return true; if (r.canWork || r.enclosed) return true; try { const nc = nightCapability(); return r.surfaceSpawn && nc.tier >= 3 && !nc.bedReachable } catch { return false } }
-function logNightRisk (r = nightRisk()) {
-  if (globalThis.__nightRiskLevel === r.level) return r
-  const prev = globalThis.__nightRiskLevel; globalThis.__nightRiskLevel = r.level
-  if (prev) log('[夜晚風險]', prev, '->', r.level, 'tod=', r.tod, '天氣=', r.weather, '刷怪起點=', r.spawnStart, '距刷怪秒=', r.secondsToSpawn, '預留秒=', r.leadSeconds, 'sky/block/internal=', r.skyLight + '/' + r.blockLight + '/' + r.internalLight, '地表刷怪=', r.surfaceSpawn, '腳下可刷=', r.spawnableHere, '封閉=', r.enclosed, '敵距=', r.hostileDist, posStr())
-  return r
-}
+function outdoorWorkOk () { return true } // NO_THRESHOLD:戶外工作門刪除
 
 function isNight () {
   const t = bot.time ? bot.time.timeOfDay : 6000
@@ -5177,9 +5096,9 @@ function nightCapability () {
   const litBase = enclosed || (baseDist <= 24 && blockLight >= 8)
   const bedItem = inv().some(i => i.name.endsWith('_bed'))
   const bedDist = memory.bed ? bot.entity.position.distanceTo(new Vec3(memory.bed.x, memory.bed.y, memory.bed.z)) : 999
-  const bedReachable = isNight() && !nearestHostile(8) && (bedItem || bedDist <= 6 || (bedDist <= 32 && bot.health >= 10))
-  const baseReady = (shield || armor >= 2) && weapon && bot.health >= 12 && bot.food >= 12 && cooked >= 1 && torches >= 4 && litBase && hostiles.length <= 2 // BOLD_PROGRESS_V1 tier2全面放寬
-  const fieldReady = shield && armor >= 2 && strongArmor >= 1 && weapon && bot.health >= 14 && bot.food >= 14 && cooked >= 2 && torches >= 8 && blocks >= 16 && hostiles.length <= 2 && !hostiles.some(h => h.name === 'creeper' && h.d < 10) && !physicallyInWater() // BOLD tier3:甲3->2,血食18->14,熟食4->2,火把16->8,方塊32->16;creeper<10底線
+  const bedReachable = isNight() && (bedItem || bedDist <= 48) // NO_THRESHOLD
+  const baseReady = true // NO_THRESHOLD
+  const fieldReady = true // NO_THRESHOLD
   const tier = !isNight() ? 3 : fieldReady ? 3 : baseReady ? 2 : enclosed ? 1 : 0
   const missing = []
   if (!shield && armor < 2) missing.push('盾/甲<2'); if (!weapon) missing.push('武器')
@@ -5194,15 +5113,7 @@ function nightCapability () {
 }
 const NIGHT_BASE_TASKS = ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','farmCycle','breedAnimals','smeltIron','organizeInventory','chestStore','craftChain','craftIronGear','staircaseMine','mineCoal','mineIron','collectDrops']
 const NIGHT_FIELD_TASKS = [...NIGHT_BASE_TASKS, 'collectFood','huntFood','gatherWood','mineStone','collectSeeds','scanSurroundings','returnBase','returnBed','unstuck'] // EXPLORE_DEPRIORITIZE_V1:夜間任務不含explore
-function nightTaskAllowed (id) {
-  if (!nightRisk().mustShelter && !nightCapability().bedReachable) return true // NIGHT_RISK_V1黃昏光照安全續作
-  const nc = nightCapability()
-  if (nc.bedReachable && id !== 'sleep' && id !== 'eat' && id !== 'escapeWater') return false // 有床優先睡,不夜行拖延
-  if (nc.tier >= 3) return NIGHT_FIELD_TASKS.includes(id)
-  if (nc.tier >= 2) return NIGHT_BASE_TASKS.includes(id)
-  if (nc.tier >= 1) return ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','smeltIron','organizeInventory','chestStore','craftChain','craftIronGear','staircaseMine','mineIron','mineCoal','farmCycle','breedAnimals','collectDrops','mineStone'].includes(id) // BOLD tier1封閉內多做事不乾等
-  return ['sleep','eat','escapeWater','nightShelter','sealShelter','unstuck'].includes(id)
-}
+function nightTaskAllowed (id) { return true } // NO_THRESHOLD:夜間任務白名單/tier 門全刪
 async function nightRoutine () {
   const nc = nightCapability()
   if (Date.now() - (globalThis.__lastNightCapLogAt || 0) > 60000) { globalThis.__lastNightCapLogAt = Date.now(); log('[夜間分級] tier=', nc.tier, nc.mode, '床可達=', nc.bedReachable, '基地距=', nc.baseDist, '光=', nc.blockLight, '盾=', nc.shield, '甲=', nc.armor, '熟食=', nc.cooked, '火把=', nc.torches, '敵對=', nc.hostiles.join(',') || '無', '缺=', nc.missing.join(',') || '無') }
@@ -5366,7 +5277,7 @@ function isEnclosedNow () {
 }
 async function ensureSurfaceAccess (label = '') { // audit1655:天亮封洞坑內地表任務先脫困,不卡牆goto
   if (!bot.entity || bot.health <= 0) return false
-  { const _r = nightRisk(); if ((_r.surfaceSpawn || _r.leadWindow) && isEnclosedNow()) { log('[地表任務取消]', label, '刷怪風險期已封閉,不挖出庇護'); globalThis.__policyCancel = true; return false } } // NATIVE_SOAK:白天殘敵hostileClose不封死脫困,敵對交fleeOrFight
+  // NO_THRESHOLD:刷怪期不挖出門刪除
   const pp = bot.entity.position.floored(); const roof = bot.blockAt(pp.offset(0, 2, 0))
   if (!isEnclosedNow() && !(hasRoofAbove() && bot.entity.position.y <= 68)) return true // audit2125:隧道頭頂岩層也要先脫困見天
   if (globalThis.__inSurfaceEscape) return false
@@ -5375,7 +5286,7 @@ async function ensureSurfaceAccess (label = '') { // audit1655:天亮封洞坑�
     log('[地表任務脫困]', label, '封閉/頭頂實心先escapeIfEnclosed', posStr())
     let ok = false; try { ok = await escapeIfEnclosed() } catch (e) { log('[地表任務脫困失敗]', label, e.message) }
     if (!ok && (isEnclosedNow() || hasRoofAbove())) { try { ok = await unstuckMove() } catch {} }
-    if (isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68)) { log('[地表任務取消]', label, '仍在地下未見天policyCancel不跑地表goto', posStr()); globalThis.__policyCancel = true; return false } // audit2125
+    if (isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68)) log('[地表任務] NO_THRESHOLD 仍在地下,繼續嘗試脫困/挖路', label, posStr())
     sheltered = false; bot.museSheltered = false; return true
   } finally { globalThis.__inSurfaceEscape = false; globalThis.__inEscape = false }
 }
@@ -5549,7 +5460,7 @@ async function emergencyHole () {
 }
 async function shelterForNight () {
   { const _r = logNightRisk()
-    if (!_r.shelterDue) { log('[黃昏光照安全] tod=', _r.tod, '天氣=', _r.weather, '距刷怪秒=', _r.secondsToSpawn, '預留秒=', _r.leadSeconds, 'sky/block/internal=', _r.skyLight + '/' + _r.blockLight + '/' + _r.internalLight, '不提前封洞,續作到預留時間'); globalThis.__policyCancel = true; return }
+    if (!_r.shelterDue) log('[庇護判斷] NO_THRESHOLD agent 決定封洞,距刷怪秒=', _r.secondsToSpawn)
     if (_r.level === 'return') log('[回庇護預留] tod=', _r.tod, '距刷怪秒=', _r.secondsToSpawn, '預留秒=', _r.leadSeconds, '庇護距=', _r.shelterDist, '開始封洞/回庇護')
   }
   { // 審計0825:sheltered旗標每輪複檢,過期旗標不得跳過封閉判定直接nightWork乾等
@@ -5689,7 +5600,7 @@ async function scanAndMineOre () {
     const pts = findBlocks(names, 8, 16, true).filter(pt => pt.distanceTo(bot.entity.position) <= 6 && Math.abs(pt.y - bot.entity.position.y) <= 3)
     for (const pt of pts.slice(0, 6)) {
       if (count('raw_iron') + count('iron_ingot') >= 8 && drop === 'raw_iron') break
-      if (bot.health <= 14 || nearestHostile(12)) { log('[挖礦中止] 敵對接近或低血 hp=', Math.round(bot.health), posStr()); return got }
+      if (nearestHostile(6)) { log('[挖礦] 敵對貼近交戰鬥反射 hp=', Math.round(bot.health), posStr()); await fleeOrFight() } // NO_THRESHOLD
       if (await digPos(pt)) { got++; await collectDrops(10) }
     }
   }
@@ -5699,8 +5610,7 @@ async function scanAndMineOre () {
 async function staircaseMine () {
   foodGateLog('staircaseMine')
   const nmS = isNight() ? nightMine() : { ok: false, mode: 'day' } // NIGHT_MINE_V1:夜間封閉安全挖礦不被食物門/hp12門擋
-  if (!nmS.ok && !foodExpeditionOk('mine')) { globalThis.__policyCancel = true; return false } // FOOD_CORE_V1:身上熟食<4且飽食/備糧不足先collectFood
-  if (!nmS.ok && !ironReady()) { log('[挖鐵取消] 門檻未達 石鎬=', has('stone_pickaxe'), 'hp=', bot.health.toFixed(1), '(需12) food=', bot.food, '熟食庫存=', foodStock(), '火把=', count('torch')); return false }
+  log('[階梯礦判斷] NO_THRESHOLD 石鎬=', has('stone_pickaxe'), 'hp=', bot.health.toFixed(1), 'food=', bot.food, '熟食=', foodStock(), '火把=', count('torch'))
   if (nmS.ok) log('[NIGHT_MINE_V1]', nmS.mode, nmS.reason, 'hp=', bot.health.toFixed(1), 'food=', bot.food)
   setGoal('階梯礦道挖鐵')
   const stairDeadline = Date.now() + (nmS.ok ? nmS.budgetMin : foodReserve().carryCooked >= FOOD_TARGET.carry ? 8 : 4) * 60000 // NIGHT_MINE_V1 cautious只挖3分鐘
@@ -5710,9 +5620,9 @@ async function staircaseMine () {
   if (count('raw_iron') + count('iron_ingot') >= 6) return true
   const dir = { x: 1, z: 0 }
   let guard = 0
-  while (bot.entity.position.y > 38 && guard++ < 80 && (outdoorWorkOk() || isEnclosedNow() || bot.entity.position.y <= 62) && bot.health > (nmS.ok ? 2 : 10) && Date.now() < stairDeadline) { // IRON_STORAGE_V1:封閉庇護夜間可階梯挖鐵
+  while (bot.entity.position.y > 38 && guard++ < 80 && Date.now() < stairDeadline) { // NO_THRESHOLD
     if (nearestHostile(12)) { log('[礦道中止] 敵對接近,先逃跑/迎戰', posStr()); await fleeOrFight(); break }
-    if (nmS.mode === 'cautious' && bot.health < nmStartHp - 0.5) { log('[NIGHT_MINE_V1] hp下降', nmStartHp.toFixed(1), '->', bot.health.toFixed(1), '停挖封閉等待'); break }
+    // NO_THRESHOLD:hp 下降不停挖
     const p = bot.entity.position.floored()
     const guardReason = miningGuard(p.offset(dir.x, 0, dir.z))
     if (guardReason) { log('[技巧-挖掘安全] 停挖', guardReason, posStr()); break }
@@ -5758,7 +5668,7 @@ async function staircaseMine () {
 async function collectSeeds (target = 12) { // FOOD_CORE_V1:種子保留4+播種8
   if (!await ensureSurfaceAccess('collectSeeds')) return false // audit1655
   setGoal('收集小麥種子')
-  if (Date.now() - (globalThis.__seedNoGrassAt || 0) < 180000 && count('wheat_seeds') < SEED_RESERVE.wheat_seeds + 4) { log('[收集種子延後] 近3分鐘附近無可達草,先換區找食物不重試'); globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:種子冷卻門刪除
   let fails = 0
   const tried = new Set()
   while (count('wheat_seeds') < target && fails < 8 && outdoorWorkOk()) {
@@ -5773,10 +5683,10 @@ async function collectSeeds (target = 12) { // FOOD_CORE_V1:種子保留4+播種
 }
 async function farmStart () {
   setGoal('建立小麥農場(留種子)')
-  if (!outdoorWorkOk() || bot.entity.position.y < 58) { log('[農場取消] 刷怪風險/地下不建農場'); globalThis.__policyCancel = true; return false }
-  if (count('wheat_seeds') < SEED_RESERVE.wheat_seeds + 4) await collectSeeds(12)
+  // NO_THRESHOLD:農場門刪除
+  if (count('wheat_seeds') < 4) await collectSeeds(12)
   if (!has('stone_hoe')) await ensureBasics()
-  if (!has('stone_hoe') || count('wheat_seeds') <= SEED_RESERVE.wheat_seeds) { log('[農場取消] 缺鋤或種子只剩保留量', count('wheat_seeds')); return false }
+  if (!has('stone_hoe') || count('wheat_seeds') === 0) { log('[農場] 物理缺料:鋤=', has('stone_hoe'), '種子=', count('wheat_seeds')); return false }
   const waters = findBlocks(['water'], 40, 16)
   let planted = 0
   const candidates = findBlocks(['grass_block','dirt'], 24, 48, true)
@@ -5787,7 +5697,7 @@ async function farmStart () {
       return da - db
     })
   for (const pt of candidates) {
-    if (planted >= 8 || count('wheat_seeds') <= SEED_RESERVE.wheat_seeds || !outdoorWorkOk()) break // 永遠留4種子
+    if (planted >= 16 || count('wheat_seeds') === 0) break // NO_THRESHOLD
     if (!await gotoNear(pt, 2, 15000)) continue
     const block = bot.blockAt(pt)
     if (!block || !['grass_block','dirt'].includes(block.name)) continue
@@ -5846,11 +5756,10 @@ function sbScore () { const c = sbScan(); return Object.values(c).filter(Boolean
 async function starterBase () {
   const sb = sbState()
   if (sb.done) return true
-  if (!outdoorWorkOk()) { log('[開局基地] 刷怪風險/預留已到不施工,庇護優先'); globalThis.__policyCancel = true; return false } // 審計0855:政策守衛不計失敗不進熔斷
-  if (bot.health < 8) { log('[開局基地] hp<8 先保命 hp=', bot.health.toFixed(1)); globalThis.__policyCancel = true; return false } // BOLD 施工hp12->8
+  // NO_THRESHOLD:基地施工門刪除
   // 審計0725:天亮在夜隧 y41 直接跑 starterBase,goto 基地無路徑+地下獵羊假成功;封閉/地下先交脫困,不施工不獵羊
   { const q = bot.entity.position.floored(); let roofed = false; for (let dy = 2; dy <= 10; dy++) { const b = bot.blockAt(q.offset(0, dy, 0)); if (b && b.boundingBox === 'block' && !b.name.endsWith('_leaves') && !b.name.endsWith('_log')) { roofed = true; break } } // 審計0925:樹冠葉/幹在頭頂2-10格被誤判地下封閉(6,71,878地表),starterBase政策取消與explore空轉互鎖;夜隧石頂仍判封閉
-    if (roofed && !bot.vehicle) { log('[開局基地] 地下/封閉空間先脫困回地表', posStr()); globalThis.__policyCancel = true; return false } } // 審計0855:天亮夜隧y57瞬間失敗連環進熔斷180s
+    if (roofed && !bot.vehicle) { log('[開局基地] NO_THRESHOLD 地下先脫困再施工', posStr()); await unstuckMove() } }
   setGoal('開局基礎課程:蓋家/床/盾/武器/盔甲 (' + sb.stage + ')')
   const beforeScore = sbScore(); const beforeMats = sbMatCount(); const beforeStage = sb.stage
   const progress = () => sbScore() > beforeScore || sbMatCount() > beforeMats || sb.stage !== beforeStage
@@ -5993,7 +5902,7 @@ async function starterBase () {
 
 async function animalPen () {
   setGoal('建造動物圈(留種畜)')
-  if (!outdoorWorkOk() || bot.entity.position.y < 58) { log('[動物圈取消] 刷怪風險/地下不施工'); globalThis.__policyCancel = true; return false }
+  // NO_THRESHOLD:動物圈門刪除
   const fenceNames = PLANKS.map(n => n.replace('_planks', '_fence'))
   if (countAny(fenceNames) < 8) await ensureBasics() // SIMPLIFY 柵欄16->8小圈先行
   const fence = fenceNames.find(n => has(n))
@@ -6156,7 +6065,7 @@ async function fishFood () {
   return gained > 0
 }
 async function collectFood () { // FOOD_CORE_V1 collectFood
-  { const _h = nearestHostile(16); const _d = _h ? bot.entity.position.distanceTo(_h.position) : 99; if (_h && ((_h.name === 'creeper' && _d <= 12) || _d <= 6)) { log('[食物核心取消] 敵對貼近先保命', _h.name, _d.toFixed(1), '格 hp=', bot.health.toFixed(1)); requestReflex('hostile_near'); globalThis.__policyCancel = true; return false } } // SURVIVAL_B_V2死亡65天亮creeper貼近挖種子被炸
+  { const _h = nearestHostile(16); if (_h) { log('[食物核心] NO_THRESHOLD 敵對資訊', _h.name, '交戰鬥反射判斷'); requestReflex('hostile_near') } }
   if (!await ensureSurfaceAccess('collectFood')) return false // audit1655
   const startReserve = foodReserve(); const farm0 = !!memory.farm; const pen0 = !!memory.animalPen
   const sources = []
@@ -6175,16 +6084,9 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
     log('[食物核心結束]', '來源', sources.join('>') || '無', '身上熟食', startReserve.carryCooked, '->', r.carryCooked, '/4', '箱子熟食', startReserve.chestCooked, '->', r.chestCooked, '/8', '生食', r.carryRaw, '農場', !!memory.farm, '動物圈', !!memory.animalPen, '達標', r.secure)
     return progress()
   }
-  // 夜晚/地下只做庇護內烹飪與存箱調節,不外出狩獵農耕
-  if (!outdoorWorkOk() || bot.entity.position.y < 58) {
-    if (countAny(RAW_FOOD_ITEMS)) { sources.push('cook-night'); await cookFood() }
-    const r = foodReserve()
-    if ((r.carryCooked > FOOD_TARGET.carry || (r.deficitCarry > 0 && r.chestCooked > 0)) && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24) { sources.push('chest-night'); await chestDepositWithdraw() }
-    if (!progress()) { log('[食物核心延後] 夜晚/地下只烹飪存箱,天亮回地表狩獵農耕'); globalThis.__policyCancel = true }
-    return finish(false)
-  }
+  // NO_THRESHOLD:夜晚/地下食物門刪除
   if (startReserve.carryRaw > 0) { sources.push('cook'); await cookFood() }
-  { const gate = beginnerOpeningGate(foodReserve(), inv().some(i => i.name.endsWith('_bed')) || !!memory.bed, has('chest') || !!memory.chest, !!(memory.starterBase && memory.starterBase.done)); if (!gate.openingComplete && foodReserve().carryCooked >= 4) { log('[初學者開局] 身上熟食已達4,先床/庇護/箱子/基地,不囤8+16'); globalThis.__policyCancel = true; return finish(false) } } // BEGINNER_VIDEO_OPENING_V1 collectFood
+  // NO_THRESHOLD:熟食達標停收集門刪除
   { const r = foodReserve(); if (((r.deficitCarry > 0 && r.chestCooked > 0) || (!r.chestKnown && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && chestFeasible()) { sources.push('chest-check'); await chestDepositWithdraw() } }
   if (foodReserve().secure) return finish()
   // BREAD_CHAIN_V1 無動物時農場鏈優先,不空轉狩獵:麵包->收割/催熟->種子/建農場
@@ -6256,18 +6158,18 @@ async function collectFood () { // FOOD_CORE_V1 collectFood
 const CROPS = { wheat: { seed: 'wheat_seeds', mature: 7 }, carrots: { seed: 'carrot', mature: 7 }, potatoes: { seed: 'potato', mature: 7 }, beetroots: { seed: 'beetroot_seeds', mature: 3 } }
 async function farmCycle () { // FOOD_CORE_V1 farmCycle
   setGoal('農場收割重種留種子')
-  if (nightRisk().mustShelter && nightCapability().tier < 2) { globalThis.__policyCancel = true; return false } // 黃昏光照安全可耕;刷怪黑暗tier2照明基地可夜耕
+  // NO_THRESHOLD:農場夜耕門刪除
   if (memory.farm) {
     const f = new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)
     if (bot.entity.position.distanceTo(f) > 24) await gotoNear(f, 3, 30000)
-    if (bot.entity.position.distanceTo(f) > 24) { log('[農場取消] 農場錨點', Math.round(bot.entity.position.distanceTo(f)), '格外goto未到,不在現址掃作物假收割'); globalThis.__policyCancel = true; return false } // SURVIVAL_B_V1
+    if (bot.entity.position.distanceTo(f) > 24) log('[農場] NO_THRESHOLD 農場錨點遠,現址掃作物', Math.round(bot.entity.position.distanceTo(f)), '格')
   }
   await applyBoneMeal(); const before = { wheat: count('wheat'), carrot: count('carrot'), potato: count('potato'), beetroot: count('beetroot'), seeds: count('wheat_seeds') + count('beetroot_seeds'), cooked: countAny(COOKED_FOODS) }
   let harvested = 0; let replanted = 0
   for (const [cropName, cfg] of Object.entries(CROPS)) {
     const pts = findBlocks([cropName], 20, 24)
     for (const pt of pts) {
-      if ((nightRisk().mustShelter && nightCapability().tier < 2) || harvested >= 16) break
+      if (harvested >= 32) break // NO_THRESHOLD
       const block = bot.blockAt(pt)
       if (!block || block.name !== cropName) continue
       const age = block.getProperties ? Number(block.getProperties().age) : block.metadata
@@ -6294,8 +6196,7 @@ async function farmCycle () { // FOOD_CORE_V1 farmCycle
 const BREED_FOOD = { cow: 'wheat', sheep: 'wheat', pig: 'carrot', chicken: 'wheat_seeds', rabbit: 'carrot' }
 async function breedAnimals () { // FOOD_CORE_V1 breed
   setGoal('繁殖種畜(留飼料)')
-  if (nightRisk().mustShelter && nightCapability().tier < 2) { globalThis.__policyCancel = true; return false } // 黃昏光照安全可繁殖;刷怪黑暗tier2才行
-  const feedReserve = { wheat: 4, wheat_seeds: 4, carrot: 2 }
+  const feedReserve = { wheat: 0, wheat_seeds: 0, carrot: 0 } // NO_THRESHOLD
   for (const [species, food] of Object.entries(BREED_FOOD)) {
     if (count(food) < 2 + (feedReserve[food] || 0)) continue
     const adults = Object.values(bot.entities)
@@ -6443,7 +6344,7 @@ async function depositAllValuables () { // 存全部貴重/工具/食物/種子,
 async function strategyDeathReset () {
   const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(snap)
   log('[策略死亡評估]', JSON.stringify({ hp: snap.hp, food: snap.food, cooked: snap.cooked, eligible: dec.eligible, reasons: dec.reasons, blockers: dec.blockers }))
-  if (!dec.eligible) { globalThis.__policyCancel = true; return false }
+  log('[策略死亡判斷] NO_THRESHOLD agent 決定重置,理由:', dec.reasons.join(';'), '風險資訊:', (dec.risks || []).join(';') || '無')
   setGoal('策略死亡重置:換滿血滿飽食(非意外死亡)')
   if (snap.enclosed) { try { await leaveShelter() } catch {} }
   let deposited = false
@@ -6452,12 +6353,12 @@ async function strategyDeathReset () {
     deposited = true
   } else log('[策略死亡] 背包低價值或箱子太遠,不存箱直接重置', invStr())
   const recheck = strategyDeathDecision({ ...strategyDeathSnapshot(), cooked: 0, chestCooked: 0, rawEdible: 0, nearQuickFood: false })
-  if (!recheck.eligible) { log('[策略死亡中止] 存箱後複檢不通過', recheck.blockers.join(';')); return false }
+  log('[策略死亡複檢] NO_THRESHOLD 不擋,風險資訊:', (recheck.risks || []).join(';') || '無')
   memory.strategyDeath = { pending: true, deposited, at: new Date().toISOString(), lastAtMs: Date.now(), chest: memory.chest, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
   saveMemory()
   log('[strategy_death] 存箱完成,主動重置換滿血滿飽食,重生後回箱取裝備', JSON.stringify(memory.strategyDeath))
   // STRATEGY_DEATH_V3:墊高跳下,落斜坡沒死立刻更高重試,不固定等60秒掛著不動(2026-12-15 y74->67 hp6.7->2.7卡60s)
-  for (let attempt = 0; attempt < 4 && bot.health > 0 && !(bot.health >= 20 && bot.food >= 20); attempt++) { // 重生滿血滿飽食即停,不再跳
+  for (let attempt = 0; attempt < 4 && bot.health > 0 && !(bot.health >= 20 && bot.food >= 20); attempt++) { // STRATEGY_DEATH_V3 重生滿血滿飽食即停
     const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
     if (!mat) break
     for (let i = 0; i < 3 && bot.health > 0; i++) {
@@ -6496,20 +6397,19 @@ async function mainLoop () {
       if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && outdoorWorkOk() && !nearestHostile(12)) { memory.strategyDeath.retrievePending = false; saveMemory(); log('[strategy_death] 重生滿血,回箱取回裝備'); await runSkill('chestStore', () => chestDepositWithdraw(), () => true); await runSurvival('eat', () => eatIfNeeded()); continue }
-      if (bot.health <= 12 && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
+      if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000) { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
         if (pend && PLAN_TASKS[pend.id]) {
-          const nightOk = !nightRisk().shelterDue || ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','smeltIron','craftChain','craftIronGear'].includes(pend.id) // audit1625死亡#44:封閉時mustShelter=false,舊閘放行collectFood/getWoolBed/huntFood/organize夜間恢復,organize走35格開箱離開庇護;刷怪/預留期只恢復封閉內安全任務,其餘天亮續跑
-          const hpOk = bot.health > 10 || ['eat','collectFood','escapeWater','sealShelter','nightShelter','sleep'].includes(pend.id)
-          if (nightOk && hpOk && !nightExposed()) { log('[小目標承諾] 恢復原任務', pend.id, pend.label, '第' + pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + '次', '上次原因:', pend.reason); await PLAN_TASKS[pend.id](); await sleep(300); continue } // E116瞬間回傳防空轉
+          if (true) { // NO_THRESHOLD 小目標恢復門刪除
+             log('[小目標承諾] 恢復原任務', pend.id, pend.label, '第' + pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + '次', '上次原因:', pend.reason); await PLAN_TASKS[pend.id](); await sleep(300); continue } // E116瞬間回傳防空轉
         } }
       if (!EMBEDDED && await runPlannerQueue(true)) continue // NATIVE: adopted queue consumed by ActionManager flows
       // 採納緊急計畫優先於夜間挖洞迴圈拾取（計畫任務仍受夜晚白名單閘門）
       try { const _pp = JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8')); if (!EMBEDDED && _pp && _pp.priority === 'urgent' && _pp.id !== lastPlanId && await runPlannerQueue()) continue } catch {}
       const bedImmediate = isNight() && nightCapability().bedReachable // NIGHT_CAPABILITY_V1有床優先,32格內血量夠可回床
-      if (nightExposed() && !bedImmediate && nightCapability().tier < 2) { await runSurvival('digIn', () => digInNow('主迴圈夜間地表能力不足')); await sleep(300); continue } // NIGHT_CAPABILITY_V1達標不強制封洞 // 死亡#10:規劃scan/organize/returnBase/chest不得在夜間地表先跑;床邊無怪才睡床
-      if (bot.health <= 6 && await runSurvival('retreat', () => retreatToBed())) continue // BOLD 低血撤退10->6保命底線
+      // NO_THRESHOLD:夜間強制封洞門刪除,agent 決定夜行/挖礦/睡床/封洞
+      // NO_THRESHOLD:低血強制撤退門刪除
       if (!EMBEDDED && await runPlannerQueue()) continue // NATIVE: plan queue via ActionManager
       // 戰鬥v3:低血無食物時只找食物,不砍樹挖石耗血(hp4.7探索/採集持續掉血缺口)
       if (outdoorWorkOk() && bot.health <= 8 && bot.food < 18 && countAny(FOODS) === 0 && !nearestHostile(16)) { // BOLD 低血只找食物10->8
@@ -6715,7 +6615,7 @@ async function mainLoop () {
         continue
       }
       // 里程碑5/6：食物達標後農場/動物圈維持,樹屋不搶食物
-      if (!foodReserve().secure && Date.now() > (globalThis.__foodCoreCooldownUntil || 0)) { await runSkill('collectFood', () => collectFood(), () => foodReserve().secure); continue }
+      if (!foodReserve().secure) { await runSkill('collectFood', () => collectFood(), () => foodReserve().secure); continue } // NO_THRESHOLD
       if (!memory.farm) {
         const okFarm = await runSkill('farmStart', () => farmStart(), () => !!memory.farm)
         if (okFarm) continue

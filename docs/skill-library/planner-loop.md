@@ -198,3 +198,8 @@ state.humanOpening 每輪給 phase/near(羊牛豬雞村民距離)/bed/food/start
 - 排程偏向主線進度而非安全填充：熟食>=4並行 mineIron、夜間 tier2/3 排 staircaseMine/mineIron/collectFood，不排 organize 乾等。
 - 門檻以 boldProgress state 為準（stage/nextTask/gates）；只有 boldProgress.blockers 非空（hp<=8/低氧/creeper<10）才保守保命。
 - 探索/狩獵/床門檻已放寬（見 strategy-guide BOLD_PROGRESS_V1），planner 不要用舊保守門檻自我設限。
+
+
+## NO_THRESHOLD_V1（2026-12-15 使用者最終指示）
+
+不設任何技能/策略硬門檻：策略自殺、戰鬥、食物、夜間、探索、床、基地、挖礦、存箱、打龍、失敗熔斷、冷卻、夜間延後全部刪除。技能只提供風險/勝算/資源資訊，agent 依目標、環境、資源、勝算、留言建議自行決定並記錄理由，失敗學習換策略。只保留遊戲物理不可能（沒材料不能合成、沒採集工具礦無掉落、基岩不可破、氧氣/熔岩/墜落傷害）與反射保命動作本身（上浮、逃跑、拉距、封洞、進食）。

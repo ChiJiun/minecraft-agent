@@ -27,7 +27,7 @@ for (let i = 0; i < 3; i++) br.record('x', false, 10); br.reset(); assert.ok(br.
 // bot.js wiring: outer runSkill checks + records; dedupe/drop are not failures; death resets
 const bot = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
 const rs = bot.slice(bot.indexOf('async function runSkill ('), bot.indexOf('async function runSkillLegacy'))
-assert.ok(/_skillBreaker\.check\(name, reflex\)/.test(rs) && /_skillBreaker\.record\(/.test(rs))
+assert.ok(/_skillBreaker\.record\(/.test(rs) && !/_skillBreaker\.check/.test(rs), 'NO_THRESHOLD breaker records only, never blocks')
 assert.ok((rs.match(/meta\.skipped = true/g) || []).length >= 3, 'dedupe / queue full / ActionManager skip not counted')
 assert.ok(/__deathAt = Date\.now\(\); _skillBreaker\.reset\(\)/.test(bot), 'death resets breaker')
 console.log('FAST_FAIL_BREAKER_V1 PASS')

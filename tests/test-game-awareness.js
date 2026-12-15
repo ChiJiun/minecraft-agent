@@ -256,7 +256,7 @@ t('facade: tick, remembered food, rule block, experience, persistence, kill swit
   assert.strictEqual(a.knownFood([0, 64, 0])[0].what, 'cow')
   assert.ok(a.threat().rangedWithLos === 1)
   const pre = a.preCheck('gatherWood', { pos: [0, 64, 0], hp: 9 })
-  assert.strictEqual(pre.allow, false, 'low hp + skeleton with line of sight blocks wood gathering')
+  assert.strictEqual(pre.allow, true, 'NO_THRESHOLD awareness warns, never blocks')
   assert.strictEqual(pre.rule.instead, 'retreat')
   const ok = a.preCheck('escapeWater', { pos: [0, 64, 0], hp: 3, inWater: true })
   assert.strictEqual(ok.allow, true, 'survival never blocked')

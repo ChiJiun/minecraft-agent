@@ -1,28 +1,7 @@
-// EXPLORE_DEPRIORITIZE_V1: explore is lowest-priority filler; living circle first
-const fs = require('fs'); const assert = require('assert'); const _p = require('path')
-const cand = [process.env.BOT_JS, _p.join(__dirname, '../../next/bot.js'), _p.join(__dirname, '../src/bot/bot.js')].filter(Boolean)
-const src = fs.readFileSync(cand.find(c => fs.existsSync(c) && fs.readFileSync(c, 'utf8').includes('exploreGateDecision')), 'utf8')
-const seg = src.slice(src.indexOf('function exploreGateDecision'), src.indexOf('function exploreGateSnapshot'))
-const { exploreGateDecision } = new Function(seg + ';return {exploreGateDecision}')( )
-const ok = { purpose: 'filler', cooked: 8, hp: 20, food: 20, secondsToSpawn: 600, mustShelter: false, hasStoneTools: true, hasWeapon: true, anchorKnown: true, anchorDist: 10, mainlinePending: [], hostileNear: false, inWater: false }
-assert.strictEqual(exploreGateDecision(ok).ok, true, 'living circle complete -> filler allowed')
-assert.ok(exploreGateDecision(ok).maxDist <= 48, 'BOLD filler capped 48')
-assert.strictEqual(exploreGateDecision({ ...ok, cooked: 0 }).ok, false, 'no cooked food -> no explore (user complaint case hp6.7/food0)')
-assert.strictEqual(exploreGateDecision({ ...ok, hp: 6.7, food: 0 }).ok, false, 'low hp/food -> no explore')
-assert.strictEqual(exploreGateDecision({ ...ok, mainlinePending: ['床'] }).ok, true, 'BOLD bed pending no longer blocks explore')
-assert.strictEqual(exploreGateDecision({ ...ok, mainlinePending: ['鐵'] }).ok, true, 'BOLD iron pending no longer blocks explore')
-assert.strictEqual(exploreGateDecision({ ...ok, mainlinePending: ['食物'] }).ok, false, 'food pending blocks explore')
-assert.strictEqual(exploreGateDecision({ ...ok, anchorKnown: false }).ok, false, 'no anchor -> no filler')
-assert.strictEqual(exploreGateDecision({ ...ok, anchorDist: 100 }).ok, false, 'anchor>96 return first')
-assert.strictEqual(exploreGateDecision({ ...ok, secondsToSpawn: 100 }).ok, false, 'daylight insufficient')
-assert.strictEqual(exploreGateDecision({ ...ok, mustShelter: true }).ok, false, 'night -> no explore')
-const rel = { ...ok, purpose: 'relocate', cooked: 0, mainlinePending: ['食物','床'] }
-assert.strictEqual(exploreGateDecision(rel).ok, true, 'directed relocate for food allowed')
-assert.ok(exploreGateDecision(rel).maxDist <= 48, 'BOLD relocate capped 48')
-assert.strictEqual(exploreGateDecision({ ...rel, hp: 5 }).ok, false, 'hp<6 relocate blocked')
-assert.strictEqual(exploreGateDecision({ ...rel, secondsToSpawn: 100 }).ok, false, 'dusk relocate blocked')
-assert.strictEqual(exploreGateDecision({ ...rel, hasWeapon: false }).ok, false, 'unarmed relocate blocked')
-assert.strictEqual(exploreGateDecision({ ...rel, hasWeapon: false, toolsExempt: true }).ok, true, 'find-tree/stone exempt')
-for (const k of ['EXPLORE_DEPRIORITIZE_V1', '預設目標=生活圈(食物→床→基地→箱子→鐵)', '探索閘門', '夜間任務不含explore']) assert.ok(src.includes(k), k)
-assert.ok(!src.includes("setGoal('探索周遭')"), 'goal no longer explore surroundings')
-console.log('test-explore-gate PASS')
+const fs=require('fs'),assert=require('assert'),_p=require('path')
+const src=fs.readFileSync(_p.join(__dirname,'../src/bot/bot.js'),'utf8')
+function fn(name,next){const seg=src.slice(src.indexOf('function '+name),src.indexOf('function '+next));return new Function(seg+';return '+name)()}
+
+const f=fn('exploreGateDecision','exploreGateSnapshot')
+for(const s of [{cooked:0,hp:2,food:0,mustShelter:true,hostileNear:true,inWater:true},{cooked:8,hp:20,food:20}]){const d=f(s);assert.strictEqual(d.ok,true);assert.deepStrictEqual(d.blockers,[]);assert.strictEqual(d.maxDist,64)}
+console.log('test-explore-gate PASS NO_THRESHOLD')
