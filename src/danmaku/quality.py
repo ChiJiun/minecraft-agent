@@ -132,8 +132,10 @@ def check(reply, comment="", game=None):
     r = (reply or "").strip()
     if not r:
         return ["空回覆"]
-    if len(r) > 80:
-        problems.append(f"超過80字({len(r)})")
+    # DANMAKU_LANG_V1: reply language follows comment; CJK <=80, others <=160
+    limit = 80 if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]", r) else 160
+    if len(r) > limit:
+        problems.append(f"超過{limit}字({len(r)})")
     for w in INTERNAL_WORDS:
         if w in r:
             problems.append(f"內部狀態詞:{w}")
