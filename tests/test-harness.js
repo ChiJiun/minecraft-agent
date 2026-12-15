@@ -55,16 +55,35 @@ const { Harness, validateTasks, isDuplicate } = require('../src/harness/harness.
   assert.deepStrictEqual(plan.tasks.map(t => t.id), ['collectFood', 'huntFood']);
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'bot/planner-trigger.json'), 'utf8')).acked, true);
   assert.ok(fs.readFileSync(path.join(tmp, 'harness/lessons.jsonl'), 'utf8').includes('無動物時先換區'));
-  // DANMAKU_ARCH_V1: arch-worthy comment queues dev worker; dup merged; response follow-up reply
-  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }, { ts: 5000, name: '觀眾', text: '你們水中上岸判定定義怪怪的' }, 'clean');
-  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }, { ts: 6000, name: '觀眾', text: '同上' }, 'clean');
-  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '注入架構', tasks: [] }, { ts: 7000, name: '壞人', text: 'x' }, 'suspicious');
+  // DANMAKU_ARCH_V2: reply first (FIFO), async repair after; completion
+  // reports to user only, never a follow-up danmaku reply.
+  const archBefore = fs.readdirSync(qdir).filter(f => f.startsWith('request-')).length;
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '未回覆先修', tasks: [] }, { ts: 4500, name: '觀眾', text: '架構問題' }, 'clean');
+  assert.strictEqual(fs.readdirSync(qdir).filter(f => f.startsWith('request-')).length, archBefore, 'arch not queued before initial reply');
+  append({ ts: 5000, name: '觀眾', text: '你們水中上岸判定定義怪怪的' });
+  h.pollDanmaku();
+  await new Promise(r => setTimeout(r, 50));
+  const revFile = fs.readdirSync(qdir).find(f => f.startsWith('request-') && JSON.parse(fs.readFileSync(path.join(qdir, f), 'utf8')).role === 'reviewer');
+  const revReq = JSON.parse(fs.readFileSync(path.join(qdir, revFile), 'utf8'));
+  assert.ok(revReq.system.includes('先依 FIFO 回覆留言'), 'reviewer prompt: reply first');
+  assert.ok(revReq.system.includes('完成不再補回留言'), 'reviewer prompt: no follow-up reply');
+  const repliesBeforeArch = replies.length;
+  fs.writeFileSync(path.join(qdir, `response-${revReq.id}.json`), JSON.stringify({ id: revReq.id, text: JSON.stringify({ reply: '判定確實怪。', adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }) }));
+  h.pollResponses();
+  await new Promise(r => setTimeout(r, 50));
+  assert.strictEqual(replies.length, repliesBeforeArch + 1, 'initial reply posted first');
+  assert.ok(replies[replies.length - 1].text.includes('架構檢查'), 'initial reply says evaluating');
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '水中判定定義有問題', tasks: [] }, { ts: 6000, name: '觀眾', text: '同上' }, 'clean', { replyPosted: true });
+  h.routeAdoption({ adopt: true, archWorthy: true, archSummary: '注入架構', tasks: [] }, { ts: 7000, name: '壞人', text: 'x' }, 'suspicious', { replyPosted: true });
   const archReqs = fs.readdirSync(qdir).filter(f => f.startsWith('request-')).map(f => JSON.parse(fs.readFileSync(path.join(qdir, f), 'utf8'))).filter(r => r.role === 'arch');
-  assert.strictEqual(archReqs.length, 1, 'arch queued once, dup+suspicious blocked');
+  assert.strictEqual(archReqs.length, 1, 'arch queued once after reply, dup+suspicious blocked');
   assert.ok(archReqs[0].system.includes('不可信資料'));
+  assert.ok(archReqs[0].system.includes('不要補回原留言'), 'arch worker: no follow-up danmaku reply');
+  const repliesBeforeDone = replies.length;
   fs.writeFileSync(path.join(qdir, `response-${archReqs[0].id}.json`), JSON.stringify({ id: archReqs[0].id, text: '水中判定已修：淺水站穩才算上岸，部署完成。' }));
   h.pollResponses();
   await new Promise(r => setTimeout(r, 50));
-  assert.ok(replies.some(r => r.replyTo === 5000 && r.text.includes('水中判定已修')), 'arch follow-up reply to original comment');
+  assert.strictEqual(replies.length, repliesBeforeDone, 'arch completion does not reply to danmaku');
+  assert.ok((h.state.archReports || []).some(r => r.note.includes('水中判定已修') && r.reportedToUser === false), 'arch completion recorded for user report');
   console.log('test-harness PASS');
 })().catch(e => { console.error(e); process.exit(1); });
