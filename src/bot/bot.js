@@ -99,6 +99,7 @@ const SEED_RESERVE = { wheat_seeds: 0, carrot: 0, potato: 0, beetroot_seeds: 0 }
 const FOOD_TARGET = { carry: 4, chest: 8 } // SIMPLIFY_V1 熟食目標8+16->4+8,夠推進即可
 const ANIMALS = ['pig', 'cow', 'sheep', 'chicken', 'rabbit']
 const HOSTILES = ['zombie', 'skeleton', 'spider', 'creeper', 'enderman', 'witch', 'drowned', 'husk', 'stray', 'pillager']
+const NPC_ENTITIES = ['villager', 'wandering_trader', 'trader_llama', 'iron_golem', 'snow_golem', 'allay'] // ENTITY_PERCEPTION_V1: NPCs are sensed like animals/hostiles, not invisible
 let currentGoal = 'Starting'
 let busyLooking = false
 let sheltered = false
@@ -628,14 +629,14 @@ function buildInfoMemory (now = Date.now()) {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
       const ents = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity).map(e => ({ name: e.name || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] })).sort((a, b) => a.dist - b.dist)
-      nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null }
+      nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 10), entities: ents.filter(e => e.name !== 'item').slice(0, 16), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null } // ENTITY_PERCEPTION_V1
       tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, skill: typeof currentSkill !== 'undefined' ? currentSkill : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [], commit: (typeof taskCommit !== 'undefined' && taskCommit) ? { id: taskCommit.id || null, label: taskCommit.label || null, attempt: taskCommit.attempt || null } : null } // INFO_CACHE_V1
       food = typeof foodReserve === 'function' ? foodReserve() : null
       for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
     }
   } catch {}
   const _out = { version: 4, kind: 'info-memory', updatedAt: new Date(now).toISOString(),
-    _schema: { self: 'Position/health/hunger/oxygen/experience/held item/dimension/goal', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, blocks', tasks: 'Current goal and queue', food: 'Food reserves' },
+    _schema: { self: 'Position/health/hunger/oxygen/experience/held item/dimension/goal', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves' },
     nearby, tasks, food,
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
@@ -736,8 +737,8 @@ try {
     if (typeof applyInfoBlockMutation === 'function') applyInfoBlockMutation(oldName, newName, pt)
     touchInfoMemory('block-mutation:' + (oldName || '?') + '->' + (newName || '?'), true)
   } catch {} })
-  const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || e.name === 'villager') } catch { return false } }
-  bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : 'animals'), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
+  const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || NPC_ENTITIES.includes(e.name)) } catch { return false } } // ENTITY_PERCEPTION_V1
+  bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
   bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
 function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
@@ -2730,9 +2731,10 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
   try {
     if (!bot.entity) return
     const pos = bot.entity.position
-    const nearbyEntities = Object.values(bot.entities || {})
-      .filter(e => e && e.position && e !== bot.entity && e.position.distanceTo(pos) < 24)
-      .slice(0, 20).map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] }))
+    const nearbyEntities = Object.values(bot.entities || {}) // ENTITY_PERCEPTION_V1: sort by distance before capping (was arbitrary order, NPC could be cut), radius 48
+      .filter(e => e && e.position && e !== bot.entity && e.name !== 'item' && e.position.distanceTo(pos) < 48)
+      .map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] }))
+      .sort((a, b) => a.dist - b.dist).slice(0, 24)
     const nearbyBlocks = nearbyBlocksCached() // NO_BLOCK_V1: one cached scan shared with world query (was 11+11 findBlocks radius32 every snapshot)
     const invMap = {}; for (const i of inv()) invMap[i.name] = (invMap[i.name] || 0) + i.count
     const slots = bot.inventory.slots.map((i, idx) => i ? { slot: idx, name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null } : null)
@@ -4048,7 +4050,7 @@ function scanInfoResources () {
       if (!e || !e.position || e === bot.entity || e.position.distanceTo(p) > 48) continue
       if (ANIMALS.includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
       else if (e.name === 'villager') { recordPlaceMemory('villages', 'villager', e.position); villageSignals += 2; villagePt = e.position }
-      else if (e.name === 'iron_golem' || e.name === 'wandering_trader') recordPlaceMemory('structures', e.name, e.position)
+      else if (NPC_ENTITIES.includes(e.name)) recordPlaceMemory('structures', e.name, e.position) // ENTITY_PERCEPTION_V1 incl trader_llama
       else if (typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)) recordPlaceMemory('dangers', e.name, e.position) // INFO_CACHE_V1 hostile sightings are danger cache
       else if (['wolf','cat','horse','donkey','mule','llama','fox','bee','turtle','axolotl','frog','goat','panda','polar_bear','dolphin','squid','glow_squid','bat','parrot','ocelot'].includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
     }
@@ -8408,10 +8410,10 @@ async function breedAnimals () { // FOOD_CORE_V1 breed
 }
 async function tradeVillager () {
   setGoal('Villager trading')
-  const villager = Object.values(bot.entities)
-    .filter(e => e.name === 'villager' && e.position && bot.entity.position.distanceTo(e.position) < 48)
+  const villager = Object.values(bot.entities) // ENTITY_PERCEPTION_V1: wandering trader trades too
+    .filter(e => ['villager', 'wandering_trader'].includes(e.name) && e.position && bot.entity.position.distanceTo(e.position) < 48)
     .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0]
-  if (!villager) { log('[trading] no villagers nearby'); return false }
+  if (!villager) { log('[trading] no villager/wandering_trader nearby'); return false } log('[trading] target', villager.name, Math.round(bot.entity.position.distanceTo(villager.position)), 'blocks')
   if (bot.entity.position.distanceTo(villager.position) > 3) await gotoNear(villager.position, 2, 20000)
   try {
     const window = await withTimeout(bot.openVillager(villager), 10000, 'Start villager trading')
