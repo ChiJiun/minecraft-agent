@@ -6428,23 +6428,26 @@ async function strategyDeathReset () {
   memory.strategyDeath = { pending: true, deposited, at: new Date().toISOString(), lastAtMs: Date.now(), chest: memory.chest, anchor: snap.anchor, hp: snap.hp, food: snap.food, reason: dec.reasons.join(';') }
   saveMemory()
   log('[strategy_death] 存箱完成,主動重置換滿血滿飽食,重生後回箱取裝備', JSON.stringify(memory.strategyDeath))
-  // 最快可控:墊高12格跳下(不破壞箱子/地形主體);無方塊則找水溺水
-  const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
-  if (mat) {
-    // 封閉庇護天花板擋柱高:先挖穿頭頂再柱高,最多3輪
+  // STRATEGY_DEATH_V3:墊高跳下,落斜坡沒死立刻更高重試,不固定等60秒掛著不動(2026-12-15 y74->67 hp6.7->2.7卡60s)
+  for (let attempt = 0; attempt < 4 && bot.health > 0 && !(bot.health >= 20 && bot.food >= 20); attempt++) { // 重生滿血滿飽食即停,不再跳
+    const mat = ['cobblestone', 'dirt'].find(n => count(n) >= 10)
+    if (!mat) break
     for (let i = 0; i < 3 && bot.health > 0; i++) {
       const y0 = bot.entity.position.y
-      await pillarUp(12)
-      if (bot.entity.position.y > y0 + 8) break
+      await pillarUp(16 + attempt * 6)
+      if (bot.entity.position.y > y0 + 12) break
       const head = bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))
       if (head && head.boundingBox === 'block') { log('[策略死亡] 挖穿天花板', head.name); await digBlock(head, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']) } else break
     }
+    log('[策略死亡] 跳下重置 attempt', attempt + 1, 'y=', Math.floor(bot.entity.position.y), 'hp=', bot.health)
     bot.setControlState('forward', true); await sleep(900); bot.setControlState('forward', false)
-  } else {
-    const waters = findBlocks(['water'], 16, 4)
-    if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true) }
+    for (let i = 0; i < 50 && bot.health > 0; i++) { await sleep(100); if (bot.entity.onGround && Math.abs(bot.entity.velocity.y) < 0.1) break }
+    if (bot.health > 0) log('[策略死亡] 落地未死亡 hp=', bot.health, '立即更高重試')
   }
-  for (let i = 0; i < 60 && bot.health > 0; i++) await sleep(1000)
+  if (bot.health > 0 && !['cobblestone', 'dirt'].some(n => count(n) >= 10)) {
+    const waters = findBlocks(['water'], 16, 4)
+    if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true); for (let i = 0; i < 25 && bot.health > 0; i++) await sleep(1000) }
+  }
   if (bot.health > 0) { log('[strategy_death] 重置未死亡,取消pending回正常生存'); memory.strategyDeath.pending = false; saveMemory(); return false }
   return true
 }
