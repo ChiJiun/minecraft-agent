@@ -55,4 +55,15 @@ assert.ok(src.includes("recordBed(bedBlock.position, 'sleep')"), 'placeBedAndSle
 assert.ok(src.includes("recordBed(c.pt, 'salvage-village')"), 'salvage village bed records places.bed')
 assert.ok(src.includes('bedHome: bedHomeInfo()'), 'state exposes bedHome decision')
 assert.ok(src.includes('activateBlock(bedBlock)'), 'daytime bed click sets respawn')
+// BED_RETRIEVE_V1: roadside bed slept in far from base anchors is retrieved and
+// carried; a bed at the base anchor stays as the respawn point.
+const retM = src.match(/function bedRetrieveDecision[\s\S]*?\n}/)
+assert.ok(retM, 'bedRetrieveDecision exists')
+const retrieve = eval('(' + retM[0].replace('function bedRetrieveDecision', 'function') + ')')
+assert.strictEqual(retrieve({ anchorDist: 150, slept: true, hp: 20, hostileDist: 999 }).action, 'retrieve', 'far roadside bed retrieved')
+assert.strictEqual(retrieve({ anchorDist: 2, slept: true, hp: 20, hostileDist: 999 }).action, 'keep', 'base bed kept as respawn')
+assert.strictEqual(retrieve({ anchorDist: 150, slept: false, hp: 20, hostileDist: 999 }).action, 'keep', 'no reclaim before sleeping')
+assert.ok(src.includes("reclaimRoadsideBed(bot.blockAt(bedBlock.position), 'sleep')"), 'placeBedAndSleep reclaims roadside bed')
+assert.ok(src.includes("reclaimRoadsideBed(bot.blockAt(c.pt), 'salvage-village')"), 'salvage roadside sleep reclaims bed')
+assert.ok(src.includes('[bed retrieve] roadside bed recovered and carried'), 'reclaim logs carried bed')
 console.log('test-bed-home PASS')

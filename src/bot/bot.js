@@ -6096,6 +6096,7 @@ async function opportunisticCollect (context = '') {
             recordBed(c.pt, 'salvage-village')
             await withTimeout(bot.sleep(bedBlock), 15000, 'Sleep in roadside bed'); ok = true
             log('[opportunistic recovery] sleep in roadside bed to set respawn', c.pt.toString())
+            if (!isNight()) await reclaimRoadsideBed(bot.blockAt(c.pt), 'salvage-village') // BED_RETRIEVE_V1
           }
         } catch (e) { log('[opportunistic reclaim] Roadside bed sleep failed, record instead', e.message); recordPlaceMemory('salvage', c.name, c.pt) }
       } else if (c.kind === 'salvage:recycle') {
@@ -8431,6 +8432,37 @@ function bedHomeInfo () { // 2秒快取+背包簽名失效,避免planQueue/state
   globalThis.__bedHomeCache = { sig, at: Date.now(), dec }
   return dec
 }
+function bedRetrieveDecision (s = {}) { // BED_RETRIEVE_V1 (danmaku arch 2026-12-16): roadside bed left behind after sleeping; keep value decays with distance from base anchors, retrieve value grows, risk counted continuously
+  const anchorDist = Number.isFinite(s.anchorDist) ? s.anchorDist : 999
+  const keep = 90 * Math.exp(-anchorDist / 24)
+  const retrieve = 55 + Math.min(35, anchorDist * 0.25) - ((s.hostileDist ?? 999) <= 8 ? 25 : 0) - ((s.hp ?? 20) <= 6 ? 15 : 0)
+  return { action: s.slept && retrieve > keep ? 'retrieve' : 'keep', keep: Math.round(keep), retrieve: Math.round(retrieve), anchorDist: Math.round(anchorDist),
+    reason: 'anchorDist=' + Math.round(anchorDist) + ' keep-as-respawn=' + Math.round(keep) + ' retrieve-and-carry=' + Math.round(retrieve) }
+}
+async function reclaimRoadsideBed (bedBlock, source) { // BED_RETRIEVE_V1: after waking, break and carry a bed that is not a base respawn anchor; base beds stay
+  try {
+    if (!bedBlock || !bedBlock.name || !bedBlock.name.endsWith('_bed')) return false
+    const pos = bedBlock.position
+    const anchors = bedAnchors()
+    const anchorDist = anchors.length ? Math.min(...anchors.map(a => Math.hypot(pos.x - a.pos.x, pos.y - a.pos.y, pos.z - a.pos.z))) : 999
+    const hostile = typeof nearestHostile === 'function' ? nearestHostile(16) : null
+    const dec = bedRetrieveDecision({ anchorDist, slept: true, hp: bot.health, hostileDist: hostile ? bot.entity.position.distanceTo(hostile.position) : 999 })
+    log('[bed retrieve decision]', source || '', dec.action, dec.reason, pos.toString())
+    if (dec.action !== 'retrieve') return false
+    const fresh = bot.blockAt(pos)
+    if (!fresh || !fresh.name.endsWith('_bed')) return false
+    const ok = await digBlock(fresh, ['iron_axe', 'stone_axe', 'wooden_axe', 'iron_pickaxe', 'stone_pickaxe'])
+    if (ok) await collectDrops(8)
+    const got = inv().some(i => i.name.endsWith('_bed'))
+    if (got) {
+      if (memory.bed && Math.floor(memory.bed.x) === Math.floor(pos.x) && Math.floor(memory.bed.y) === Math.floor(pos.y) && Math.floor(memory.bed.z) === Math.floor(pos.z)) memory.bed = null
+      if (memory.places && memory.places.bed && Math.floor(memory.places.bed.x) === Math.floor(pos.x) && Math.floor(memory.places.bed.z) === Math.floor(pos.z)) memory.places.bed = null
+      saveMemory()
+      log('[bed retrieve] roadside bed recovered and carried, beds=', inv().filter(i => i.name.endsWith('_bed')).length)
+    } else log('[bed retrieve] dig/collect did not yield bed item, keeping recorded position', pos.toString())
+    return got
+  } catch (e) { log('[bed retrieve] failed', e.message); return false }
+}
 async function setRespawnByBed (bedBlock, source) { // 夜間睡覺跳夜;白天右鍵床設重生點
   if (!bedBlock) return false
   recordBed(bedBlock.position, source)
@@ -8440,6 +8472,7 @@ async function setRespawnByBed (bedBlock, source) { // 夜間睡覺跳夜;白天
       await withTimeout(bot.sleep(bedBlock), 15000, 'Place bed and sleep')
       for (let i = 0; i < 24 && isNight(); i++) await sleep(1000)
       log('[bed placement] sleep in bed complete time=', bot.time && bot.time.timeOfDay, 'Respawn point=', JSON.stringify(memory.bed))
+      if (!isNight() && !(source || '').startsWith('anchor:')) await reclaimRoadsideBed(bot.blockAt(bedBlock.position), source || 'beside') // BED_RETRIEVE_V1
       return !isNight()
     }
     await lookAtSmooth(bedBlock.position.offset(0.5, 0.4, 0.5))
@@ -8486,7 +8519,7 @@ async function placeBedBeside (source) {
     if (!isReplaceable(bot.blockAt(t)) || !below || below.boundingBox !== 'block') continue
     if (await placeAt(t, bedItem.name)) {
       const bedBlock = findBlocks([bedItem.name], 5, 4).map(pt => bot.blockAt(pt)).find(b => b && b.name.endsWith('_bed'))
-      if (bedBlock) { await setRespawnByBed(bedBlock, source || 'beside'); return !!memory.bed }
+      if (bedBlock) { await setRespawnByBed(bedBlock, source || 'beside'); return !!memory.bed || inv().some(i => i.name.endsWith('_bed')) } // BED_RETRIEVE_V1 carried bed counts as secured
     }
   }
   return false
@@ -9034,6 +9067,7 @@ async function placeBedAndSleep () {
     if (isNight()) throw new Error('Sleep did not skip night')
     recordBed(bedBlock.position, 'sleep')
     log('[slept in bed] Respawn point set', bedBlock.position.toString(), 'time=', bot.time?.timeOfDay)
+    await reclaimRoadsideBed(bot.blockAt(bedBlock.position), 'sleep') // BED_RETRIEVE_V1: do not leave roadside bed behind
     sheltered = false
     return true
   } catch (e) { log('[sleep in bed failed]', e.message); sheltered = false; return false }
