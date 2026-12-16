@@ -202,7 +202,7 @@ const BRIEF_CATEGORIES = [
   ['Bed information', 500], ['Furnace knowledge', 700],
   ['Night tradeoff', 300], ['Night opportunity', 400],
   ['Vitals', 300], ['Tool knowledge', 300], ['Status knowledge', 300],
-  ['Last death', 300], ['Respawn supply chest', 200], ['Local candidates', 500],
+  ['Boat information', 350], ['Last death', 300], ['Respawn supply chest', 200], ['Local candidates', 500],
 ];
 function plannerBriefExcerpt(text, maxChars = 7000) {
   const lines = String(text || '').split('\n');

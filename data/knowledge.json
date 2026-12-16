@@ -428,7 +428,7 @@
   },
   "humanTechniques": {
     "version": "1.21.4",
-    "importedAt": "2026-12-16-furnace-game-rules-v1",
+    "importedAt": "2026-12-16-boat-skill-v1",
     "source": "General human survival/combat/building techniques (an extension of the strategy-guide.md guide); 2026-12-14 additions on food cooking/saturation/shield wind-up/iron ore dead zones (Minecraft Wiki Cooking/Shield, saturation and iron generation guides)",
     "categories": {
       "combatMovement": {
@@ -1084,7 +1084,11 @@
           "After escaping water to shore, the dangerous shore area stays costly for every next target, not just exploration: trees, farm, or forage targets near that shore carry re-entry risk that decays with distance from the water and time ashore, and rises with hostile pressure, low oxygen recovery, and steep banks. Prefer first targets heading away from the water until footing, hp, and orientation are re-established; only return to shore targets when their value clearly beats the re-entry risk. Check: the first post-escape target direction points away from the escape shore",
           "Sealed underwater pockets drown by arithmetic: air lasts about 15 seconds, then damage is about 2 HP per second, and mining with the head underwater is about 5x slower without Aqua Affinity, so dig-out time must fit inside remaining air with margin. Before sealing or digging underwater, confirm an air space (door pocket or headroom above water), the exit direction, and that estimated dig time is well under remaining air; otherwise surface first and re-approach from shore. Check: never seal overhead in water without a breathing space and a timed exit",
           "Shore-exit cost is dominated by bank height above the water surface, not horizontal distance: a jump clears about 1.25 blocks, so a stand point more than about a block above the surface is a wall however near it is, while a low shore farther away is reachable. Score landing candidates by height-above-surface first and distance second, widen the search ring when every near candidate is a high bank instead of retrying the same lip, and count only horizontal progress while swimming - bobbing up and down in a water column is not progress toward shore. Before estimating a dig-a-notch exit, equip the right tool for the bank block, since held-item dig time can wrongly rule the notch out. Check: chosen landing stand height and horizontal progress are logged each escape round",
-          "Shallow grounded is its own water state, neither dry nor swimming: feet on the bottom with head in air means oxygen is safe and sealing or stepping to a neighbouring dry cell is cheap, while swimming or submerged means escape comes first. Every subsystem (water escape, night sealing, hunting, food gathering) must share that one state definition; when escape calls shallow 'ashore' but sealing calls it 'in water', the bot loops unsealed in spawn-dark terrain. As depth and submersion rise, escape priority rises; as footing and air confirm, seal-in-place cost falls below refusing to seal. Check: one logged water state drives escape, seal, and field-task decisions in the same minute"
+          "Shallow grounded is its own water state, neither dry nor swimming: feet on the bottom with head in air means oxygen is safe and sealing or stepping to a neighbouring dry cell is cheap, while swimming or submerged means escape comes first. Every subsystem (water escape, night sealing, hunting, food gathering) must share that one state definition; when escape calls shallow 'ashore' but sealing calls it 'in water', the bot loops unsealed in spawn-dark terrain. As depth and submersion rise, escape priority rises; as footing and air confirm, seal-in-place cost falls below refusing to seal. Check: one logged water state drives escape, seal, and field-task decisions in the same minute",
+          "Boat mechanics (BOAT_SKILL_V1): a boat is 5 same-species planks (chest boat adds a chest, bamboo raft is the bamboo variant), top speed about 8 blocks/s on water with no hunger cost versus sprint-swim about 3.9, two seats, sneak dismounts toward the facing direction, and breaking it by hand recovers the item (a strong tool hit can shatter it and hurt a passenger). Lily pads break on contact, magma-block bubble columns sink and rock boats, and ice makes boats very fast and slippery",
+          "Placing a boat needs clear water roughly a boat-length from the swimmer: right-clicking the water surface too close spawns the boat colliding with your own body and the placement is rejected, leaving the boat in inventory. Aim at open water about 2 blocks away with air above, verify the boat entity appeared or the inventory count dropped, then look directly at the boat and right-click to board; sneaking prevents mounting",
+          "Steering a boat is paddle input, not walking: forward paddles both oars, one-sided paddling turns the bow away from that oar, and reverse paddling backs up and turns the other way. Steer continuously toward the target shore, correct heading as it drifts, back-turn when the bow is stuck on a bank or obstacle, and approach a low shore slowly so sneak-dismount lands on solid ground instead of back in deep water",
+          "After docking, recover the boat by breaking it by hand and picking up the drop when it is safe; a boat left behind is 5 planks of water insurance lost. An empty boat beside an animal also traps it as a passenger, but a boat you are riding cannot suck creatures in, so trapping and travel are different uses of the same item"
         ]
       },
       "criticalHpTriage": {
@@ -1335,7 +1339,8 @@
       "dimension": "dimensionTravel",
       "portal": "dimensionTravel",
       "nether": "dimensionTravel",
-      "workstation": "workstations"
+      "workstation": "workstations",
+      "boat": "waterEscapeShipwreck"
     },
     "sources": [
       "https://minecraft.wiki/w/Charcoal",
