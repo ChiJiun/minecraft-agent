@@ -430,7 +430,7 @@ function kbRetrieve (tags, skill, limit = 8) {
 }
 function kbLiveCtx (skill) {
   const p = bot.entity.position
-  return { skill, hp: bot.health, food: bot.food, cooked: countAny(COOKED_FOODS), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20,
+  return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // VITALS_INFO_V1
     isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
     hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
     hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
@@ -453,7 +453,7 @@ function kbExecutableChecks (ctx = {}) {
   add('charcoal-bootstrap', c.dark && c.torches === 0 && c.wood > 0 ? 3 : 0, 'without coal, smelt logs into charcoal to bootstrap torches')
   add('craft-2x2', c.needSmallCraft ? 2 : 0, 'planks/sticks/torches are 2x2 crafts; no need to run to a crafting table')
   add('table-carry', c.tablesNearby > 1 ? 2.5 : 0, 'reclaim stray crafting tables and carry one; keep only one at base')
-  add('regen-saturation', c.hp < 20 && c.food < 18 && (c.cooked > 0 || c.rawFood > 0) ? (18 - c.food) * 0.25 : 0, 'slow regen starts at food 18, fast regen at 20 with saturation; eat enough')
+  add('regen-saturation', (c.cooked > 0 || c.rawFood > 0) ? Math.max(0, 18 - c.food) * 0.25 + Math.max(0, 6 - (c.saturation ?? 0)) * 0.18 + (c.hp < 20 && c.food >= 20 && (c.saturation ?? 0) === 0 ? 1.2 : 0) : 0, 'slow regen starts at hunger 18, fast regen at hunger 20 with saturation>0; saturation is the hidden buffer, top it up with cooked food') // VITALS_INFO_V1
   add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, 'cook raw food in batches; one coal smelts exactly 8 items')
   add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, 'without coal, a campfire cooks food and provides light')
   add('food-reserve-gap', Math.max(0, 12 - c.cooked) * 0.18, 'the bigger the cooked-food reserve gap, the higher hunting/farming/bread priority')
@@ -546,7 +546,7 @@ function goalScorerTop () {
     const gate = beginnerOpeningGate(r, hasBed, has('chest') || !!memory.chest, baseDone)
     const run = { food: true, storage: true, iron: true, coal: true, base: true } // NO_THRESHOLD:分支全可行,評分決定
     const known = a.knownFood(_awPos(), 96)
-    const ctx = { food: bot.food, edible: countAny(FOODS), foodReserve: r, openingComplete: gate.openingComplete, hasBed, wool: inv().filter(i => i.name.endsWith('_wool')).reduce((x, i) => x + i.count, 0),
+    const ctx = { food: bot.food, saturation: bot.foodSaturation ?? 0, vitals: r.vitals, edible: countAny(FOODS), foodReserve: r, openingComplete: gate.openingComplete, hasBed, wool: inv().filter(i => i.name.endsWith('_wool')).reduce((x, i) => x + i.count, 0),
       starterBaseDone: baseDone, baseBuildOk: run.base, ironGearDone: ironGearDone(), ironReady: run.iron, ironIngots: count('iron_ingot'), rawIron: count('raw_iron'), hasFurnace: has('furnace'),
       torches: count('torch'), hasStonePick: has('stone_pickaxe'), hasStoneSword: has('stone_sword'), needsStorage: run.storage, chestFeasible: true, freeSlots: freeSlots(),
       secondsToSpawn: nightRisk().secondsToSpawn, knownFoodDist: known.length ? known[0].dist : null, knownSheepDist: (known.find(k => k.what === 'sheep') || {}).dist ?? null,
@@ -736,7 +736,7 @@ function actionInfoFacts (key) {
   const p = bot.entity ? bot.entity.position : null
   const pos = p ? { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) } : null
   try {
-    if (key === 'food') { const r = foodReserve(); return { carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, deficitScore: r.deficitScore, secure: r.secure, pendingFurnace: _actionPos(memory.pendingFurnace) } }
+    if (key === 'food') { const r = foodReserve(); return { hunger: r.vitals.hunger, saturation: r.vitals.saturation, effectiveSatiety: r.vitals.effectiveSatiety, satietyUrgency: r.vitals.urgency, carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, deficitScore: r.deficitScore, secure: r.secure, pendingFurnace: _actionPos(memory.pendingFurnace) } } // VITALS_INFO_V1
     if (key === 'storage') return { chest: _actionPos(memory.chest), chestContentsKnown: !!memory.chestContents, respawnChest: _actionPos(memory.respawnChest || (memory.places && memory.places.respawnChest)), excess: storageExcess() }
     if (key === 'inventory') { const f = organizeFragmentation(bot.inventory.slots); return { freeSlots: freeSlots(), fragmentation: f.score, excess: storageExcess() } }
     if (key === 'gear') {
@@ -751,7 +751,7 @@ function actionInfoFacts (key) {
     if (key === 'exploration') return { pos, buckets: pos ? [[Math.floor(pos.x / 32), Math.floor(pos.z / 32)]] : [] }
     if (key === 'scan') { const s = memory.lastScan || {}; return { pos: Array.isArray(s.pos) ? { x: s.pos[0], y: s.pos[1], z: s.pos[2] } : pos, entities: Array.isArray(s.entities) ? s.entities.slice(0, 8).map(e => e.name + '@' + e.dist) : [], blockTypes: s.blocks ? Object.keys(s.blocks).slice(0, 10) : [] } }
     if (key === 'travel') return { pos, atBase: !!(memory.base && p && p.distanceTo(new Vec3(memory.base.x, memory.base.y, memory.base.z)) < 8), atBed: !!(memory.bed && p && p.distanceTo(new Vec3(memory.bed.x, memory.bed.y, memory.bed.z)) < 8) }
-    if (key === 'safety') return { pos, enclosed: isEnclosedNow(), inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, hp: Math.round(bot.health || 0), food: bot.food || 0 }
+    if (key === 'safety') return { pos, enclosed: isEnclosedNow(), inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, hp: Math.round(bot.health || 0), food: bot.food || 0, saturation: bot.foodSaturation ?? null } // VITALS_INFO_V1
     if (key === 'village') return { village: _actionPos(memory.village || (memory.places && memory.places.village)) }
     if (key === 'portal') return { pos, obsidian: count('obsidian') }
   } catch {}
@@ -797,7 +797,7 @@ function buildInfoMemory (now = Date.now()) {
   try {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
-      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null }
+      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, exhaustion: bot.foodExhaustion ?? null, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null }
       for (const i of inv()) inventory[i.name] = (inventory[i.name] || 0) + i.count
       const slot = idx => { const i = bot.inventory.slots[idx]; return i ? { name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null } : null }
       equipment = { head: slot(5), torso: slot(6), legs: slot(7), feet: slot(8), mainHand: slot(bot.inventory.selectedItem ? 36 + bot.quickBarSlot : 36), offHand: slot(45), tools: inv().filter(i => /_(pickaxe|axe|sword|shovel|hoe)$/.test(i.name) || i.name === 'shield' || i.name === 'bow').map(i => ({ name: i.name, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null })) }
@@ -821,7 +821,7 @@ function buildInfoMemory (now = Date.now()) {
     }
   } catch {}
   const _out = { version: 5, kind: 'info-memory', updatedAt: new Date(now).toISOString(), cache: { architecture: 'INFO_CACHE_ARCH_V1', model: 'write-through events + 20s nearby scan reconciliation + signature diff; atomic file + bak; coalesced flush 250ms/1s, urgent immediate', consistency: 'read-your-writes in-process; newest timestamp wins per coordinate; tombstones block phantom facts; far/unloaded facts kept stale, nearby mismatches pruned; verify on arrival before relying', policy: INFO_CACHE_POLICY, tombstones: ((pl.tombstones)||[]).slice(-50) },
-    _schema: { self: 'Position/health/hunger/oxygen/experience/held item/dimension/goal', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log' },
+    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log' },
     nearby, tasks, food, recentEffects: actionInfoSummary(now), // ACTION_INFO_CACHE_V1
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
@@ -878,7 +878,7 @@ function _infoSignature () {
   const armorSig = [5, 6, 7, 8, 45].map(idx => { const i = bot.inventory.slots[idx]; return i ? i.name + ':' + (i.maxDurability && i.durabilityUsed != null ? i.maxDurability - i.durabilityUsed : '') : '-' }).join(',')
   return {
     pos: [Math.floor(pos.x / 4), Math.floor(pos.y / 4), Math.floor(pos.z / 4)].join(','),
-    vitals: [Math.round((bot.health || 0) * 2) / 2, bot.food, bot.oxygenLevel ?? 20].join(','),
+    vitals: [Math.round((bot.health || 0) * 2) / 2, bot.food, Math.round((bot.foodSaturation || 0) * 2) / 2, bot.oxygenLevel ?? 20].join(','), // VITALS_INFO_V1 saturation change refreshes cache
     xp: bot.experience ? bot.experience.level + ':' + bot.experience.points : '',
     held: bot.heldItem ? bot.heldItem.name : '',
     dim: bot.game ? bot.game.dimension : '',
@@ -1140,6 +1140,29 @@ function adultAnimalCounts (radius = 48) {
   try { for (const e of Object.values(bot.entities || {})) if (e && ANIMALS.includes(e.name) && e.position && bot.entity && e.position.distanceTo(bot.entity.position) <= radius && !isBabyAnimal(e)) out[e.name] = (out[e.name] || 0) + 1 } catch {}
   return out
 }
+// VITALS_INFO_V1 (2026-12-16 user: are status values like satiety in the info
+// cache, and do they directly affect decisions?) Hunger (bot.food) already
+// was: info-memory self.food (5s TTL, health-event + signature refresh),
+// planner brief self JSON, and local decisions read bot.food live (fresher
+// than any cache). The gap was hidden saturation (bot.foodSaturation): not
+// in info-memory and ignored by eat/food scoring, so food=18/sat=0 (about to
+// drop, no fast regen) looked identical to food=18/sat=18. This pure scorer
+// makes saturation a continuous input everywhere hunger already is.
+function vitalsDecision (i = {}) {
+  const hp = Math.max(0, Math.min(20, i.hp ?? 20))
+  const hunger = Math.max(0, Math.min(20, i.food ?? i.hunger ?? 20))
+  const saturation = Math.max(0, Math.min(hunger, i.saturation ?? 0)) // game caps saturation at hunger
+  const effectiveSatiety = +(hunger + saturation).toFixed(2) // buffer before hunger bar falls
+  const regen = hunger >= 20 && saturation > 0 ? 'fast' : hunger >= 18 ? 'slow' : hunger > 0 ? 'none' : 'starving'
+  const canSprint = hunger > 6
+  // urgency: missing hunger dominates, missing saturation buffer and low hp add;
+  // a full saturation buffer genuinely defers eating/foraging.
+  const urgency = +((20 - hunger) * 0.45 + Math.max(0, 12 - saturation) * 0.12 + Math.max(0, 16 - hp) * 0.35 + (hunger <= 6 ? 2.5 : 0) + (hunger === 0 ? 3 : 0)).toFixed(2)
+  const topUpValue = hunger >= 18 && saturation < 6 ? +((6 - saturation) * 0.3 + Math.max(0, 20 - hp) * 0.1).toFixed(2) : 0
+  return { hp, hunger, saturation: +saturation.toFixed(2), effectiveSatiety, regen, canSprint, urgency, topUpValue,
+    reason: 'hunger ' + hunger + '/20 saturation ' + saturation.toFixed(1) + ' effective ' + effectiveSatiety + ' regen=' + regen + (canSprint ? '' : ' cannot sprint') }
+}
+function liveVitals () { return vitalsDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0 }) }
 function foodReserve () {
   const carryCooked = countAny(COOKED_FOODS)
   const chestCooked = COOKED_FOODS.reduce((a, n) => a + chestCount(n), 0)
@@ -1149,13 +1172,16 @@ function foodReserve () {
   const deficitCarry = Math.max(0, FOOD_TARGET.carry - carryCooked)
   const deficitChest = Math.max(0, FOOD_TARGET.chest - chestCooked)
   const hunger = typeof bot.food === 'number' ? bot.food : 20
+  const vitals = liveVitals() // VITALS_INFO_V1
   const localMineOk = true; const deepMineOk = true // NO_THRESHOLD
   let nextAction = 'food target met, advancing main line'
-  if (carryRaw > 0) nextAction = 'Cook all raw food first, then deposit to regulate'
+  if (vitals.urgency >= 6 && carryCooked > 0) nextAction = 'Eat carried cooked food now (' + vitals.reason + '), then replenish'
+  else if (vitals.topUpValue >= 1.2 && carryCooked > 1) nextAction = 'Top up saturation with a high-saturation cooked food before a long task (' + vitals.reason + ')'
+  else if (carryRaw > 0) nextAction = 'Cook all raw food first, then deposit to regulate'
   else if (deficitCarry > 0 && chestCooked > 0) nextAction = 'Open chest first to replenish carried cooked food to 8'
   else if (deficitCarry > 0) nextAction = 'Hunt/fish/gather/farm to bring carried cooked food to 8'
   else if (deficitChest > 0) nextAction = 'keep gathering and cooking, stash excess cooked food in chest up to 16'
-  return { target: { ...FOOD_TARGET }, carryCooked, chestCooked, carryRaw, chestRaw,
+  return { target: { ...FOOD_TARGET }, vitals, hunger: vitals.hunger, saturation: vitals.saturation, satietyUrgency: vitals.urgency, carryCooked, chestCooked, carryRaw, chestRaw,
     deficitCarry, deficitChest, deficitScore: deficitCarry * 2 + deficitChest,
     secure: deficitCarry === 0 && deficitChest === 0, seeds,
     seedReserveOk: Object.values(seeds).every(x => x.ok),
@@ -3403,7 +3429,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full.\n` })() + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -6168,12 +6194,14 @@ const RAW_COOKED_GAIN = { beef: 8, porkchop: 8, chicken: 6, mutton: 6, rabbit: 5
 function eatDecisionFor (name, ctx) {
   const v = FOOD_VALUE[name]; if (!v) return null
   const food = ctx.food; const hp = ctx.hp
-  const need = Math.max(0, 18 - food) / 18 * 2 + Math.max(0, 16 - hp) / 16 * 2 + (food < 6 ? 1 : 0) + (hp < 8 ? 0.8 : 0)
+  const sat = Math.max(0, Math.min(food, ctx.saturation ?? Math.min(food, 6))) // VITALS_INFO_V1 hidden buffer; unknown saturation = neutral buffer, live callers pass real value
+  const need = Math.max(0, 18 - food) / 18 * 2 + Math.max(0, 16 - hp) / 16 * 2 + (food < 6 ? 1 : 0) + (hp < 8 ? 0.8 : 0) + Math.max(0, 6 - sat) * 0.06 - Math.min(sat, 12) * 0.03
   const gain = Math.min(v[0], Math.max(0, 20 - food))
+  const satGain = Math.max(0, Math.min(food + gain, sat + v[1]) - sat) // saturation capped at post-eat hunger
   const poisonCost = v[2] * (5.5 + Math.max(0, 12 - hp) * 0.3) * (food > 6 ? 1 : 0.4) // 快餓死時中毒成本相對低,先活下來
   const cookCost = RAW_COOKED_GAIN[name] ? (RAW_COOKED_GAIN[name] - v[0]) * (ctx.cookOpp || 0) * Math.max(0.15, 1 - need * 0.7) : 0
-  const score = gain * (0.6 + need) + v[1] * 0.25 * (0.5 + need * 0.5) - poisonCost - cookCost
-  return { name, score: Math.round(score * 100) / 100, need: Math.round(need * 100) / 100, gain, poisonCost: Math.round(poisonCost * 100) / 100, cookCost: Math.round(cookCost * 100) / 100, cookOpp: ctx.cookOpp || 0 }
+  const score = gain * (0.6 + need) + satGain * 0.25 * (0.5 + need * 0.5) - poisonCost - cookCost // VITALS_INFO_V1 capped satGain, not nominal
+  return { name, score: Math.round(score * 100) / 100, need: Math.round(need * 100) / 100, gain, satGain: Math.round(satGain * 100) / 100, saturation: sat, poisonCost: Math.round(poisonCost * 100) / 100, cookCost: Math.round(cookCost * 100) / 100, cookOpp: ctx.cookOpp || 0 }
 }
 function cookOpportunity () { // 有爐有燃料=留生食煮划算;無燃料/無爐=機會成本低
   try {
@@ -6194,7 +6222,7 @@ function rawReserveDecision (i = {}) { // FOOD_CHAIN_V2:可烹飪生食保留煮
   return true
 }
 function chooseFoodToEat () {
-  const ctx = { food: bot.food, hp: bot.health, cookOpp: cookOpportunity() }
+  const ctx = { food: bot.food, hp: bot.health, saturation: bot.foodSaturation ?? 0, cookOpp: cookOpportunity() } // VITALS_INFO_V1
   const ranked = FOODS.filter(n => item(n)).map(n => eatDecisionFor(n, ctx)).filter(Boolean).sort((a, b) => b.score - a.score)
   const _cookedAvail = ranked.some(r => !RAW_COOKED_GAIN[r.name] && r.score > 0)
   if (!_cookedAvail && ranked.length && rawReserveDecision({ name: ranked[0].name, cookOpp: ctx.cookOpp, hp: bot.health, hostileClose: !!nearestHostile(8) })) { log('[raw food reserved for cooking]', ranked[0].name, 'cookOpp', ctx.cookOpp, 'hp', bot.health.toFixed(1), 'food', bot.food, 'cook first FOOD_CHAIN_V2'); return null }
@@ -6205,8 +6233,9 @@ function chooseFoodToEat () {
 }
 async function eatIfNeeded () {
   // 教練修復：回血需要飽食>=18。低血量時只要沒吃滿就吃，不要等餓到15以下。
-  if (bot.food >= 20) return false
-  if (bot.food >= 18 && bot.health >= 16) { if (countAny(RAW_FOOD_ITEMS) && Date.now() - (globalThis.__rawEatLogAt || 0) > 60000) { globalThis.__rawEatLogAt = Date.now(); const _d = eatDecisionFor(RAW_FOOD_ITEMS.find(n => item(n)), { food: bot.food, hp: bot.health, cookOpp: cookOpportunity() }); log('[raw food decision] hunger', bot.food, 'hp', bot.health.toFixed(1), 'Raw food utility', _d && _d.name, _d && _d.score, 'Not hungry, keep for cooking/reserve for now') } return false }
+  const _vit = liveVitals() // VITALS_INFO_V1
+  if (bot.food >= 20 && _vit.saturation >= 6) return false
+  if (bot.food >= 18 && bot.health >= 16 && _vit.topUpValue < 1.2) { if (countAny(RAW_FOOD_ITEMS) && Date.now() - (globalThis.__rawEatLogAt || 0) > 60000) { globalThis.__rawEatLogAt = Date.now(); const _d = eatDecisionFor(RAW_FOOD_ITEMS.find(n => item(n)), { food: bot.food, hp: bot.health, saturation: bot.foodSaturation ?? 0, cookOpp: cookOpportunity() }); log('[raw food decision] hunger', bot.food, 'hp', bot.health.toFixed(1), 'Raw food utility', _d && _d.name, _d && _d.score, 'Not hungry, keep for cooking/reserve for now') } return false }
   if (handUseBusy && handUseBusy !== 'eat') { log('[mutex] eating deferred, main hand in use=', handUseBusy); return false }
   if (windowOpenNow()) { log('[mutual exclusion] Window open; do not eat, close window first'); return false }
   if (globalThis.__inWaterReflex) return false // 水中自救擁有控制權,不搶
@@ -6223,11 +6252,12 @@ async function eatIfNeeded () {
   let floatTimer = null
   handUseBusy = 'eat'
   try {
-    for (let i = 0; i < 4 && bot.food < 20 && (bot.food < 18 || bot.health < 16); i++) {
+    for (let i = 0; i < 4 && (bot.food < 20 || (bot.foodSaturation ?? 0) < 6) && (bot.food < 18 || bot.health < 16 || liveVitals().topUpValue >= 1.2); i++) { // VITALS_INFO_V1 saturation top-up
       if (physicallyInWater() && !bot.vehicle && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 12)) { log('[eating in water] oxygen dropping, interrupting eating to reach shore first oxygen=', bot.oxygenLevel); break }
       if (typeof nearestHostile === 'function' && nearestHostile(6) && !globalThis.__inCombatReflex) { log('[eating] Hostile close; handle combat first'); break }
       const food = chooseFoodToEat() // RAW_EAT_V1 連續效用選食,生雞/腐肉不再二元緊急門
       if (!food) break
+      if (bot.food >= 18 && bot.health >= 16 && (RAW_FOOD_ITEMS.includes(food.name) || (FOOD_VALUE[food.name] && FOOD_VALUE[food.name][1] < 3))) break // VITALS_INFO_V1 top-up only cooked high-saturation food, never raw/low-sat snacks
       const inWater = physicallyInWater() && !bot.vehicle
       const moving = !!(bot.pathfinder && bot.pathfinder.isMoving())
       setGoal(`Eat ${food.name}`)
