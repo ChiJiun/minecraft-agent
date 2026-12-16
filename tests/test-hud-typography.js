@@ -49,3 +49,28 @@ assert(mode2.includes('lastNotice'),'lite/fps notice rerenders on lang')
 assert(rec.includes('duet-hud-lang'),'reconnect banner rerenders on lang')
 assert(info.includes('__duetBiomeName'),'biome localized')
 console.log('test-hud-typography-system PASS')
+// HUD_I18N_V4 strict single-language (2026-12-16 user: Chinese mode all
+// Chinese, English mode all English; only Muse/Minecraft/GPU/WebGL may
+// survive in Chinese mode). Evaluate the real translators, not strings.
+assert(build.includes('HUD_I18N_V4'),'build guard v4')
+assert(hudJs.includes('HUD_I18N_V4')&&hudJs.includes("'🌐 英文'")&&hudJs.includes("'🌐 Chinese'"),'lang button written in current language')
+assert(!hudJs.includes("'🌐 EN'")&&!hudJs.includes("'🌐 繁中'"),'lang button never shows other language script')
+const bodyUi=read('/20-body-ui.html')
+assert(!bodyUi.includes('繁中')&&bodyUi.includes('HUD_I18N_V4 early paint'),'initial DOM single-language + early zh paint')
+const enFn='const duetEnCache=new Map()\n'+hudJs.slice(hudJs.indexOf('window.__duetEn ='),hudJs.indexOf('// HUD_I18N_V1'))
+const zhSeg=hudJs.slice(hudJs.indexOf('const HUD_LABELS'),hudJs.indexOf('function hudSetText'))
+const win={}; const run=new Function('window',enFn+'\n'+zhSeg+'\nreturn window')
+run(win)
+const latin=s=>String(s).replace(/Muse|Minecraft|GPU|WebGL/g,'')
+win.__duetHudLang='zh'
+for(const src of ['Mine iron near pillager, hp low','挖鐵 Mine iron 附近 pillager','Gathering unknownthing xyz','Staircase mining for iron/coal (attempt 2/5)','Respawn supply chest: retrieve stored gear','Escape water to shore — dig granite above'])
+  assert(!/[A-Za-z]/.test(latin(win.__duetZh(src))),'zh no Latin leak: '+src+' -> '+win.__duetZh(src))
+assert(!/[A-Za-z]/.test(latin(win.__duetItemName('oxidized_cut_copper_stairs','Oxidized Cut Copper Stairs'))),'zh item composed, no English fallback')
+assert(win.__duetItemName('mystery_widget','Mystery Widget')==='物品','zh unknown item generic, never English')
+assert(!/[A-Za-z]/.test(latin(win.__duetBiomeName('minecraft:some_new_biome'))),'zh unknown biome no English fallback')
+assert(!/[A-Za-z]/.test(latin(win.__duetLocalizeDateText('Mon Dec 21, 3:00 PM'))),'zh quota reset date localized')
+win.__duetHudLang='en'
+for(const src of ['挖鐵取得鵝卵石：附近有掠奪者','夜晚封閉等待天亮（無床）','主線通關打龍｜全成就挑戰','水中自救上岸，挖開上方花崗岩'])
+  assert(!/[\u4e00-\u9fff：，。（）「」｜；、]/.test(win.__duetEn(src)),'en no CJK/fullwidth leak: '+src+' -> '+win.__duetEn(src))
+assert(!/[\u4e00-\u9fff]/.test(win.__duetItemName('iron_pickaxe','鐵鎬')),'en item never Chinese displayName')
+console.log('test-hud-i18n-v4 PASS')

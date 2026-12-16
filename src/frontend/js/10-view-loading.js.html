@@ -5,7 +5,7 @@
         return m ? m[1] : null
       }
       function showLabel (first) {
-        document.getElementById('view-mode-label').textContent = window.__duetHudLabel ? window.__duetHudLabel(first ? 'firstPerson' : 'thirdPerson') : (first ? 'First person' : 'Third person')
+        document.getElementById('view-mode-label').textContent = window.__duetHudLabel ? window.__duetHudLabel(first ? 'firstPerson' : 'thirdPerson') : ((() => { try { return localStorage.getItem('muse-hud-lang') === 'zh' } catch { return false } })() ? (first ? '第一人稱' : '第三人稱') : (first ? 'First person' : 'Third person'))
       }
       const cv = currentView()
       if (cv) showLabel(cv === 'first')
@@ -29,7 +29,7 @@
         const sub = document.getElementById('loading-sub')
         if (!sub || window.__duetTerrainReady) return
         const secs = Math.floor((performance.now() - loadStart) / 1000)
-        const L = window.__duetHudLabel || (k => k); sub.textContent = L(loadStageKey) + (loadSections != null ? ' — ' + loadSections + ' ' + L('terrainSections') : '') + ' (' + L('waited') + ' ' + secs + 's)'
+        const L = window.__duetHudLabel || (k => k); sub.textContent = L(loadStageKey) + (loadSections != null ? ' — ' + loadSections + ' ' + L('terrainSections') : '') + ' (' + L('waited') + ' ' + secs + (window.__duetHudLang === 'zh' ? ' 秒' : 's') + ')'
         const skip = document.getElementById('loading-skip')
         if (skip && secs >= 12) skip.style.display = 'block'
       }

@@ -12,7 +12,7 @@
           '🕐 ' + L('gameTime') + ' ' + hh + ':' + mm + ' (' + L('tick') + ' ' + tod + ')\n' +
           '🌿 ' + L('biome') + ' ' + (window.__duetBiomeName ? window.__duetBiomeName(s.biome) : (s.biome || L('unknown'))) + '\n' +
           '🎯 ' + L('goal') + ' ' + (window.__duetHudText ? window.__duetHudText(s.goal || 'Exploring') : (s.goal || 'Exploring')) + '\n' +
-          '❤️ ' + Math.round(s.health ?? 20) + '　🍖 ' + Math.round(s.food ?? 20) + '　⭐ Lv ' + (s.xpLevel || 0) + '\n' +
+          '❤️ ' + Math.round(s.health ?? 20) + '　🍖 ' + Math.round(s.food ?? 20) + '　⭐ ' + L('level') + ' ' + (s.xpLevel || 0) + '\n' +
           '👥 ' + L('viewers') + ' ' + (s.viewers ?? '?') + '/' + (s.maxViewers ?? '?') + '  ' + L('readOnly')
       }
       document.addEventListener('keydown', e => {

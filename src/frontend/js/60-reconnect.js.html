@@ -37,8 +37,8 @@
         banner.style.display = 'block'
         const L = window.__duetHudLabel || (k => k)
         banner.textContent = secs < 60
-          ? L('reconnecting') + ' (' + secs + 's, ' + L('keepingFrame') + ')'
-          : L('reconnecting') + ' (' + secs + 's, ' + L('attempt', { n: reconnectAttempts }) + ', ' + L('noRefresh') + ')'
+          ? L('reconnecting') + ' (' + secs + (window.__duetHudLang === 'zh' ? ' 秒，' : 's, ') + L('keepingFrame') + ')'
+          : L('reconnecting') + ' (' + secs + (window.__duetHudLang === 'zh' ? ' 秒，' : 's, ') + L('attempt', { n: reconnectAttempts }) + (window.__duetHudLang === 'zh' ? '，' : ', ') + L('noRefresh') + ')'
       }
       window.addEventListener('resize', () => { if (outageSince) updateBanner() }); window.addEventListener('duet-hud-lang', () => { updateBanner(); if (window.__duetPaused) document.getElementById('full-overlay').querySelector('div').textContent = window.__duetHudLabel('paused') }) // HUD_I18N_V3 // 轉向/縮放後重排斷線提示位置
       function markOutage () {
