@@ -4146,7 +4146,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
 async function collectDrops (radius = 14) {
   for (let i = 0; i < 6; i++) {
     const drops = Object.values(bot.entities)
-      .filter(e => e.name === 'item' && e.position && bot.entity.position.distanceTo(e.position) < radius)
+      .filter(e => e.name === 'item' && e.position && bot.entity.position.distanceTo(e.position) < radius && !isDiscardedDrop(e)) // DISCARD_ROADSIDE_V1:路邊丟棄的確定不要物品不撿回
       .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))
     if (!drops.length) return true
     if (isEnclosedNow() && bot.entity.position.distanceTo(drops[0].position) > 2.5) { log('[pickup deferred] Drops inside sealed shelter are outside the wall', bot.entity.position.distanceTo(drops[0].position).toFixed(1), 'blocks, policy deferral, no goto/digging into wall'); globalThis.__policyCancel = true; return false } // audit1925:夜間坑內對牆外掉落連環goto 26-61s反射中斷輪轉
@@ -4442,7 +4442,7 @@ async function opportunisticCollect (context = '') {
     const p = bot.entity.position
     const hostile = nearestHostile(16); const hostileDist = hostile ? p.distanceTo(hostile.position) : 999
     // 1) 掉落物:最近最順手
-    const drops = Object.values(bot.entities).filter(e => e.name === 'item' && e.position && p.distanceTo(e.position) <= 10 && Math.abs(e.position.y - p.y) <= 4)
+    const drops = Object.values(bot.entities).filter(e => e.name === 'item' && e.position && p.distanceTo(e.position) <= 10 && Math.abs(e.position.y - p.y) <= 4 && !isDiscardedDrop(e)) // DISCARD_ROADSIDE_V1
     if (drops.length && opportunisticDecision({ value: 45, dist: p.distanceTo(drops[0].position), hostileDist, hp: bot.health }).take) {
       log('[opportunistic gathering]', context, 'drops x' + drops.length, 'Distance', p.distanceTo(drops[0].position).toFixed(1), posStr())
       await collectDrops(10); did++
@@ -5219,6 +5219,78 @@ async function sortBackpack () {
   return sortSlotsGeneric(i => bot.inventory.slots[i],
     Array.from({ length: 27 }, (_, t) => 9 + t), 'backpack', 36)
 }
+
+// ===== DISCARD_ROADSIDE_V1 (2026-12-16 使用者:一般整理背包會把確定不要的東西丟在路邊不會撿回來的地方) =====
+// 舊版朝前上方丟,落點在行進路徑上,走過去自動撿回/collectDrops 又撿回,整理等於沒丟。
+// 新版:先存箱(確定不要=存箱後仍超額的垃圾/低價值),再走到側邊/後方路邊點朝外丟,
+// 登記禁撿區(memory.discardZones,掉落物 5 分鐘消失+緩衝),collectDrops/順路採集都跳過,
+// 丟完走回原點離開落點,不跨過垃圾堆。無安全路邊/敵近/低血/封閉時延後丟,不丟腳邊。
+const DISCARD_ZONE_TTL_MS = 6 * 60 * 1000
+function pruneDiscardZones (zones, now) {
+  return (Array.isArray(zones) ? zones : []).filter(z => z && now - (z.at || 0) < DISCARD_ZONE_TTL_MS)
+}
+function droppedItemName (e) {
+  try { const it = e && e.getDroppedItem && e.getDroppedItem(); if (it && it.name) return it.name } catch {}
+  try { const m = (e && e.metadata || []).find(x => x && typeof x === 'object' && x.itemId != null); if (m && bot.registry && bot.registry.items[m.itemId]) return bot.registry.items[m.itemId].name } catch {}
+  return null
+}
+function isDiscardedDropAt (pos, name, zones, now) {
+  if (!pos) return false
+  for (const z of pruneDiscardZones(zones, now)) {
+    const d = Math.hypot(pos.x - z.x, pos.y - z.y, pos.z - z.z)
+    if (name) { if (d < 4 && z.items && z.items[name]) return true }
+    else if (d < 2.5) return true // 名稱未知時只擋垃圾堆正上方,避免誤擋附近死亡掉落
+  }
+  return false
+}
+function isDiscardedDrop (e) {
+  if (!e || !e.position) return false
+  return isDiscardedDropAt(e.position, droppedItemName(e), memory.discardZones, Date.now())
+}
+function recordDiscardZone (pos, items) {
+  const now = Date.now()
+  memory.discardZones = pruneDiscardZones(memory.discardZones, now)
+  const near = memory.discardZones.find(z => Math.hypot(pos.x - z.x, pos.z - z.z) < 4)
+  if (near) { near.x = pos.x; near.y = pos.y; near.z = pos.z; near.at = now; for (const [n, c] of Object.entries(items)) near.items[n] = (near.items[n] || 0) + c }
+  else memory.discardZones.push({ x: pos.x, y: pos.y, z: pos.z, items: { ...items }, at: now })
+  memory.discardZones = memory.discardZones.slice(-12)
+  saveMemory()
+}
+// 路邊評分(純函式):側邊/後方優先(不在行進路徑上),距離適中,遠離基地/箱子/床錨點
+function discardOffsetScore (dx, dz, yaw, anchorDist) {
+  const dist = Math.hypot(dx, dz); if (!dist) return -999
+  const fx = -Math.sin(yaw); const fz = -Math.cos(yaw) // mineflayer yaw 前向
+  const dot = (dx * fx + dz * fz) / dist // 1=正前方(路徑上) 0=側邊 -1=後方
+  let score = 10 - Math.abs(dist - 6) * 1.2
+  score += dot <= 0.2 ? (0.2 - dot) * 6 : -(dot - 0.2) * 14 // 前方重罰:丟了會走過去撿回
+  if (anchorDist != null) score += anchorDist < 6 ? -30 : Math.min(6, anchorDist - 6)
+  return score
+}
+function findRoadsideDiscardSite () {
+  const p = bot.entity.position; const yaw = bot.entity.yaw || 0
+  const anchors = [memory.chest, memory.bed, memory.base, memory.shelter].filter(Boolean)
+  let best = null
+  for (let ring = 5; ring <= 8; ring++) {
+    for (let i = 0; i < 16; i++) {
+      const ang = i * Math.PI / 8
+      const dx = Math.round(Math.cos(ang) * ring); const dz = Math.round(Math.sin(ang) * ring)
+      if (!dx && !dz) continue
+      for (let dy = 2; dy >= -3; dy--) {
+        const t = new Vec3(Math.floor(p.x) + dx, Math.floor(p.y) + dy, Math.floor(p.z) + dz)
+        const ground = bot.blockAt(t.offset(0, -1, 0)); const feet = bot.blockAt(t); const head = bot.blockAt(t.offset(0, 1, 0))
+        if (!ground || ground.boundingBox !== 'block' || ['water','lava','magma_block','cactus','fire'].includes(ground.name)) continue
+        if (!feet || !head || feet.boundingBox === 'block' || head.boundingBox === 'block') continue
+        if (['water','lava'].includes(feet.name)) continue
+        const anchorDist = anchors.length ? Math.min(...anchors.map(a => Math.hypot(t.x - a.x, t.z - a.z))) : null
+        const score = discardOffsetScore(dx, dz, yaw, anchorDist) - Math.abs(dy) * 0.8
+        if (!best || score > best.score) best = { pos: t, dx, dz, score }
+        break // 此方向取最高可站面
+      }
+    }
+  }
+  return best && best.score > 0 ? best : null
+}
+
 // 垃圾與過量物資：只在空間不足時丟，貴重/工具/食物永遠不丟（Mindcraft discard 改寫）
 const JUNK_KEEP_MAX = { rotten_flesh: 0, poisonous_potato: 0, gravel: 0, dirt: 16, cobblestone: 32, cobbled_deepslate: 32, diorite: 0, andesite: 0, granite: 0, tuff: 0, flint: 8, egg: 8 } // ORGANIZE_V2:與存箱保留水位一致,存箱後仍超額才丟
 async function discardJunk (opts = {}) {
@@ -5228,21 +5300,43 @@ async function discardJunk (opts = {}) {
     try { await chestDepositWithdraw() } catch {}
   }
   if (typeof isEnclosedNow === 'function' && isEnclosedNow()) { log('[drop junk] do not drop in sealed space, would pick it right back up', posStr()); return 0 } // 審計0455:天亮地下organize丟cobble42,30秒內撿回106,0425丟遠在洞內無效
-  let tossed = 0
   const __bulk = new Set(['cobblestone','cobbled_deepslate','dirt','gravel','diorite','andesite','granite','tuff'])
   const __underground = bot.entity.position.y < 62 || (typeof isEnclosedNow === 'function' && isEnclosedNow())
+  const plan = [] // DISCARD_ROADSIDE_V1:先算確定不要的超額,無超額不移動
   for (const [name, keep] of Object.entries(JUNK_KEEP_MAX)) {
-    // ORGANIZE_V2:地下/隧道丟建材會在走回路徑時全撿回(10:56丟299圓石->323),空格非危急不丟建材,改存箱
     if (__bulk.has(name) && __underground && freeSlots() > 2) { if (count(name) > keep) log('[drop junk] ORGANIZE_V2 keep bulk underground for chest storage', name, count(name), 'free', freeSlots()); continue }
-    const keepEff = (name === 'rotten_flesh' && (countAny(FOODS) < 8 || bot.health < 16)) ? 8 : keep // 戰鬥v3:唯一食物不丟,腐肉是緊急回血
+    const keepEff = (name === 'rotten_flesh' && (countAny(FOODS) < 8 || bot.health < 16)) ? 8 : keep
     const excess = count(name) - keepEff
-    if (excess <= 0) continue
-    let remain = excess // ORGANIZE_V2:跨堆疊丟滿超額,舊版只丟一堆
-    while (remain > 0) { const it = item(name); if (!it) break
-      try { const bpD = bot.entity.position; await bot.lookAt(new Vec3(bpD.x - Math.sin(bot.entity.yaw) * 8, bpD.y + 2.5, bpD.z - Math.cos(bot.entity.yaw) * 8)); const n = Math.min(remain, it.count); await bot.toss(it.type, null, n); tossed += n; remain -= n; log('[drop junk]', name, 'x' + n, 'Keep', keepEff) } catch (e) { log('[drop failed]', name, e.message); break } // 審計0425:原地低頭丟腳邊6秒內撿回,organize連丟兩次cobble64;朝前上方丟遠
-      await sleep(80) }
-    await sleep(120)
+    if (excess > 0) plan.push({ name, excess, keepEff })
   }
+  if (!plan.length) return 0
+  // 安全門:敵近/低血/水中不為丟垃圾移動或停留,延後到安全時(不丟腳邊)
+  const __hostile = typeof nearestHostile === 'function' ? nearestHostile(12) : null
+  if (__hostile || bot.health < 8 || (typeof physicallyInWater === 'function' && physicallyInWater())) {
+    log('[drop junk] DISCARD_ROADSIDE_V1 defer discard, unsafe', __hostile ? __hostile.name : '', 'hp', bot.health, plan.map(x => x.name + 'x' + x.excess).join(',')); return 0
+  }
+  const origin = bot.entity.position.clone()
+  const site = findRoadsideDiscardSite()
+  if (!site) { log('[drop junk] DISCARD_ROADSIDE_V1 no roadside site, defer instead of dropping at feet', posStr(), plan.map(x => x.name + 'x' + x.excess).join(',')); return 0 }
+  // 走到路邊點邊緣(距落點約2格),朝外丟,落點不在回程路徑上
+  const len = Math.hypot(site.dx, site.dz) || 1
+  const outX = site.dx / len; const outZ = site.dz / len
+  const stand = new Vec3(site.pos.x - outX * 2, site.pos.y, site.pos.z - outZ * 2)
+  try { await goto(new goals.GoalNear(stand.x, stand.y, stand.z, 1), 12000, 'roadside discard') } catch (e) { log('[drop junk] DISCARD_ROADSIDE_V1 goto site failed, toss toward site from here', e.message) }
+  const landing = { x: site.pos.x + outX * 1.5, y: site.pos.y, z: site.pos.z + outZ * 1.5 }
+  const droppedItems = {}
+  let tossed = 0
+  for (const { name, excess, keepEff } of plan) {
+    let remain = excess
+    while (remain > 0) { const it = item(name); if (!it) break
+      try { const bpD = bot.entity.position; await bot.lookAt(new Vec3(bpD.x + outX * 8, bpD.y + 2.2, bpD.z + outZ * 8)); const n = Math.min(remain, it.count); await bot.toss(it.type, null, n); tossed += n; remain -= n; droppedItems[name] = (droppedItems[name] || 0) + n; log('[drop junk] DISCARD_ROADSIDE_V1 roadside', name, 'x' + n, 'Keep', keepEff, 'landing', Math.round(landing.x), Math.round(landing.y), Math.round(landing.z)) } catch (e) { log('[drop failed]', name, e.message); break }
+      await sleep(80) }
+    await sleep(100)
+  }
+  if (tossed > 0) recordDiscardZone(landing, droppedItems) // 禁撿區:collectDrops/順路採集跳過,直到消失
+  // 立刻離開落點走回原點,不跨過垃圾堆自動撿回
+  try { await goto(new goals.GoalNear(origin.x, origin.y, origin.z, 1), 12000, 'leave discard site') } catch (e) { log('[drop junk] DISCARD_ROADSIDE_V1 leave site goto failed', e.message) }
+  log('[drop junk] DISCARD_ROADSIDE_V1 done tossed', tossed, 'zone registered, will not pick back; back at', posStr())
   return tossed
 }
 function nearBase () {
@@ -6973,7 +7067,7 @@ async function sideTaskWhileWaiting (label) {
       }
       if (t === 'Look around alert') {
         sideTaskIdx++
-        const drops = Object.values(bot.entities).some(e => e.name === 'item' && e.position && bot.entity.position.distanceTo(e.position) < 6)
+        const drops = Object.values(bot.entities).some(e => e.name === 'item' && e.position && bot.entity.position.distanceTo(e.position) < 6 && !isDiscardedDrop(e)) // DISCARD_ROADSIDE_V1
         if (drops) { await collectDrops(6); return 'pick up nearby drops' }
         busyLooking = true
         try { await bot.look(bot.entity.yaw + 1.2, -0.03, false) } catch {}
