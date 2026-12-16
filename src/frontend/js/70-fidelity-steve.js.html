@@ -39,11 +39,34 @@
   let steveDebug = {}; let landDipAt = 0; let prevVy = 0
   let offhandWorldMesh = null; let offhandWorldName = null
   let heldWorldMesh = null; let heldWorldName = null; let botArmRot = { la: 0, ra: 0 } // THIRD_ANIM_V1
-  // THIRD_ZOOM_V1：第三人稱滑鼠滾輪/雙指捏合拉近拉遠（每位觀眾本機，localStorage 記住）。
-  // 距離夾在 1.6–12 格；遮擋射線仍可把實際距離縮短（不穿牆），zoom 只是期望距離。
-  // 第一人稱、輸入框與可捲動面板不攔截滾輪/觸控。
-  const ZOOM_MIN = 1.6; const ZOOM_MAX = 12
-  let zoomTarget = 4.3; let zoomSmooth = 4.3
+  // THIRD_ZOOM_V1 + THIRD_SURROUND_V2：第三人稱滾輪/捏合拉近拉遠（本機記住）。
+  // V2 察看周遭：距離 1.4–16 格（舊 12 在開闊地仍太近）、俯仰 -37°–83°、
+  // 第三人稱 FOV 隨距離/直式加寬、遮擋評分以「可用距離」優先於精確角度
+  // （舊評分在水下/隧道把相機壓到 0.7 格、Steve 消失也不換方向）。
+  // 遮擋仍不穿實心牆；zoom 是期望距離，hint 會顯示實際 clear 距離。
+  const ZOOM_MIN = 1.4; const ZOOM_MAX = 16
+  let zoomTarget = 5.2; let zoomSmooth = 5.2
+  let inspectHudTimer = 0
+  function markInspecting () {
+    document.body.classList.add('third-inspecting')
+    clearTimeout(inspectHudTimer)
+    inspectHudTimer = setTimeout(() => document.body.classList.remove('third-inspecting'), 1400)
+  }
+  // 純評分函數供回歸測試：距離短缺用非線性重罰，近距離塌陷（<2.4）幾乎必輸給
+  // 任何能拉開距離的方向；開闊時 desired 方向 dist=want、score 最低不受影響。
+  function thirdCamScore (azDev, elDev, dist, want, userSet, incumbent) {
+    const azW = userSet ? 2.2 : 1.3; const elW = userSet ? 1.7 : 0.9
+    const shortfall = Math.max(0, 1 - dist / Math.max(0.1, want))
+    return azDev * azW + elDev * elW + Math.pow(shortfall, 1.35) * 7.5 +
+      (dist < 1.4 ? 4.5 : dist < 2.4 ? 2.2 : dist < 3.2 ? 0.7 : 0) +
+      (incumbent ? -0.18 : 0)
+  }
+  function thirdFovFor (aspect, dist) {
+    const base = aspect < 0.8 ? 86 : aspect < 1.2 ? 83 : 80
+    return base + Math.min(10, Math.max(0, dist - 4) * 0.65)
+  }
+  window.__duetThirdSurround = { version: 'THIRD_SURROUND_V2', score: thirdCamScore, fovFor: thirdFovFor, zoomMin: ZOOM_MIN, zoomMax: ZOOM_MAX }
+  window.__duetThirdFov = () => thirdFovFor(window.innerWidth / Math.max(1, window.innerHeight), zoomSmooth)
   try { const z = parseFloat(localStorage.getItem('duet_third_zoom')); if (Number.isFinite(z)) zoomTarget = zoomSmooth = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) } catch (e) {}
   let zoomHintEl = null; let zoomHintTimer = 0
   function showZoomHint (text) {
@@ -52,14 +75,14 @@
       zoomHintEl.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:10055;padding:5px 14px;border-radius:999px;background:rgba(10,16,20,.78);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:13px;pointer-events:none;opacity:0;transition:opacity .25s'
       document.body.appendChild(zoomHintEl)
     }
-    zoomHintEl.textContent = text || ('Third-person distance ' + zoomTarget.toFixed(1))
+    zoomHintEl.textContent = text || ('Third-person distance ' + zoomTarget.toFixed(1) + (camFrame.dist < zoomTarget - 0.6 ? ' · clear ' + camFrame.dist.toFixed(1) + ' (blocked)' : ''))
     zoomHintEl.style.opacity = '1'
     clearTimeout(zoomHintTimer); zoomHintTimer = setTimeout(() => { zoomHintEl.style.opacity = '0' }, 1100)
   }
   function setZoom (dist, hint) {
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, dist))
     if (Math.abs(next - zoomTarget) < 0.001) return
-    zoomTarget = next
+    zoomTarget = next; markInspecting()
     camFrame.at = 0; camFrame.evalCenter = null // 距離變了，遮擋候選要重評（仍受 260ms 節流）
     try { localStorage.setItem('duet_third_zoom', String(+zoomTarget.toFixed(2))) } catch (e) {}
     if (hint) showZoomHint()
@@ -96,7 +119,7 @@
   // （bot 轉頭時相機維持相對方位跟隨，不跟 bot 朝向打架、不自動回正搶控制）；
   // 雙擊/雙點回正到背後跟隨。遮擋評分以使用者角度為中心，牆擋住時縮距/微偏，不穿牆。
   // 第一人稱、按鈕、留言/HUD 面板不攔截；雙指捏合縮放時取消拖曳。
-  const ORBIT_EL_MIN = -0.18; const ORBIT_EL_MAX = 1.35
+  const ORBIT_EL_MIN = -0.65; const ORBIT_EL_MAX = 1.45
   const orbit = { yawOff: 0, el: 0.3, userSet: false, dragging: false, lastAt: 0 }
   try {
     const o = JSON.parse(localStorage.getItem('duet_third_orbit') || 'null')
@@ -135,9 +158,9 @@
     if (!dx && !dy) return
     e.preventDefault()
     orbitMoved += Math.abs(dx) + Math.abs(dy)
-    orbit.yawOff -= dx * 0.0055 // 拖右：畫面內容跟著右移（相機繞到另一側）
-    orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, orbit.el + dy * 0.0045)) // 拖下：相機抬高俯視
-    orbit.userSet = true; orbit.lastAt = performance.now()
+    orbit.yawOff -= dx * 0.0075 // 拖右：畫面內容跟著右移（相機繞到另一側）
+    orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, orbit.el + dy * 0.006)) // 拖下：相機抬高俯視
+    orbit.userSet = true; orbit.lastAt = performance.now(); markInspecting()
     camFrame.orbitDirty = true
     if (!orbitHintShown && orbitMoved > 24) { orbitHintShown = true; showZoomHint('Drag to orbit · Scroll to zoom · Double-click to reset') }
   }, { passive: false })
@@ -1038,8 +1061,9 @@
         if (camFrame.az == null) { camFrame.az = behindAz; camFrame.el = 0.3; camFrame.dist = 4.2 }
         const aspect = c.aspect || (window.innerWidth / Math.max(1, window.innerHeight))
         // THIRD_ZOOM_V1：期望距離 = 使用者滾輪/捏合設定（平滑趨近）；直式手機預設值只作首次種子
-        if (!camFrame.zoomSeeded) { camFrame.zoomSeeded = true; let saved = null; try { saved = localStorage.getItem('duet_third_zoom') } catch (e) {} if (!saved) zoomTarget = zoomSmooth = aspect < 0.8 ? 5.8 : aspect < 1.2 ? 5.0 : 4.3 }
-        zoomSmooth += (zoomTarget - zoomSmooth) * 0.35
+        if (!camFrame.zoomSeeded) { camFrame.zoomSeeded = true; let saved = null; try { saved = localStorage.getItem('duet_third_zoom') } catch (e) {} if (!saved) zoomTarget = zoomSmooth = aspect < 0.8 ? 6.8 : aspect < 1.2 ? 5.8 : 5.2 }
+        const frameDtMs = Math.min(250, Math.max(1, now - (camFrame.frameAt || now))); camFrame.frameAt = now
+        zoomSmooth += (zoomTarget - zoomSmooth) * (1 - Math.exp(-frameDtMs / 90))
         if (Math.abs(zoomTarget - zoomSmooth) < 0.01) zoomSmooth = zoomTarget
         const wantDist = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoomSmooth))
         // THIRD_ORBIT_V1：使用者拖曳角度（相對背後 yaw offset + 絕對 pitch）是評分中心；
@@ -1049,8 +1073,8 @@
         const orbitSig = orbit.yawOff.toFixed(3) + '/' + orbit.el.toFixed(3)
         const camMoved = !camFrame.evalCenter || camFrame.evalCenter.distanceTo(center) > 0.4 ||
           Math.abs(wrapAngle(behindAz - (camFrame.evalAz || 0))) > 0.06 || camFrame.evalOrbit !== orbitSig
-        const evalGap = orbit.dragging ? 120 : 260 // 拖曳中較快重評遮擋，仍節流保效能
-        if (now - camFrame.at > evalGap && worldMeshes.length && (camMoved || camFrame.orbitDirty || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
+        const evalGap = orbit.dragging ? 70 : 220 // 拖曳中較快重評遮擋，仍節流保效能
+        if (worldMeshes.length && (camFrame.orbitDirty ? now - camFrame.at > 60 : now - camFrame.at > evalGap) && (camMoved || camFrame.orbitDirty || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
           const rayT0 = performance.now()
           camFrame.at = now
           const mats = [...new Set(worldMeshes.map(m => m.material))]
@@ -1064,7 +1088,7 @@
             let hit = rayHit(center, dir, wantDist + 0.4)
             // 偏移射線:相機本體有體積,中心通但邊緣貼牆一樣穿模/前景巨牆
             const side = new THREE.Vector3(dir.z, 0, -dir.x).normalize()
-            for (const [ox, oy] of [[0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.25]]) {
+            for (const [ox, oy] of [[0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.15]]) {
               const o2 = center.clone().addScaledVector(side, ox); o2.y += oy
               hit = Math.min(hit, rayHit(o2, dir, wantDist + 0.4))
             }
@@ -1073,22 +1097,20 @@
           // PERF_SMOOTH_V1 兩段式:先102候選只打中心射線,前6名才補4條偏移射線
           // (舊版510條射線打地形mesh,three逐三角形檢測,是第三人稱主執行緒卡頓主因)
           const azCands = []
-          for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.15, -1.15, 1.55, -1.55, 2.0, -2.0, 2.5, -2.5, Math.PI]) azCands.push(desiredAz + off)
+          for (let i = 0; i < 24; i++) azCands.push(desiredAz + i * Math.PI / 12) // THIRD_SURROUND_V2 全圈 15° 候選，封閉處找得到出口方向
           if (camFrame.tAz != null) azCands.push(camFrame.tAz)
           // THIRD_ORBIT_V1：pitch 候選以使用者仰角為中心，含舊預設階梯作遮擋備援
-          const elCands = [...new Set([desiredEl, desiredEl + 0.15, desiredEl - 0.15, desiredEl + 0.35, desiredEl - 0.35, 0.3, 0.65, 0.9, 1.2]
+          const elCands = [...new Set([desiredEl, desiredEl + 0.18, desiredEl - 0.18, desiredEl + 0.4, desiredEl - 0.4, -0.35, 0.05, 0.3, 0.65, 0.95, 1.25, 1.45]
             .map(v => Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, +v.toFixed(3)))))]
           const scored = []
           const scoreOf = (az2, e2, hit) => {
             const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
             const azDev = Math.abs(wrapAngle(az2 - desiredAz))
-            // 使用者明確拖的角度權重更高：寧可縮距也不擅自甩到別的方位；牆全擋時才微偏
-            const azW = orbit.userSet ? 3.4 : 1.6; const elW = orbit.userSet ? 2.6 : 1.1
             return { az: az2, el: e2, dist: dist2, hit,
-              // THIRD_ZOOM_V1：距離不足罰分改相對比例，拉遠到 12 時不為湊距離大幅甩方位穿牆找空曠
-              score: azDev * azW + Math.abs(e2 - desiredEl) * elW + Math.max(0, 1 - dist2 / wantDist) * 2.2 +
-                (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
-                (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) }
+              // THIRD_SURROUND_V2：可用距離優先；desired 方向塌陷時換方向拉開，
+              // 開闊時 desired 滿距仍勝出，不亂甩。
+              score: thirdCamScore(azDev, Math.abs(e2 - desiredEl), dist2, wantDist, orbit.userSet,
+                camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01) }
           }
           for (const az2 of azCands) {
             for (const e2 of elCands) {
@@ -1098,7 +1120,7 @@
           }
           scored.sort((x, y) => x.score - y.score)
           let best = null
-          for (const cand of scored.slice(0, 6)) {
+          for (const cand of scored.slice(0, 8)) {
             const hit = clearance(cand.az, cand.el)
             const full = scoreOf(cand.az, cand.el, hit)
             full.clear = hit > wantDist + 0.3
@@ -1115,7 +1137,7 @@
         if (camFrame.tAz != null) {
           const jump = Math.abs(wrapAngle(camFrame.tAz - camFrame.az))
           // THIRD_ORBIT_V1：拖曳中跟隨加快（手感跟手），放開後回到平滑跟隨
-          const k = jump > 1.1 ? 1 : orbit.dragging ? Math.min(1, 0.5 + jump * 0.3) : Math.min(1, 0.16 + jump * 0.25) // 大切換跳過,不旋轉穿牆;小修正平滑跟隨背後
+          const k = jump > 1.1 ? 1 : 1 - Math.exp(-frameDtMs / (orbit.dragging ? 55 : 130)) // 時間基準平滑，低幀率不拖泥帶水
           camFrame.az += wrapAngle(camFrame.tAz - camFrame.az) * k
           camFrame.el += ((camFrame.tEl != null ? camFrame.tEl : 0.3) - camFrame.el) * Math.max(k, 0.25)
           camFrame.dist += ((camFrame.tDist != null ? camFrame.tDist : wantDist) - camFrame.dist) * Math.max(k, 0.3)
@@ -1124,7 +1146,7 @@
         c.position.copy(center).addScaledVector(dir, camFrame.dist)
         // THIRD_FRAME_V2：短距（隧道/拉近）時視線點抬高，Steve 整體下移，
         // 頭不被頂部目標卡裁切（2026-12-16 實測隧道內只剩腿在卡片下緣）
-        const frameLift = 0.18 + Math.min(0.8, Math.max(0, (4.6 - camFrame.dist)) * 0.22)
+        const frameLift = 0.1 + Math.min(0.5, Math.max(0, (4.6 - camFrame.dist)) * 0.14) + Math.max(0, -camFrame.el) * 0.55
         c.lookAt(center.x, center.y + frameLift, center.z)
         if (c.near !== 0.08) { c.near = 0.08; c.updateProjectionMatrix() }
         camFrame.pos = c.position.toArray().map(v => +v.toFixed(2))

@@ -3,3 +3,8 @@
 #ui-toggle-btn:hover{opacity:1}
 body.ui-hidden #view-switch,body.ui-hidden #inv-btn,body.ui-hidden #adv-btn,body.ui-hidden #goal-title-top,body.ui-hidden #goal-bar,body.ui-hidden #stat-chip,body.ui-hidden #token-banner,body.ui-hidden #info-panel,body.ui-hidden #dm-bar,body.ui-hidden #dm-layer{display:none!important}
 </style>
+
+/* THIRD_SURROUND_V2：拖曳/縮放察看周遭時 HUD 暫時淡化，放開 1.4 秒恢復 */
+#goal-bar,#bottom-hud,#view-switch,#adv-btn,#inv-btn,#stat-chip{transition:opacity .25s}
+body.third-inspecting #goal-bar,body.third-inspecting #bottom-hud{opacity:.28}
+body.third-inspecting #view-switch,body.third-inspecting #adv-btn,body.third-inspecting #inv-btn,body.third-inspecting #stat-chip{opacity:.45}

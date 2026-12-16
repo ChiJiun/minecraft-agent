@@ -21,7 +21,9 @@ for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-
                "CRACK_PARTICLES_V2", "__duetCrackParticles", "crackParticleColor", "crackSpawnRate",
                "destroy_stage_", "vertexColors: true",
                # WORLD_ARMOR_V1 第三人稱防具渲染回歸守衛（2026-12-16 使用者：穿防具要看得到）
-               "WORLD_ARMOR_V1", "__duetWorldArmor", "updateWorldArmor"]:
+               "WORLD_ARMOR_V1", "__duetWorldArmor", "updateWorldArmor",
+               # THIRD_SURROUND_V2 第三人稱察看周遭回歸守衛
+               "THIRD_SURROUND_V2", "__duetThirdSurround", "thirdCamScore", "__duetThirdFov", "third-inspecting"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
 

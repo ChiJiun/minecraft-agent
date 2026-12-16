@@ -1,7 +1,10 @@
       // UI_EN_V1: frontend display text in English; bot goal strings arrive in Chinese, translate known phrases
+      const duetEnCache = new Map() // PERF_SMOOTH_V1 目標字串每500ms重譯150條對照表,快取結果
       window.__duetEn = function (s) {
         if (s == null) return s
-        let t = String(s)
+        const cacheKey = String(s)
+        if (duetEnCache.has(cacheKey)) return duetEnCache.get(cacheKey)
+        let t = cacheKey
         const map = [
           ['策略死亡先存物資:依重要程度存入箱子','Strategic death: storing valuables in chest by importance'],
           ['策略死亡重置:物資已存箱驗證,換滿血滿飽食(非意外死亡)','Strategic death reset: gear stored and verified, restoring full health/food'],
@@ -118,7 +121,7 @@
           ['合成鐵鎬/鐵劍/盾','Crafting iron pickaxe/sword/shield'],
           ['回程補食物庫存','Restocking food on the way back'],
           ['基地後順手床(有羊才做)','Bed after base (only if sheep nearby)'],
-          ['基地箱取熟食補到8','Retrieving chest food by marginal value'],
+          ['基地箱取熟食補到8','Taking cooked food from base chest up to 8'],
           ['夜間庇護內烹飪全部生食','Cooking all raw food inside night shelter'],
           ['夜間權衡選擇庇護:先封閉/回基地再工作','Night tradeoff: shelter — seal up / return to base, then work'],
           ['夜間權衡選擇睡床跳夜設重生點','Night tradeoff: sleep to skip night and set respawn'],
@@ -126,7 +129,7 @@
           ['存箱整理生活圈','Storing in chest and organizing living circle'],
           ['存箱備份','Storing backup in chest'],
           ['安全後補食物庫存','Restocking food once safe'],
-          ['完成小基地再囤8+16','Finishing small base and living circle'],
+          ['完成小基地再囤8+16','Finishing small base, then stockpiling 8+16'],
           ['封閉庇護(無床可過夜)','Sealed shelter (no bed, overnight)'],
           ['小庇護/基地先於探索','Small shelter/base before exploring'],
           ['小而安全基地:牆門照明床箱子','Small safe base: walls, door, lighting, bed, chest'],
@@ -142,20 +145,20 @@
           ['挖石頭取得鵝卵石','Mining stone for cobblestone'],
           ['挖石','Mining stone'],
           ['掃村莊床食','Scanning village for bed/food'],
-          ['收集食物(身上4+箱子8)','Gathering food by marginal value'],
+          ['收集食物(身上4+箱子8)','Gathering food (4 carried + 8 in chest)'],
           ['收集食物儲備','Gathering food reserves'],
           ['有床/羊毛:權衡回starterBase/home安放睡設重生記錄places.bed','Has bed/wool: weighing return to starter base/home to place bed, sleep, set respawn'],
           ['生活圈成立,短距探索填充','Living circle established — short-range exploring'],
           ['白天建安全基地','Building safe base in daytime'],
           ['盾優先鐵器','Shield-first iron gear'],
           ['箱子存多餘圓石木材食物工具','Storing surplus cobblestone/wood/food/tools in chest'],
-          ['維持身上熟食4+','Food by marginal value'],
-          ['維持食物8+16','Food stock by marginal value'],
+          ['維持身上熟食4+','Keeping 4+ cooked food carried'],
+          ['維持食物8+16','Keeping food 8+16'],
           ['繁殖種畜','Breeding animals'],
           ['蓋家權衡','House-building tradeoff'],
           ['補火把照明基地','Restocking torches to light base'],
           ['補食物後再挖鐵','Restocking food, then mining iron'],
-          ['超額熟食存箱到8','Storing food by slot/death-loss value'],
+          ['超額熟食存箱到8','Storing surplus cooked food in chest up to 8'],
           ['逐步建立動物圈留種畜','Gradually building animal pen, keeping breeders'],
           ['逐步建立農場留種子','Gradually building farm, keeping seeds'],
           ['進食回血','Eating to heal'],
@@ -262,7 +265,10 @@
         t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'pending resume')
         // GOAL_EN_V3 guarantee: any untranslated Chinese fragment is dropped so the goal card never shows Chinese
         t = t.replace(/[一-鿿]+/g, ' ').replace(/、/g, ', ').replace(/\s+([,;:)\]])/g, '$1').replace(/([(\[])\s+/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:|/]+|[\s,;:|/]+$/g, '').trim()
-        return t || 'Planning'
+        const out = t || 'Planning'
+        if (duetEnCache.size > 80) duetEnCache.clear()
+        duetEnCache.set(cacheKey, out)
+        return out
       }
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
@@ -376,23 +382,30 @@
         hand.classList.toggle('eat', /吃|進食/.test(s.goal || ''))
         hand.classList.toggle('bow', !!name && name === 'bow' && /戰鬥|弓|狩獵/.test(s.goal || ''))
       }
+      let lastGoalBarHtml = ''; let lastGoalTitle = ''; let lastXpKey = ''
       function renderStatus (s) {
+        if (document.hidden) return // PERF_SMOOTH_V1 背景分頁不做HUD DOM
         renderHotbar(s.hotbar || [], s.heldSlot, s.slots, s.offhand)
         renderHand(s)
         renderVitals(s.health ?? 20, s.food ?? 20, s.oxygen, s.inWater)
-        document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
-        document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : ''
+        const xpKey = Math.round((s.xpProgress || 0) * 100) + '|' + (s.xpLevel || 0)
+        if (xpKey !== lastXpKey) { lastXpKey = xpKey
+          document.getElementById('xp-bar').style.width = Math.round((s.xpProgress || 0) * 100) + '%'
+          document.getElementById('xp-level').textContent = s.xpLevel > 0 ? s.xpLevel : '' }
         const p = s.pos || {}
         const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
-        const parts = String(s.goal || 'Exploring').split('｜').map(t => t.trim())
+        const parts = String(s.goal || 'Exploring').split(/｜|\|(?=\s*(?:small goal|sub-goal|小目標))/i).map(t => t.trim()) // PLANNING_FIX_V1: small goal follows an ASCII |
         const titleM = (parts[0] || '').match(/^(.*?)\s*(Day\s*\d+)?$/)
-        const title = 'Beat the dragon | All advancements'
+        const title = 'Beat the dragon' // ADV_NOT_IN_CURRENT_V1:Advancements只在成就按鈕顯示,目標卡/Current不顯示
         const day = titleM[2] || ''
-        const adv = parts.find(t => /^成就/.test(t)) || ''
+        const adv = parts.find(t => /^(成就|Advancements)/.test(t)) || '' // ADV_PANEL_COUNT_V1:goal英文化後按鈕計數也要認英文
         // 三層目標：主線（標題列）／當前目標（正在做的）／小目標（承諾子目標，去掉秒數與次數雜訊）
-        const smallGoal = (parts.find(t => /^小目標/.test(t)) || '').replace(/^小目標[:：]\s*/, '')
-          .replace(/\s+\d+s\s+第\d+\/\d+次.*$/, '').replace(/\s+待恢復.*$/, '').trim() || 'Planning'
-        const goal = parts.filter((t, i) => i > 0 && !/^成就/.test(t) && !/^小目標/.test(t)).join(' | ') || 'Exploring'
+        // PLANNING_FIX_V1: goal string is English now ("small goal:Chop tree 27s
+        // No.1/999times no increment"); parser only knew Chinese 小目標, so the
+        // sub-goal always fell back to "Planning" while the bot was working.
+        const smallGoal = (parts.find(t => /^(小目標|small goal|sub-goal)/i.test(t)) || '').replace(/^(小目標|small goal|sub-goal)[:：]\s*/i, '')
+          .replace(/\s+\d+s\s+(第\d+\/\d+次|No\.\d+\/\d+\s*times).*$/i, '').replace(/\s+(待恢復|pending resume).*$/i, '').trim() || 'Planning'
+        const goal = parts.filter((t, i) => i > 0 && !/^(成就|Advancements)/.test(t) && !/^(小目標|small goal|sub-goal)/i.test(t)).join(' | ').replace(/\b(?:Advancements|成就)\s*\d+\s*\/\s*\d+\b/gi, '').replace(/\s*\|\s*(?=\|)|^\s*\|\s*|\s*\|\s*$/g, '').trim() || 'Exploring' // ADV_NOT_IN_CURRENT_V1:Current內嵌的Advancements計數也剝除
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
         // GAME_TIME_V1 遊戲時間/晝夜：tod 0=06:00、6000=正午、12000=18:00 日落、18000=午夜
         const tod = s.timeOfDay
@@ -403,7 +416,7 @@
           const phase = tod < 1000 ? '🌅 Morning' : tod < 5000 ? '☀️ Late morning' : tod < 7000 ? '☀️ Noon' : tod < 11000 ? '☀️ Afternoon' : tod < 13000 ? '🌇 Dusk' : tod < 17000 ? '🌙 Night' : tod < 22000 ? '🌙 Late night' : '🌅 Dawn'
           gameTime = phase + ' ' + hh + ':' + mm
         }
-        document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title
+        if (title !== lastGoalTitle) { lastGoalTitle = title; document.getElementById('goal-title-top').textContent = '🎯 Main goal: ' + title }
         // ADV_COUNT_ON_BUTTON_V1 成就數量只顯示在成就按鈕上,資訊格不再重複(使用者:不用兩個)
         const advCount = ((adv.match(/\d+\s*\/\s*\d+/) || [])[0] || (s.advancements && s.advancements.done ? s.advancements.done.length + '/105' : '')).replace(/\s/g, '')
         const advBtn = document.getElementById('adv-btn')
@@ -420,7 +433,7 @@
         const survivedDays = s.survivalDays ?? (s.survival && s.survival.survivalDays)
         const survived = survivedDays != null ? '<span class="survived-pill" title="In-game days survived on the current life (resets on death)"><small>Survived</small><b>' + survivedDays + '</b><small>days</small></span>' : ''
         const playedDays = s.worldDay ?? (s.survival && s.survival.worldDay) ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
-        document.getElementById('goal-bar').innerHTML =
+        const goalBarHtml =
           '<div class="goal-head"><span class="goal-head-title">🎯 ' + esc(title) + '</span>' + survived + '</div>' +
           '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
           '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
@@ -428,6 +441,7 @@
           cell('Days played', playedDays != null ? '📅 Day ' + playedDays : '') +
           cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +
           cell('Position', '📍 ' + p.x + ', ' + p.y + ', ' + p.z) + '</span>'
+        if (goalBarHtml !== lastGoalBarHtml) { lastGoalBarHtml = goalBarHtml; document.getElementById('goal-bar').innerHTML = goalBarHtml } // PERF_SMOOTH_V1
       }
       // 疾跑 FOV（原版 dynamic FOV）：依座標變化估速度，疾跑時 FOV 70→77 平滑過渡
       let lastPos = null; let lastPosT = 0; let targetFov = 70
@@ -446,8 +460,10 @@
       ;(function fovLoop () {
         requestAnimationFrame(fovLoop)
         const cam = window.__duetCam
-        if (cam && Math.abs(cam.fov - targetFov) > 0.01) {
-          cam.fov += (targetFov - cam.fov) * 0.08
+        // THIRD_SURROUND_V2：第三人稱用加寬 FOV 察看周遭，第一人稱維持疾跑 FOV
+        const wantFov = (window.__duetViewMode && window.__duetViewMode() === 'third' && window.__duetThirdFov) ? window.__duetThirdFov() : targetFov
+        if (cam && Math.abs(cam.fov - wantFov) > 0.01) {
+          cam.fov += (wantFov - cam.fov) * 0.12
           cam.updateProjectionMatrix()
         }
       })()
