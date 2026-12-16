@@ -14,6 +14,58 @@
   let steveDebug = {}; let landDipAt = 0; let prevVy = 0
   let offhandWorldMesh = null; let offhandWorldName = null
   let heldWorldMesh = null; let heldWorldName = null; let botArmRot = { la: 0, ra: 0 } // THIRD_ANIM_V1
+  // THIRD_ZOOM_V1：第三人稱滑鼠滾輪/雙指捏合拉近拉遠（每位觀眾本機，localStorage 記住）。
+  // 距離夾在 1.6–12 格；遮擋射線仍可把實際距離縮短（不穿牆），zoom 只是期望距離。
+  // 第一人稱、輸入框與可捲動面板不攔截滾輪/觸控。
+  const ZOOM_MIN = 1.6; const ZOOM_MAX = 12
+  let zoomTarget = 4.3; let zoomSmooth = 4.3
+  try { const z = parseFloat(localStorage.getItem('duet_third_zoom')); if (Number.isFinite(z)) zoomTarget = zoomSmooth = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) } catch (e) {}
+  let zoomHintEl = null; let zoomHintTimer = 0
+  function showZoomHint () {
+    if (!zoomHintEl) {
+      zoomHintEl = document.createElement('div'); zoomHintEl.id = 'third-zoom-hint'
+      zoomHintEl.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:10055;padding:5px 14px;border-radius:999px;background:rgba(10,16,20,.78);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:13px;pointer-events:none;opacity:0;transition:opacity .25s'
+      document.body.appendChild(zoomHintEl)
+    }
+    zoomHintEl.textContent = 'Third-person distance ' + zoomTarget.toFixed(1)
+    zoomHintEl.style.opacity = '1'
+    clearTimeout(zoomHintTimer); zoomHintTimer = setTimeout(() => { zoomHintEl.style.opacity = '0' }, 1100)
+  }
+  function setZoom (dist, hint) {
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, dist))
+    if (Math.abs(next - zoomTarget) < 0.001) return
+    zoomTarget = next
+    camFrame.at = 0; camFrame.evalCenter = null // 距離變了，遮擋候選要重評（仍受 260ms 節流）
+    try { localStorage.setItem('duet_third_zoom', String(+zoomTarget.toFixed(2))) } catch (e) {}
+    if (hint) showZoomHint()
+  }
+  function zoomableEvent (e) {
+    if (!window.__duetViewMode || window.__duetViewMode() !== 'third') return false
+    const t = e.target
+    if (t && t.closest && t.closest('input,textarea,select,[contenteditable],#adv-panel,#inventory,#lite-notice')) return false
+    return true
+  }
+  window.addEventListener('wheel', e => {
+    if (!zoomableEvent(e)) return
+    e.preventDefault()
+    const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? window.innerHeight : 1
+    setZoom(zoomTarget * Math.exp(e.deltaY * unit * 0.0012), true) // 下滾拉遠、上滾拉近，指數步進手感一致
+  }, { passive: false })
+  let pinchDist = 0
+  window.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+  }, { passive: true })
+  window.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !pinchDist || !zoomableEvent(e)) return
+    e.preventDefault()
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+    if (d > 0) { setZoom(zoomTarget * pinchDist / d, true); pinchDist = d } // 雙指張開拉近、合攏拉遠
+  }, { passive: false })
+  window.addEventListener('touchend', e => { if (e.touches.length < 2) pinchDist = 0 }, { passive: true })
+  window.__duetThirdZoom = (dist) => {
+    if (Number.isFinite(dist)) setZoom(dist, false)
+    return { target: +zoomTarget.toFixed(2), smooth: +zoomSmooth.toFixed(2), min: ZOOM_MIN, max: ZOOM_MAX, dist: +camFrame.dist.toFixed(2), wantDist: camFrame.wantDist || null }
+  }
   function shieldCanvas () {
     const c = document.createElement('canvas'); c.width = 48; c.height = 64
     const g = c.getContext('2d')
@@ -224,7 +276,7 @@
       const t0 = performance.now()
       while (geoQueue.length) {
         if (performance.now() - t0 > 3) { setTimeout(geoGuardProcess, 50); return }
-        const o = geoQueue.shift()
+        const o = geoQueue.pop() // MEM_PERF_V1 shift() O(n) 且佇列持 mesh 引用,pop O(1)
         if (o.userData.duetGeoChecked) continue
         const pos = o.geometry.attributes && o.geometry.attributes.position
         if (!pos) { o.userData.duetGeoChecked = true; continue }
@@ -360,10 +412,25 @@
   const perfStats = { frames: 0, longFrames: 0, maxDtMs: 0, dpr: null, rayMs: 0, rayEvals: 0 }
   let dprLevel = 0; let dprChangedAt = 0; let lowFpsSince = 0; let highFpsSince = 0
   const DPR_STEPS = [1.25, 1.0, 0.85]
-  window.__duetPerf = () => ({ fps: Math.round(fpsAvg), frames: perfStats.frames,
-    longFrames: perfStats.longFrames, maxDtMs: Math.round(perfStats.maxDtMs),
-    pixelRatio: renderer ? renderer.getPixelRatio() : null, dprLevel,
-    rayMsAvg: perfStats.rayEvals ? +(perfStats.rayMs / perfStats.rayEvals).toFixed(1) : 0, rayEvals: perfStats.rayEvals })
+  // MEM_PERF_V1: 記憶體用量可觀測。heap 只有 Chromium 有 performance.memory;
+  // geometries/textures 是 GPU 端常駐量(viewDistance 5 = 121 chunks 的 mesh+材質)。
+  // RAM/VRAM 不足時 GC/swap/材質重上傳會卡幀;充足時記憶體不是瓶頸,卡頓看 longFrames。
+  window.__duetPerf = () => {
+    const mem = performance.memory || null
+    const info = renderer && renderer.info ? renderer.info : null
+    return { fps: Math.round(fpsAvg), frames: perfStats.frames,
+      longFrames: perfStats.longFrames, maxDtMs: Math.round(perfStats.maxDtMs),
+      pixelRatio: renderer ? renderer.getPixelRatio() : null, dprLevel,
+      heapMB: mem ? Math.round(mem.usedJSHeapSize / 1048576) : null,
+      heapLimitMB: mem ? Math.round(mem.jsHeapSizeLimit / 1048576) : null,
+      deviceMemoryGB: navigator.deviceMemory || null,
+      geometries: info ? info.memory.geometries : null,
+      textures: info ? info.memory.textures : null,
+      triangles: info ? info.render.triangles : null,
+      entityTrack: entityTrack.size,
+      rayMsAvg: perfStats.rayEvals ? +(perfStats.rayMs / perfStats.rayEvals).toFixed(1) : 0, rayEvals: perfStats.rayEvals }
+  }
+  let lastMemCheckAt = 0
   function frame () {
     requestAnimationFrame(frame)
     if (!inited || !camera) return
@@ -386,6 +453,17 @@
         dprLevel--; dprChangedAt = now; highFpsSince = 0
         renderer.setPixelRatio(Math.min(baseDpr, DPR_STEPS[dprLevel]))
       }
+    }
+    // MEM_PERF_V1: JS heap 逼近上限(>85%)時 GC 會頻繁卡幀,主動降一級 DPR 減 framebuffer/合成記憶體
+    if (now - lastMemCheckAt > 5000) {
+      lastMemCheckAt = now
+      const m = performance.memory
+      if (renderer && m && m.jsHeapSizeLimit && m.usedJSHeapSize / m.jsHeapSizeLimit > 0.85 && dprLevel < DPR_STEPS.length - 1 && now - dprChangedAt > 4000) {
+        dprLevel++; dprChangedAt = now
+        renderer.setPixelRatio(Math.min(Math.min(window.devicePixelRatio || 1, 1.25), DPR_STEPS[dprLevel]))
+      }
+      // entityTrack 只增不減:清掉 30 秒未見的實體追蹤(長掛直播不累積)
+      for (const [k, tr] of entityTrack) if (now - tr.t > 30000) entityTrack.delete(k)
     }
     const lowFps = fpsAvg < 24
 
@@ -708,7 +786,8 @@
         const now = performance.now()
         const rawCenter = botExact.clone(); rawCenter.y += 0.95
         if (!camCenter || camCenter.distanceTo(rawCenter) > 3) camCenter = rawCenter.clone()
-        else camCenter.lerp(rawCenter, Math.min(1, Math.max(0.4, (now - lastCamFrameAt) / 1000 * 14)))
+        // THIRD_FRAME_V2：中心跟隨加快（舊版低幀率時 lag，爬樓梯 Steve 飄到畫面頂端被目標卡裁切）
+        else camCenter.lerp(rawCenter, Math.min(1, Math.max(0.55, (now - lastCamFrameAt) / 1000 * 18)))
         lastCamFrameAt = now
         const center = camCenter.clone()
         if (now - lastRayAt > 400) { // PERF_SMOOTH_V1
@@ -724,7 +803,11 @@
         const behindAz = botMeshYaw // THIRD_FULL_V1 實測模型朝向 -z,meshYaw 本身就是背後方向(+PI 是正面,bot 面對鏡頭)
         if (camFrame.az == null) { camFrame.az = behindAz; camFrame.el = 0.3; camFrame.dist = 4.2 }
         const aspect = c.aspect || (window.innerWidth / Math.max(1, window.innerHeight))
-        const wantDist = aspect < 0.8 ? 5.8 : aspect < 1.2 ? 5.0 : 4.3
+        // THIRD_ZOOM_V1：期望距離 = 使用者滾輪/捏合設定（平滑趨近）；直式手機預設值只作首次種子
+        if (!camFrame.zoomSeeded) { camFrame.zoomSeeded = true; let saved = null; try { saved = localStorage.getItem('duet_third_zoom') } catch (e) {} if (!saved) zoomTarget = zoomSmooth = aspect < 0.8 ? 5.8 : aspect < 1.2 ? 5.0 : 4.3 }
+        zoomSmooth += (zoomTarget - zoomSmooth) * 0.35
+        if (Math.abs(zoomTarget - zoomSmooth) < 0.01) zoomSmooth = zoomTarget
+        const wantDist = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoomSmooth))
         const camMoved = !camFrame.evalCenter || camFrame.evalCenter.distanceTo(center) > 0.4 ||
           Math.abs(wrapAngle(behindAz - (camFrame.evalAz || 0))) > 0.06
         if (now - camFrame.at > 260 && worldMeshes.length && (camMoved || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
@@ -757,7 +840,8 @@
             const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
             const azDev = Math.abs(wrapAngle(az2 - behindAz))
             return { az: az2, el: e2, dist: dist2, hit,
-              score: azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + (wantDist - dist2) * 0.55 +
+              // THIRD_ZOOM_V1：距離不足罰分改相對比例，拉遠到 12 時不為湊距離大幅甩方位穿牆找空曠
+              score: azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + Math.max(0, 1 - dist2 / wantDist) * 2.2 +
                 (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
                 (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) }
           }
@@ -792,7 +876,10 @@
         }
         const dir = new THREE.Vector3(Math.sin(camFrame.az) * Math.cos(camFrame.el), Math.sin(camFrame.el), Math.cos(camFrame.az) * Math.cos(camFrame.el))
         c.position.copy(center).addScaledVector(dir, camFrame.dist)
-        c.lookAt(center.x, center.y + 0.18, center.z) // Steve 略低於畫面中心,不被目標卡遮頭
+        // THIRD_FRAME_V2：短距（隧道/拉近）時視線點抬高，Steve 整體下移，
+        // 頭不被頂部目標卡裁切（2026-12-16 實測隧道內只剩腿在卡片下緣）
+        const frameLift = 0.18 + Math.min(0.8, Math.max(0, (4.6 - camFrame.dist)) * 0.22)
+        c.lookAt(center.x, center.y + frameLift, center.z)
         if (c.near !== 0.08) { c.near = 0.08; c.updateProjectionMatrix() }
         camFrame.pos = c.position.toArray().map(v => +v.toFixed(2))
         camFrame.center = center.toArray().map(v => +v.toFixed(2))

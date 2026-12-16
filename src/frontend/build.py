@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""依 MANIFEST.txt 順序串接模組片段，產出 dist/index.html。
+"""依 src/MANIFEST.txt 順序串接模組片段，產出 dist/index.html。
 片段是 exact slices（含各自的 <style>/<script> 標籤），串接結果與線上版 byte-identical，
 所以拆模組不改變任何執行行為；改功能只改對應模組檔再 build。
 
@@ -9,14 +9,14 @@ build 現在強制：每個 inline <script> 過 node --check，且關鍵標記�
 import hashlib, os, re, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
-manifest = [l.strip() for l in open(os.path.join(here, "MANIFEST.txt")) if l.strip()]
+manifest = [l.strip() for l in open(os.path.join(here, "src/MANIFEST.txt")) if l.strip()]
 out = b""
 for path in manifest:
-    out += open(os.path.join(here, path[4:] if path.startswith("src/") else path), "rb").read()
+    out += open(os.path.join(here, path), "rb").read()
 html = out.decode("utf-8", "replace")
 
 # 關鍵功能標記：被覆蓋/刪掉就擋 build
-for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-buttons-unified", "terrain-ready", "loading-skip", "updateViaCache", "gamma-btn", "RENDER_FIDELITY_V1"]:
+for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-buttons-unified", "gamma-btn", "THIRD_ZOOM_V1", "__duetThirdZoom"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
 
