@@ -19,6 +19,7 @@ what is missing, what is dangerous.
 | structures/villages | spawner/portal/temple-ruin clues, villager+bell clustering | 90 d / 30 d | clue inference, confirm on site |
 | animals/dangers/unreachable | herd points, hostile/lava danger, failed goals | 1 h / 1 d / 15 min | entity scan; retry after expiry |
 | stock/food | cross-chest totals, known-contents count, food reserve | with chests | reopen stale chests |
+| recentEffects | just-completed action effects, one entry per domain (food/storage/inventory/gear/shelter/base/farm/mining/resources/exploration/scan/travel/safety/village/portal) | per-domain 30 min–30 d | re-derive on arrival; volatile domains cleared on death |
 | tombstones | removed name+coordinate+removedAt (last 200) | — | blocks phantom resurrection |
 
 Every list/chest fact carries `source` (observed/container-open/seen/scan),
@@ -59,3 +60,32 @@ far chest is a hypothesis, not stock.
   verification feeds back as removal/tombstone or unreachable.
 - Real runtime files never enter the repo; see
   `examples/templates/info-memory.example.json`.
+
+## Completed-action effects (ACTION_INFO_CACHE_V1)
+
+Some completed actions are worth caching because their *effect* is a current
+decision fact the agent would otherwise rescan or re-derive: cooked-food
+reserve after `cookFood`/`collectFood`, chest/excess after `chestStore`,
+fragmentation after `organizeInventory`, best gear after `craftIronGear`,
+sealed shelter position, base/bed/farm state, mining depth and haul, explored
+32-block buckets, last scan summary. Selection rule: an action is cached only
+if completion changes a reusable decision fact (allowlist
+`ACTION_INFO_TASK_KEY`); frequent micro-actions (eat, placeTorch, single
+dig/place) are not cached because inventory/places/block-mutation events
+already cover them.
+
+Anti-stacking design — this is a cache, not a history log (experience history
+stays in `memory.taskExperience`/`completedTasks`):
+
+- Keyed upsert: one entry per domain in `memory.actionInfo.effects`, exposed
+  as info-memory `recentEffects` and in the planner brief. Repeating a domain
+  replaces the entry and only aggregates `count`/`totalGained`.
+- Bounds: at most 16 domains, delta text capped, exploration buckets are an
+  LRU set capped at 24, per-domain TTL expiry drops stale effects.
+- No-op suppression: an identical repeat within 10 minutes updates aggregates
+  in memory without save/flush; material changes flush through the existing
+  coalesced `touchInfoMemory` path.
+- Invalidation: death/respawn/dimension clears volatile carry-bound domains
+  (food, inventory, gear, mining, resources, scan, travel, safety); world
+  domains (storage, shelter, base, farm, exploration, village, portal)
+  survive and keep ageing toward their TTL.

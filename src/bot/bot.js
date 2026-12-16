@@ -603,7 +603,7 @@ function _infoAnchor (v) { return v && Number.isFinite(+v.x) ? { x: Math.round(+
 // reconciliation nearby, tombstones prevent phantom resurrection.
 const INFO_CACHE_POLICY = {
   self:{ttlMs:5000,verify:'live state'}, inventory:{ttlMs:5000,verify:'live inventory'}, equipment:{ttlMs:5000,verify:'live slots'},
-  nearby:{ttlMs:5000,verify:'entity/block scan'}, tasks:{ttlMs:5000,verify:'queue'}, world:{ttlMs:30000,verify:'time/weather'},
+  nearby:{ttlMs:5000,verify:'entity/block scan'}, tasks:{ttlMs:5000,verify:'queue'}, recentEffects:{ttlMs:21600000,verify:'per-domain TTL in ACTION_INFO_POLICY; keyed upsert, no history stacking'}, world:{ttlMs:30000,verify:'time/weather'},
   chests:{ttlMs:86400000,verify:'open container; contents only as fresh as last open'}, anchors:{ttlMs:2592000000,verify:'block check on arrival'},
   workstations:{ttlMs:2592000000,verify:'block check'}, beds:{ttlMs:2592000000,verify:'block check'}, containers:{ttlMs:2592000000,verify:'block check'},
   structures:{ttlMs:7776000000,verify:'clue inference, confirm on site'}, villages:{ttlMs:2592000000,verify:'villager/bell clustering'},
@@ -612,6 +612,169 @@ const INFO_CACHE_POLICY = {
   unreachable:{ttlMs:900000,verify:'retry after expiry'}, progress:{ttlMs:60000,verify:'advancement file'}
 }
 function _infoFreshness(seenAt,ttl,now){ if(!seenAt) return {freshness:'unknown',confidence:0.3,expiresAt:null}; const age=now-seenAt; const confidence=Math.max(0.05,Math.min(1,1-age/(ttl*2))); return {freshness:age<=ttl?'fresh':(age<=ttl*2?'stale':'expired'),confidence:+confidence.toFixed(2),expiresAt:new Date(seenAt+ttl).toISOString()} }
+
+// ACTION_INFO_CACHE_V1 (2026-12-16 user: some just-completed actions should be
+// written into the info temp store, dynamically updated, not stacked up).
+// Design: info-memory is a cache of current decision facts, not a history log.
+// A completed action therefore UPSERTS one entry per effect domain
+// (food/storage/gear/shelter/base/farm/mining/...) in memory.actionInfo,
+// replacing the previous entry for that domain; repeats only bump an
+// aggregated count/totalGained. Bounds: allowlisted tasks only (an action is
+// cached only if its completion changes a reusable decision fact), <=16
+// domains, delta capped at 6 items, per-domain TTL, volatile (carry-bound)
+// domains invalidated on death, exploration buckets LRU-capped at 24, and a
+// signature check so an unchanged repeat does not rewrite/flush. Frequent
+// micro-actions (eat, placeTorch, single dig/place) are deliberately not
+// cached: inventory/places/block-mutation events already cover them and
+// caching them would churn the store. Experience history stays in
+// memory.taskExperience/completedTasks; this is only "what is true now
+// because that action finished", exposed as info-memory recentEffects and in
+// the planner brief so the agent need not rescan/re-derive it.
+const ACTION_INFO_POLICY = {
+  food: { ttlMs: 6 * 3600000, volatile: true },
+  storage: { ttlMs: 24 * 3600000, volatile: false },
+  inventory: { ttlMs: 6 * 3600000, volatile: true },
+  gear: { ttlMs: 24 * 3600000, volatile: true },
+  shelter: { ttlMs: 12 * 3600000, volatile: false },
+  base: { ttlMs: 7 * 86400000, volatile: false },
+  farm: { ttlMs: 3 * 86400000, volatile: false },
+  mining: { ttlMs: 6 * 3600000, volatile: true },
+  resources: { ttlMs: 6 * 3600000, volatile: true },
+  exploration: { ttlMs: 2 * 3600000, volatile: false },
+  scan: { ttlMs: 1800000, volatile: true },
+  travel: { ttlMs: 3600000, volatile: true },
+  safety: { ttlMs: 2 * 3600000, volatile: true },
+  village: { ttlMs: 7 * 86400000, volatile: false },
+  portal: { ttlMs: 30 * 86400000, volatile: false }
+}
+const ACTION_INFO_TASK_KEY = {
+  cookFood: 'food', collectFood: 'food', huntFood: 'food', fish: 'food',
+  chestStore: 'storage', respawnChest: 'storage',
+  organizeInventory: 'inventory', discardJunk: 'inventory', collectDrops: 'inventory',
+  craftChain: 'gear', craftIronGear: 'gear', equipArmor: 'gear', enchantGear: 'gear', smeltIron: 'gear', craftTorches: 'gear',
+  nightShelter: 'shelter', sealShelter: 'shelter',
+  starterBase: 'base', treehouse: 'base', getWoolBed: 'base',
+  farmStart: 'farm', animalPen: 'farm', farmCycle: 'farm', breedAnimals: 'farm', farmAutomation: 'farm',
+  mineStone: 'mining', mineIron: 'mining', mineCoal: 'mining', staircaseMine: 'mining',
+  gatherWood: 'resources', collectSeeds: 'resources',
+  explore: 'exploration', scanSurroundings: 'scan',
+  returnBase: 'travel', returnBed: 'travel',
+  escapeWater: 'safety', escapeEnclosed: 'safety', unstuck: 'safety', pillarUp: 'safety', bridgeSneak: 'safety',
+  scanVillage: 'village', tradeVillager: 'village',
+  buildNetherPortal: 'portal'
+}
+const ACTION_INFO_MAX_KEYS = 16
+function actionInfoKeyForTask (name) { return ACTION_INFO_TASK_KEY[name] || null }
+function pruneActionInfo (store, now = Date.now()) {
+  const out = { version: 1, effects: {} }
+  const effects = (store && typeof store === 'object' && store.effects && typeof store.effects === 'object') ? store.effects : {}
+  for (const [key, e] of Object.entries(effects)) {
+    const pol = ACTION_INFO_POLICY[key]
+    if (!pol || !e || !Number.isFinite(+e.at)) continue
+    if (now - (+e.at) > pol.ttlMs) continue // expired: drop, do not stack stale facts
+    out.effects[key] = e
+  }
+  const keys = Object.keys(out.effects)
+  if (keys.length > ACTION_INFO_MAX_KEYS) {
+    keys.sort((a, b) => (+out.effects[a].at) - (+out.effects[b].at))
+    for (const k of keys.slice(0, keys.length - ACTION_INFO_MAX_KEYS)) delete out.effects[k]
+  }
+  return out
+}
+// Pure upsert: same domain replaces, repeats aggregate count/totalGained,
+// exploration buckets merge LRU (cap 24). changed=false when the material
+// signature is unchanged and fresh (<10 min), so callers skip save/flush.
+function upsertActionEffect (store, key, entry, now = Date.now()) {
+  const next = pruneActionInfo(store, now)
+  if (!ACTION_INFO_POLICY[key] || !entry) return { store: next, changed: false }
+  const prev = next.effects[key] || null
+  const facts = entry.facts || {}
+  if (key === 'exploration') {
+    const buckets = []
+    const seen = new Set()
+    for (const b of [...(facts.buckets || []), ...((prev && prev.facts && prev.facts.buckets) || [])]) {
+      const id = Array.isArray(b) ? b.join(',') : String(b)
+      if (seen.has(id)) continue
+      seen.add(id); buckets.push(b)
+      if (buckets.length >= 24) break
+    }
+    facts.buckets = buckets
+  }
+  const sig = JSON.stringify(facts)
+  if (prev && prev.sig === sig && now - (+prev.at) < 600000) {
+    prev.count = (prev.count || 1) + 1
+    prev.totalGained = (prev.totalGained || 0) + Math.max(0, entry.gained || 0)
+    return { store: next, changed: false, deduped: true }
+  }
+  next.effects[key] = {
+    task: entry.task || null, at: now, atIso: new Date(now).toISOString(),
+    pos: entry.pos || null, delta: String(entry.delta || '').slice(0, 120),
+    facts, sig, count: (prev ? (prev.count || 1) : 0) + 1,
+    totalGained: (prev ? (prev.totalGained || 0) : 0) + Math.max(0, entry.gained || 0),
+    expiresAt: new Date(now + ACTION_INFO_POLICY[key].ttlMs).toISOString()
+  }
+  return { store: pruneActionInfo(next, now), changed: true }
+}
+// Death invalidates carry-bound facts (food on hand, gear, inventory,
+// mining haul, where you are); world facts (base/farm/storage/village/
+// shelter/portal/explored area) survive but keep ageing toward their TTL.
+function invalidateActionInfo (store, reason, now = Date.now()) {
+  const next = pruneActionInfo(store, now)
+  if (reason === 'death' || reason === 'respawn' || reason === 'dimension') {
+    for (const key of Object.keys(next.effects)) if (ACTION_INFO_POLICY[key].volatile) delete next.effects[key]
+  }
+  return next
+}
+function _actionPos (v) { return v && Number.isFinite(+v.x) ? { x: Math.round(+v.x), y: Math.round(+v.y || 0), z: Math.round(+v.z) } : null }
+function actionInfoFacts (key) {
+  const p = bot.entity ? bot.entity.position : null
+  const pos = p ? { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) } : null
+  try {
+    if (key === 'food') { const r = foodReserve(); return { carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, deficitScore: r.deficitScore, secure: r.secure, pendingFurnace: _actionPos(memory.pendingFurnace) } }
+    if (key === 'storage') return { chest: _actionPos(memory.chest), chestContentsKnown: !!memory.chestContents, respawnChest: _actionPos(memory.respawnChest || (memory.places && memory.places.respawnChest)), excess: storageExcess() }
+    if (key === 'inventory') { const f = organizeFragmentation(bot.inventory.slots); return { freeSlots: freeSlots(), fragmentation: f.score, excess: storageExcess() } }
+    if (key === 'gear') {
+      const best = fam => { const tiers = ['netherite', 'diamond', 'iron', 'chainmail', 'golden', 'stone', 'leather', 'wooden']; for (const t of tiers) if (has(t + '_' + fam)) return t + '_' + fam; return null }
+      return { pickaxe: best('pickaxe'), sword: best('sword'), axe: best('axe'), shield: has('shield'), armorPieces: ['helmet', 'chestplate', 'leggings', 'boots'].filter(f => best(f)).length, torches: count('torch'), ironIngots: count('iron_ingot') }
+    }
+    if (key === 'shelter') return { enclosed: isEnclosedNow(), shelter: _actionPos(memory.shelter), pos }
+    if (key === 'base') return { base: _actionPos(memory.base), bed: _actionPos(memory.bed), starterBaseStage: memory.starterBase ? (memory.starterBase.stage || null) : null, starterBaseDone: !!(memory.starterBase && memory.starterBase.done), treehouse: !!memory.treehouse }
+    if (key === 'farm') return { farm: _actionPos(memory.farm), animalPen: _actionPos(memory.animalPen), wheatSeeds: count('wheat_seeds'), wheat: count('wheat') }
+    if (key === 'mining') return { pos, depthY: pos ? pos.y : null, rawIron: count('raw_iron'), coal: count('coal'), cobblestone: countAny(['cobblestone', 'cobbled_deepslate']), torches: count('torch') }
+    if (key === 'resources') return { logs: countAny(LOGS), planks: countAny(PLANKS), wheatSeeds: count('wheat_seeds'), pos }
+    if (key === 'exploration') return { pos, buckets: pos ? [[Math.floor(pos.x / 32), Math.floor(pos.z / 32)]] : [] }
+    if (key === 'scan') { const s = memory.lastScan || {}; return { pos: Array.isArray(s.pos) ? { x: s.pos[0], y: s.pos[1], z: s.pos[2] } : pos, entities: Array.isArray(s.entities) ? s.entities.slice(0, 8).map(e => e.name + '@' + e.dist) : [], blockTypes: s.blocks ? Object.keys(s.blocks).slice(0, 10) : [] } }
+    if (key === 'travel') return { pos, atBase: !!(memory.base && p && p.distanceTo(new Vec3(memory.base.x, memory.base.y, memory.base.z)) < 8), atBed: !!(memory.bed && p && p.distanceTo(new Vec3(memory.bed.x, memory.bed.y, memory.bed.z)) < 8) }
+    if (key === 'safety') return { pos, enclosed: isEnclosedNow(), inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, hp: Math.round(bot.health || 0), food: bot.food || 0 }
+    if (key === 'village') return { village: _actionPos(memory.village || (memory.places && memory.places.village)) }
+    if (key === 'portal') return { pos, obsidian: count('obsidian') }
+  } catch {}
+  return { pos }
+}
+// Called only on verified completion. Returns true when the cache materially
+// changed (caller then saves); deduped repeats update aggregates in memory
+// without a flush. Never throws into the skill path.
+function recordActionInfo (name, delta, gained = 0) {
+  try {
+    const key = actionInfoKeyForTask(name)
+    if (!key || !bot.entity) return false
+    const p = bot.entity.position
+    const entry = { task: name, pos: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) }, delta: delta || '', gained, facts: actionInfoFacts(key) }
+    const r = upsertActionEffect(memory.actionInfo, key, entry)
+    memory.actionInfo = r.store
+    if (r.changed) {
+      log('[action info] ACTION_INFO_CACHE_V1', key, 'updated by', name, entry.delta || '', JSON.stringify(entry.facts).slice(0, 160))
+      try { touchInfoMemory('action:' + key, ['food', 'storage', 'base', 'shelter'].includes(key)) } catch {}
+    }
+    return r.changed
+  } catch { return false }
+}
+function actionInfoSummary (now = Date.now()) {
+  const store = pruneActionInfo(memory.actionInfo, now)
+  return Object.entries(store.effects)
+    .sort((a, b) => (+b[1].at) - (+a[1].at))
+    .map(([key, e]) => ({ key, task: e.task, ageSecs: Math.round((now - (+e.at)) / 1000), pos: e.pos, delta: e.delta, facts: e.facts, count: e.count || 1 }))
+}
 function buildInfoMemory (now = Date.now()) {
   const pl = memory.places || {}
   const anchors = {}
@@ -652,8 +815,8 @@ function buildInfoMemory (now = Date.now()) {
     }
   } catch {}
   const _out = { version: 5, kind: 'info-memory', updatedAt: new Date(now).toISOString(), cache: { architecture: 'INFO_CACHE_ARCH_V1', model: 'write-through events + 20s nearby scan reconciliation + signature diff; atomic file + bak; coalesced flush 250ms/1s, urgent immediate', consistency: 'read-your-writes in-process; newest timestamp wins per coordinate; tombstones block phantom facts; far/unloaded facts kept stale, nearby mismatches pruned; verify on arrival before relying', policy: INFO_CACHE_POLICY, tombstones: ((pl.tombstones)||[]).slice(-50) },
-    _schema: { self: 'Position/health/hunger/oxygen/experience/held item/dimension/goal', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves' },
-    nearby, tasks, food,
+    _schema: { self: 'Position/health/hunger/oxygen/experience/held item/dimension/goal', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log' },
+    nearby, tasks, food, recentEffects: actionInfoSummary(now), // ACTION_INFO_CACHE_V1
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
     anchors, chests,
@@ -670,7 +833,7 @@ function buildInfoMemory (now = Date.now()) {
     unreachable: list(pl.unreachable, 900000),
     stock: { chestContents: (typeof allChestContents === 'function' ? allChestContents() : memory.chestContents) || null, chestAt: memory.chestAt || null, chestKnownContents: chests.filter(c => c.contents).length, chestTotal: chests.length },
     counts: {} }
-  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length } // INFO_CACHE_V1
+  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length, recentEffects: _out.recentEffects.length } // INFO_CACHE_V1
   return _out
 }
 function syncInfoMemory (force = false) {
@@ -757,7 +920,7 @@ try {
   bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
   bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals) } }
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8) } } // ACTION_INFO_CACHE_V1
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
@@ -1131,6 +1294,7 @@ function storageExcess () { // 身上多餘物資量:超過保留量就該存箱
     Math.max(0, countAny(LOGS) - 12) + Math.max(0, countAny(PLANKS) - 24) +
     Math.max(0, count('coal') - 16) + Math.max(0, count('charcoal') - 16) + Math.max(0, count('torch') - 16) +
     countAny(['gravel','granite','andesite','diorite','tuff']) + Math.max(0, count('raw_iron') - 6) +
+    Math.max(0, count('raw_copper') - 16) + Math.max(0, count('copper_ingot') - 16) + // ORGANIZE_NIGHT_CHEST_V1:粗銅100不計超額,存箱觸發低估
     Math.max(0, count('iron_ingot') - 6) + Math.max(0, countAny(RAW_FOOD_ITEMS) - 4) +
     Math.max(0, count('wheat_seeds') - 16) + Math.max(0, count('stick') - 16) +
     countAny(['diamond','emerald','gold_ingot','raw_gold','lapis_lazuli','redstone','ancient_debris','netherite_ingot','ender_pearl','blaze_rod','enchanted_book']) * 4
@@ -1806,9 +1970,9 @@ function stairHeadroomCells (inp) {
   return cells
 }
 async function runSkillInner (name, fn, verify) {
-  if (name === 'escapeWater' && !bot.vehicle && (!physicallyInWater() || shallowGrounded()) && (bot.oxygenLevel ?? 20) >= 18) { clearPendingCommit('escapeWater'); saveMemory(); log('[water self-rescue] Already steady on land/shallow shore, clearing residual pending recovery, not counted as failure audit0625/audit2025'); return true } // audit0625:死亡中斷的escapeWater在陸地恢復3次; audit2025死亡#80:sustainedDry認淺岸站穩ok=true,verify/殘留檢查只認dry翻失敗重排,craftChain拖回水坑溺死
+  if (name === 'escapeWater' && !bot.vehicle && (!physicallyInWater() || shallowGrounded()) && (bot.oxygenLevel ?? 20) >= 18) { clearPendingCommit('escapeWater'); saveMemory(); log('[water self-rescue] Already steady on land/shallow shore, clearing residual pending recovery, not counted as failure audit0625/audit2025'); recordActionInfo('escapeWater', 'already ashore'); saveMemory(); return true } // ACTION_INFO_CACHE_V1 // audit0625:死亡中斷的escapeWater在陸地恢復3次; audit2025死亡#80:sustainedDry認淺岸站穩ok=true,verify/殘留檢查只認dry翻失敗重排,craftChain拖回水坑溺死
   if (name === 'nightShelter') {
-    if (isEnclosedNow()) { sheltered = true; bot.museSheltered = true; clearPendingCommit('nightShelter'); saveMemory(); log('[night shelter] sealed, commitment met, clear pending to prevent resume idle E116'); return true }
+    if (isEnclosedNow()) { sheltered = true; bot.museSheltered = true; clearPendingCommit('nightShelter'); saveMemory(); log('[night shelter] sealed, commitment met, clear pending to prevent resume idle E116'); recordActionInfo('nightShelter', 'already sealed'); saveMemory(); return true } // ACTION_INFO_CACHE_V1
     if (digInBusy) {
       log('[night shelter] digIn in progress, wait for completion, not counted as failure, do not reschedule')
       const _t0 = Date.now(); while (digInBusy && Date.now() - _t0 < 45000 && bot.health > 0) await sleep(400)
@@ -1916,6 +2080,7 @@ async function runSkillInner (name, fn, verify) {
   if (verified) { memory.skills[name] = (memory.skills[name] || 0) + 1; memory.completedTasks.push({ name, at: new Date().toISOString(), pos: posStr() }) }
   else if (!policyCancelled) memory.failedTasks.push({ name, at: new Date().toISOString(), pos: posStr() })
   memory.completedTasks = memory.completedTasks.slice(-50); memory.failedTasks = memory.failedTasks.slice(-50)
+  if (verified) recordActionInfo(name, _delta.text, _delta.gained) // ACTION_INFO_CACHE_V1: completed action upserts its domain effect
   saveMemory()
   const breaker = breakerState() // audit1825:breaker未定義致成功/失敗記帳拋錯,跳過承諾清除,舊pending反覆插隊中斷新任務
   if (!verified && globalThis.__policyCancel) { log('[policy cancelled]', name, 'proactively cancelled by dusk/night policy, not counted as failure, no circuit break'); globalThis.__policyCancel = false }
@@ -3062,7 +3227,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -5398,13 +5563,14 @@ async function findBaseChest () {
     }
     if (bot.entity.position.distanceTo(pos) < 64) { // audit-1425:舊版中距直接null,存箱0秒必失敗;白天走過去存,黃昏/夜晚不冒險
       const _r = nightRisk()
-      if (_r.mustShelter) { log('[base chest] medium-distance old chest', Math.round(bot.entity.position.distanceTo(pos)), ' blocks; night tradeoff chooses shelter, do not go', _r.level, 'Seconds to mob spawning', _r.secondsToSpawn, _r.nightTradeoff.reason); return null } // NIGHT_TRADEOFF_V1
-      // ORGANIZE_V2:10:56實證背包帶chest、圓石311、舊箱47格地下走不到,整理最後丟299圓石又撿回323。
-      // 超額高/空格少且帶箱:就地放箱存超額,舊箱內容仍在places清單不遺失。
+      // ORGANIZE_NIGHT_CHEST_V1:10:58彈幕實證帶chest、圓石328/粗銅100、舊箱45格,
+      // mustShelter先return null使就地放箱永遠輪不到,整理只能丟了撿回。帶箱且超額/空格少
+      // 先在庇護所就地放箱存(不外出),舊箱內容仍在places清單不遺失;放不了才依夜間權衡延後。
       if (has('chest') && (freeSlots() <= 8 || storageExcess() >= 32)) {
-        const placed = await placeCarriedChest('old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess() + ', free ' + freeSlots())
+        const placed = await placeCarriedChest('old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess() + ', free ' + freeSlots() + (_r.mustShelter ? ', night shelter local chest' : ''))
         if (placed) return placed
       }
+      if (_r.mustShelter) { log('[base chest] medium-distance old chest', Math.round(bot.entity.position.distanceTo(pos)), ' blocks; night tradeoff chooses shelter, do not go', _r.level, 'Seconds to mob spawning', _r.secondsToSpawn, _r.nightTradeoff.reason); return null } // NIGHT_TRADEOFF_V1
       log('[base chest] medium-distance old chest', Math.round(bot.entity.position.distanceTo(pos)), ' blocks; walk over to store supplies')
       await gotoNear(pos, 2, 60000)
       const b2 = bot.blockAt(pos)
@@ -5637,7 +5803,7 @@ async function organizeInventoryInner () {
   const sorted = await sortBackpack() // ORGANIZE_V2:快捷欄交換後再分類,主背包順序不被交換打亂
   // ORGANIZE_V2:先存箱(超額/重複/貴重入箱)才丟垃圾,舊版先丟圓石等物資永遠進不了箱
   let chestActed = false
-  if ((needsStorage() || nearBase() || (memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && !(nightRisk().mustShelter && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) > 6)) { // IRON_STORAGE_V1; audit1625:刷怪期不走遠箱離開庇護
+  if ((needsStorage() || nearBase() || (memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && !(nightRisk().mustShelter && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) > 6 && !has('chest') /* ORGANIZE_NIGHT_CHEST_V1:帶箱可在庇護所就地放箱存,不必等天亮走遠箱 */)) { // IRON_STORAGE_V1; audit1625:刷怪期不走遠箱離開庇護
     chestActed = await chestDepositWithdraw()
   }
   const tossed = await discardJunk({ skipChest: true })
@@ -7705,6 +7871,18 @@ async function pillarEscape (h) {
   return ok
 }
 
+// FLEE_JUMP_V1 (danmaku arch 2026-12-16): flee loop jumped unconditionally
+// every other step (i%2), so in a sealed shelter / flat ground it bunny-hopped
+// against the wall (live: creeper 22.2 blocks, sprint escape moved 0.0).
+// Jump only for a real need: wall-stuck displacement, or a 1-block step ahead
+// with head clearance. Flat/blocked-head fleeing stays grounded.
+function fleeJumpDecision (s = {}) {
+  s = s || {}
+  if (!s.onGround) return { jump: false, reason: 'airborne' }
+  if (s.stuck) return { jump: true, reason: 'wall-stuck' }
+  if (s.stepAhead && s.headClear) return { jump: true, reason: 'step-ahead' }
+  return { jump: false, reason: 'flat-or-blocked' }
+}
 async function fleeOrFight () {
   if (!bot.entity || bot.health <= 0) { try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; return false } // audit1455死亡#43:死後逃跑goto跑到逾時
   if (bot.vehicle) await dismountIfRiding('Dismount boat before fleeing') // 審計0655:船上之字逃跑移動0格被溺屍打死
@@ -7836,9 +8014,17 @@ async function fleeOrFight () {
       if (i % 4 === 0) log('[escape route] re-evaluate', _route.score, 'Open', _route.openness, 'Side exit', _route.exits, 'nearest enemy at destination', _route.minEndDist, posStr())
       // COMBAT_COLLISION_V1 forward+left實際斜45度:轉頭補償∓45度使合力方向=評分路線,不再斜撞牆
       if (_zigzag) { const _side = i % 2 ? 'left' : 'right'; await bot.look(fleeYaw + (_side === 'left' ? Math.PI / 4 : -Math.PI / 4), 0); bot.setControlState(_side, true); bot.setControlState(_side === 'left' ? 'right' : 'left', false) } else { await bot.look(fleeYaw, 0); bot.setControlState('left', false); bot.setControlState('right', false) }
-      if (_fleePrevPos && bot.entity.position.distanceTo(_fleePrevPos) < 0.3 && bot.entity.onGround) { bot.setControlState('jump', true); await sleep(150); bot.setControlState('jump', false); log('[flee wall-stuck] step displacement insufficient, jumping to get unstuck', posStr()) } // COMBAT_COLLISION_V1
+      { // FLEE_JUMP_V1: no periodic bunny-hop; jump only wall-stuck / step-ahead
+        const _stuck = !!(_fleePrevPos && bot.entity.position.distanceTo(_fleePrevPos) < 0.3)
+        const _fp = bot.entity.position.floored()
+        const _fdx = Math.round(-Math.sin(fleeYaw)); const _fdz = Math.round(-Math.cos(fleeYaw))
+        const _stepB = (_fdx || _fdz) ? bot.blockAt(_fp.offset(_fdx, 0, _fdz)) : null
+        const _stepTop = (_fdx || _fdz) ? bot.blockAt(_fp.offset(_fdx, 1, _fdz)) : null
+        const _ownHead = bot.blockAt(_fp.offset(0, 2, 0))
+        const _jd = fleeJumpDecision({ onGround: !!bot.entity.onGround, stuck: _stuck, stepAhead: _stepB?.boundingBox === 'block', headClear: _stepTop?.boundingBox !== 'block' && _ownHead?.boundingBox !== 'block' })
+        if (_jd.jump) { bot.setControlState('jump', true); await sleep(150); bot.setControlState('jump', false); if (_jd.reason === 'wall-stuck') log('[flee wall-stuck] step displacement insufficient, jumping to get unstuck', posStr()) }
+      }
       _fleePrevPos = bot.entity.position.clone()
-      if (bot.entity.onGround && i % 2 === 0) { bot.setControlState('jump', true); await sleep(120); bot.setControlState('jump', false) }
       await sleep(450)
       if (bot.health <= 0) break // audit1455
     }
@@ -10287,7 +10473,7 @@ bot.on('death', () => {
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
   memory.lessons = memory.lessons.slice(-20); saveMemory()
   queueDeathReview(_isStrategy) // DEATH_REVIEW_V1: every accidental death -> root-cause repair task
-  sheltered = false; memory.nightsHp15 = 0
+  sheltered = false; memory.nightsHp15 = 0; try { memory.actionInfo = invalidateActionInfo(memory.actionInfo, 'death') } catch {} // ACTION_INFO_CACHE_V1 volatile effects die with the inventory
   // 審計2155:死亡全掉裝後 recovery 任務(gatherWood/craftChain)被舊熔斷擋住整份計畫瞬間失敗;死亡重置失敗計數與熔斷
   for (const k of Object.keys(taskFailures)) delete taskFailures[k]
   memory.failureBreaker = {}; log('[death reset] Task failure counts and circuit breakers cleared, recovery can start immediately after respawn')
