@@ -135,7 +135,15 @@
       "durability": 100,
       "name": "stone_pickaxe"
     },
-    "offHand": null
+    "offHand": null,
+    "furnace": {
+      "backlog": 0,
+      "fuelCapacity": 0,
+      "xpPotential": 0,
+      "marginal": 1,
+      "pending": null,
+      "summary": "smeltable backlog carried 0 + chest 0; fuel capacity 0 items worth; no fuel quota"
+    }
   },
   "food": {
     "carriedCooked": 0,
