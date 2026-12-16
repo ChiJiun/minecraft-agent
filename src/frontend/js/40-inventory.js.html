@@ -22,7 +22,7 @@
         return slots
       }
       function invSlotEl (it) {
-        const d = document.createElement('div'); d.className = 'inv-slot'
+        const d = document.createElement('div'); d.className = 'inv-slot'; d.setAttribute('aria-label', it ? window.__duetItemName(it.name, it.displayName) + (it.count > 1 ? ' ×' + it.count : '') : window.__duetHudLabel('emptySlot'))
         if (it) {
           const img = document.createElement('img'); img.alt = ''; attachIcon(img, it.name)
           d.appendChild(img)
@@ -87,3 +87,5 @@
       const _renderStatus2 = renderStatus
       renderStatus = function (s) { _renderStatus2(s); renderInventory(synthSlots(s)) }
 
+
+      window.addEventListener('duet-hud-lang', () => { lastInvKey = ''; if (invOpen) renderInventory(lastSlots || []); document.getElementById('inv-tip').style.display = 'none' }) // HUD_I18N_V3

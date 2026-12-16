@@ -16,7 +16,7 @@ function render(){
  const tabs=document.getElementById('adv-tabs');tabs.innerHTML='';
  TABS.forEach(t=>{const list=DEFS.filter(d=>d[0].startsWith(t[0]+'/'));const dn=list.filter(d=>done.has(d[0])).length;
   const b=document.createElement('button');b.className='adv-tab'+(tab===t[0]?' sel':'');
-  const tim=document.createElement('img');tim.alt=t[2];if(window.__duetAttachIcon)window.__duetAttachIcon(tim,t[2]);else tim.src=icon(t[2]);b.appendChild(tim);b.appendChild(document.createTextNode((window.__duetHudLabel?window.__duetHudLabel('adv'+t[0][0].toUpperCase()+t[0].slice(1)):t[1])+' '+dn+'/'+list.length));
+  const tim=document.createElement('img');tim.alt=(window.__duetHudLabel?window.__duetHudLabel('adv'+t[0][0].toUpperCase()+t[0].slice(1)):t[1]);if(window.__duetAttachIcon)window.__duetAttachIcon(tim,t[2]);else tim.src=icon(t[2]);b.appendChild(tim);b.appendChild(document.createTextNode((window.__duetHudLabel?window.__duetHudLabel('adv'+t[0][0].toUpperCase()+t[0].slice(1)):t[1])+' '+dn+'/'+list.length));
   b.onclick=()=>{tab=t[0];render()};tabs.appendChild(b)});
  const list=DEFS.filter(d=>d[0].startsWith(tab+'/'));
  const rows={};list.forEach(d=>{const dep=depth(d);rows[dep]=(rows[dep]||0)+1;d._x=70+dep*105;d._y=55+(rows[dep]-1)*82});
@@ -32,7 +32,7 @@ function render(){
  const tip=document.getElementById('adv-tip');
  list.forEach(d=>{const n=document.createElement('div');n.className='adv-node '+d[3]+(done.has(d[0])?' done':'');
   n.style.left=d._x+'px';n.style.top=d._y+'px';
-  const im=document.createElement('img');im.alt=d[2];
+  const im=document.createElement('img');im.alt=advText(d,4);n.title=advText(d,4);n.setAttribute('aria-label',advText(d,4)+' — '+advText(d,5));
   if(window.__duetAttachIcon)window.__duetAttachIcon(im,d[2]);else im.src=icon(d[2]);
   n.appendChild(im);
   if(done.has(d[0])){const ck=document.createElement('span');ck.className='ck';ck.textContent='✔';n.appendChild(ck)}
@@ -46,7 +46,7 @@ function toggle(force){const o=document.getElementById('adv-overlay');const open
  o.classList.toggle('open',open);if(open){render();refreshAdv();clearInterval(advTimer);advTimer=setInterval(refreshAdv,5000)}else clearInterval(advTimer)}
 document.getElementById('adv-btn').onclick=()=>toggle();document.getElementById('adv-close').onclick=()=>toggle(false);document.getElementById('adv-overlay').addEventListener('click',e=>{if(e.target.id==='adv-overlay')toggle(false)});
 document.addEventListener('keydown',e=>{if(e.code==='KeyL')toggle();if(e.code==='Escape')toggle(false)});
-window.addEventListener('duet-hud-lang',()=>{if(window.__duetApplyHudLangStatic)window.__duetApplyHudLangStatic();render()});if(window.__duetApplyHudLangStatic)window.__duetApplyHudLangStatic();
+window.addEventListener('duet-hud-lang',()=>{if(window.__duetApplyHudLangStatic)window.__duetApplyHudLangStatic();document.getElementById('adv-tip').style.display='none';render()});if(window.__duetApplyHudLangStatic)window.__duetApplyHudLangStatic();
 window.__duetAdv={toggle,render,get adv(){return adv}};
 })();
 </script>

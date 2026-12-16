@@ -223,7 +223,7 @@ function iconCandidates (name) {
         const showLabel = () => {
           const p = img.parentElement
           if (!p || !/(^|\s)(slot|inv-slot)(\s|$)/.test(p.className) || p.querySelector('.icon-label')) return
-          const s = document.createElement('span'); s.className = 'icon-label'; s.textContent = name; s.title = name
+          const s = document.createElement('span'); s.className = 'icon-label'; s.textContent = window.__duetItemName ? window.__duetItemName(name) : name; s.title = s.textContent
           p.insertBefore(s, img)
         }
         const hideLabel = () => { const p = img.parentElement; const s = p && p.querySelector('.icon-label'); if (s) s.remove() }

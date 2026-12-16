@@ -31,3 +31,21 @@ assert((adv.match(/"(story|nether|end|adventure|husbandry)\//g)||[]).length>=210
 for(const v of ['--btn-font:13.5px','#lang-btn{height:var(--btn-h)','#dm-bar input{font-size:16px}','#lite-notice{font-size:14px!important;','#adv-head b{font-size:18px}'])
   assert(css.includes(v),'type scale '+v)
 console.log('test-hud-typography PASS')
+// HUD_TYPOGRAPHY_SYSTEM_V2 + HUD_I18N_V3 guards
+const allCss=css, hudJs=hud
+for(const v of ['HUD_TYPOGRAPHY_SYSTEM_V2','--font-zh:','--font-latin:','--font-emoji:','--fw-body:450','--fw-medium:550','--fw-semibold:650','--fw-bold:750','--fw-display:850','--lh-tight:1.25','--lh-body:1.55','--tracking-label:.07em','tabular-nums lining-nums','--shadow-overlay','html[data-hud-lang="zh"]','font-synthesis-weight:none'])
+  assert(allCss.includes(v),'typography token '+v)
+assert(build.includes('HUD_TYPOGRAPHY_SYSTEM_V2')&&build.includes('HUD_I18N_V3'),'build guards v2/v3')
+for(const v of ['HUD_I18N_V3','__duetBiomeName','HUD_ITEM_WORD_ZH','setAria','goalCard','nicknameLabel','viewersTitle'])
+  assert(hudJs.includes(v),'i18n v3 '+v)
+// dictionary parity: en/zh label keys must match exactly
+function labelKeys(lang){const start=hudJs.indexOf(lang+': { main:');assert(start>=0,'dict '+lang);const end=hudJs.indexOf(lang==='en'?'\n        zh:':'\n      }',start);const body=hudJs.slice(start,end);return [...new Set([...body.matchAll(/(?:^|[,{]\s*)([A-Za-z][A-Za-z0-9]*):'/g)].map(x=>x[1]))].sort()}
+assert.deepStrictEqual(labelKeys('zh'),labelKeys('en'),'en/zh dictionary key parity')
+const inv=read('/js/40-inventory.js.html'),dm2=read('/js/95-danmaku.js.html'),mode2=read('/js/90-mode-switch.js.html'),rec=read('/js/60-reconnect.js.html'),info=read('/js/50-info-keys.js.html')
+assert(inv.includes("duet-hud-lang")&&inv.includes('aria-label'),'inventory rerenders + aria on lang')
+assert(adv.includes('adv-tip').valueOf()&&adv.includes("style.display='none';render()"),'advancements rerender on lang')
+assert(!dm2.includes('d.error||'),'danmaku server error never shown raw')
+assert(mode2.includes('lastNotice'),'lite/fps notice rerenders on lang')
+assert(rec.includes('duet-hud-lang'),'reconnect banner rerenders on lang')
+assert(info.includes('__duetBiomeName'),'biome localized')
+console.log('test-hud-typography-system PASS')

@@ -299,7 +299,7 @@
           biome:'Biome', goal:'Goal', viewers:'Viewers', readOnly:'Read-only view', unknown:'unknown', tick:'tick',
           quotaExhausted:'🚨 Free quota exhausted: Muse planning paused, reflex skills only', quotaUsed:'⚠️ Free quota {pct}% used: protection on, Muse planning paused, reflex skills only', quotaResets:'Quota resets',
           thirdDistance:'Third-person distance', clear:'clear', blocked:'blocked', thirdReset:'Third-person view reset', orbitHint:'Drag to orbit · Scroll to zoom · Double-click to reset',
-          advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
+          health:'Health', hunger:'Hunger', experience:'Experience level', language:'Switch HUD language', viewersTitle:'Viewers online', hotbar:'Hotbar', comments:'Comments', sendComment:'Send comment', nicknameLabel:'Comment nickname', commentLabel:'Comment text', goalCard:'Current goals and status', loadingProgress:'Loading progress', advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
         zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'執行目前任務', inventory:'背包', advancements:'成就',
           docTitle:'Muse Minecraft 直播', view:'視角', switchView:'切換視角 (F5)', firstPerson:'第一人稱', thirdPerson:'第三人稱', firstFollow:'第一人稱跟隨', loading:'載入中…',
           loadingTitle:'⛏️ 載入 Muse Minecraft 直播…', loadingSub:'接收世界區塊中 — 首次載入需要幾秒', loadingSkip:'先看畫面（地形可能還在載入）',
@@ -319,7 +319,7 @@
           biome:'生態域', goal:'目標', viewers:'觀眾', readOnly:'唯讀觀看', unknown:'未知', tick:'刻',
           quotaExhausted:'🚨 免費額度已用完：Muse 規劃暫停，僅保命技能', quotaUsed:'⚠️ 免費額度已用 {pct}%：保護開啟，Muse 規劃暫停，僅保命技能', quotaResets:'額度重置',
           thirdDistance:'第三人稱距離', clear:'淨空', blocked:'受遮擋', thirdReset:'第三人稱視角已重置', orbitHint:'拖曳旋轉 · 滾輪縮放 · 雙擊重置',
-          advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
+          health:'生命', hunger:'飢餓', experience:'經驗等級', language:'切換 HUD 語言', viewersTitle:'目前觀看人數', hotbar:'快捷欄', comments:'留言', sendComment:'送出留言', nicknameLabel:'留言暱稱', commentLabel:'留言內容', goalCard:'目前目標與狀態', loadingProgress:'載入進度', advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
       }
       window.__duetHudLabel = (k, vars) => { let t = (HUD_LABELS[window.__duetHudLang] || HUD_LABELS.en)[k] || HUD_LABELS.en[k] || k; if (vars) for (const [a,b] of Object.entries(vars)) t = t.split('{'+a+'}').join(b); return t }
       const HUD_ZH_MAP = [
@@ -349,6 +349,25 @@
         ['Place bed','安放床'],['Dig to surface','挖回地表'],['Escape enclosed space','脫離封閉空間'],['Escape water','水中脫困'],['Respawning','重生中'],
         ['Replanning','重新規劃中'],['Getting ready','準備中'],['Survival basics','生存基礎'],['Stone tools','石工具'],['Wooden tools','木工具'],
         ['for iron','挖鐵'],['for coal','挖煤'],['above','上方'],['below','下方'],['nearby','附近'],['to shore','上岸'],['until dawn','到天亮'],
+        ['Respawn supply chest','重生補給箱'],['Respawn chest','重生補給箱'],['supply chest','補給箱'],['chest supplies','箱子補給'],
+        ['Relocate away from danger','遷移離開危險區'],['Move away from pillagers','離開掠奪者巡邏區'],['Dig tunnel to safety','挖地道到安全處'],
+        ['Gather materials','收集材料'],['Collect materials','收集材料'],['Find food','尋找食物'],['Find shelter','尋找庇護所'],
+        ['Build base','建造基地'],['Upgrade tools','升級工具'],['Upgrade gear','升級裝備'],['Make armor','製作盔甲'],
+        ['Wear armor','穿戴盔甲'],['Equip shield','裝備盾牌'],['Equip best gear','裝備最佳裝備'],['Sort inventory','整理背包'],
+        ['Wait until dawn','等待天亮'],['Wait for daylight','等待白天'],['Recover drops','回收掉落物'],['Retrieve drops','回收掉落物'],
+        ['Death drops','死亡掉落物'],['stored gear','存放裝備'],['valuables','貴重物資'],['supplies','補給'],['materials','材料'],
+        ['underground','地下'],['surface','地表'],['village','村莊'],['danger','危險'],['safety','安全處'],['nearby','附近'],
+        ['away from','離開'],['toward','前往'],['heading to','前往'],['returning to','返回'],['return to','返回'],
+        ['gathering','收集'],['collecting','收集'],['crafting','合成'],['mining','挖掘'],['digging','挖掘'],['building','建造'],
+        ['hunting','狩獵'],['fishing','釣魚'],['cooking','烹飪'],['smelting','冶煉'],['exploring','探索'],['fighting','戰鬥'],
+        ['fleeing','逃離'],['escaping','脫困'],['sheltering','庇護'],['sleeping','睡覺'],['eating','進食'],['waiting','等待'],
+        ['organizing','整理'],['storing','存放'],['retrieving','取回'],['placing','安放'],['making','製作'],['upgrading','升級'],
+        ['zombie','殭屍'],['skeleton','骷髏'],['creeper','苦力怕'],['spider','蜘蛛'],['drowned','沉屍'],['witch','女巫'],
+        ['villager','村民'],['sheep','綿羊'],['cow','牛'],['pig','豬'],['chicken','雞'],['animal','動物'],['animals','動物'],
+        ['diamond','鑽石'],['gold','金'],['copper','銅'],['redstone','紅石'],['obsidian','黑曜石'],['gravel','礫石'],
+        ['dirt','泥土'],['sand','沙'],['torch','火把'],['torches','火把'],['shield','盾牌'],['armor','盔甲'],['weapon','武器'],
+        ['pickaxe','鎬'],['sword','劍'],['axe','斧'],['furnace','熔爐'],['crafting table','工作台'],['base','基地'],['home','家'],
+        ['shelter','庇護所'],['respawn','重生'],['dawn','天亮'],['daylight','白天'],['morning','早上'],['evening','傍晚'],
       ].sort((a,b)=>b[0].length-a[0].length)
       window.__duetZh = function (s) {
         if (s == null) return s
@@ -364,7 +383,24 @@
         wooden_pickaxe:'木鎬', stone_pickaxe:'石鎬', iron_pickaxe:'鐵鎬', diamond_pickaxe:'鑽石鎬', wooden_sword:'木劍', stone_sword:'石劍', iron_sword:'鐵劍', diamond_sword:'鑽石劍', wooden_axe:'木斧', stone_axe:'石斧', iron_axe:'鐵斧', bow:'弓', arrow:'箭', crossbow:'弩',
         iron_helmet:'鐵頭盔', iron_chestplate:'鐵胸甲', iron_leggings:'鐵護腿', iron_boots:'鐵靴子', leather_helmet:'皮革帽子', leather_chestplate:'皮革外衣', leather_leggings:'皮革褲子', leather_boots:'皮革靴子', diamond_helmet:'鑽石頭盔', diamond_chestplate:'鑽石胸甲', diamond_leggings:'鑽石護腿', diamond_boots:'鑽石靴子',
         wheat:'小麥', wheat_seeds:'小麥種子', bone:'骨頭', string:'線', feather:'羽毛', egg:'雞蛋', wool:'羊毛', white_wool:'白色羊毛', leather:'皮革', flint:'燧石', clay_ball:'黏土球', brick:'紅磚', glass:'玻璃', paper:'紙', book:'書', map:'地圖', compass:'指南針', clock:'時鐘', ender_pearl:'終界珍珠', blaze_rod:'烈焰桿', netherite_ingot:'獄髓錠', ancient_debris:'遠古遺骸' }
-      window.__duetItemName = (name, displayName) => window.__duetHudLang === 'zh' ? (HUD_ITEM_ZH[name] || displayName || name) : (displayName || name)
+      // HUD_I18N_V3: unknown item ids are composed from material/form/color
+      // vocabulary instead of leaking raw snake_case into ZH tooltips.
+      const HUD_ITEM_WORD_ZH = { wooden:'木', stone:'石', iron:'鐵', golden:'金', gold:'金', diamond:'鑽石', netherite:'獄髓', leather:'皮革', chainmail:'鎖鏈', copper:'銅', oak:'橡木', birch:'樺木', spruce:'杉木', jungle:'叢林木', acacia:'相思木', dark:'深色', mangrove:'紅樹林', cherry:'櫻花木', bamboo:'竹', crimson:'緋紅', warped:'扭曲', white:'白色', orange:'橙色', magenta:'洋紅色', light:'淺', blue:'藍色', yellow:'黃色', lime:'黃綠色', pink:'粉紅色', gray:'灰色', grey:'灰色', cyan:'青色', purple:'紫色', brown:'棕色', green:'綠色', red:'紅色', black:'黑色', pickaxe:'鎬', axe:'斧', shovel:'鏟', hoe:'鋤', sword:'劍', helmet:'頭盔', chestplate:'胸甲', leggings:'護腿', boots:'靴子', log:'原木', wood:'木材', planks:'木材', slab:'半磚', stairs:'樓梯', fence:'柵欄', gate:'柵欄門', door:'門', trapdoor:'地板門', sign:'告示牌', boat:'船', chest:'箱子', bed:'床', wool:'羊毛', carpet:'地毯', concrete:'混凝土', terracotta:'陶土', glass:'玻璃', pane:'玻璃片', brick:'磚', bricks:'磚塊', block:'方塊', ore:'礦石', ingot:'錠', nugget:'粒', raw:'粗', cooked:'熟', dried:'乾', enchanted:'附魔', golden:'金', apple:'蘋果', carrot:'胡蘿蔔', potato:'馬鈴薯', beef:'牛肉', porkchop:'豬排', chicken:'雞肉', mutton:'羊肉', rabbit:'兔肉', cod:'鱈魚', salmon:'鮭魚', tropical:'熱帶', pufferfish:'河豚', kelp:'海帶', berries:'莓果', seeds:'種子', wheat:'小麥', melon:'西瓜', pumpkin:'南瓜', torch:'火把', lantern:'燈籠', bucket:'桶', bow:'弓', arrow:'箭', shield:'盾牌', totem:'圖騰', undying:'不死', pearl:'珍珠', rod:'桿', powder:'粉', crystal:'水晶', shard:'碎片', fragment:'碎片', scrap:'碎片', debris:'殘骸', ancient:'遠古', bone:'骨頭', string:'線', feather:'羽毛', egg:'雞蛋', leather:'皮革', flint:'燧石', clay:'黏土', ball:'球', paper:'紙', book:'書', map:'地圖', compass:'指南針', clock:'時鐘', name:'命名', tag:'牌', saddle:'鞍', lead:'牽繩', shears:'剪刀', fishing:'釣魚', flint_and_steel:'打火石' }
+      window.__duetItemName = (name, displayName) => {
+        if (window.__duetHudLang !== 'zh') return displayName || String(name || '').replace(/_/g, ' ')
+        if (HUD_ITEM_ZH[name]) return HUD_ITEM_ZH[name]
+        const words = String(name || '').split('_').filter(Boolean)
+        if (!words.length) return displayName || name
+        const translated = words.map(w => HUD_ITEM_WORD_ZH[w]).filter(Boolean)
+        return translated.length >= Math.ceil(words.length / 2) ? translated.join('') : (displayName || translated.join('') || name)
+      }
+      const HUD_BIOME_ZH = { plains:'平原', sunflower_plains:'向日葵平原', forest:'森林', birch_forest:'樺木森林', dark_forest:'黑森林', taiga:'針葉林', snowy_taiga:'雪地針葉林', desert:'沙漠', savanna:'莽原', jungle:'叢林', bamboo_jungle:'竹林', swamp:'沼澤', mangrove_swamp:'紅樹林沼澤', ocean:'海洋', deep_ocean:'深海', cold_ocean:'冷水海洋', warm_ocean:'暖水海洋', lukewarm_ocean:'溫水海洋', frozen_ocean:'冰凍海洋', river:'河流', frozen_river:'冰凍河流', beach:'海灘', snowy_beach:'雪地海灘', meadow:'草甸', grove:'雪林', snowy_slopes:'雪坡', jagged_peaks:'尖峰', frozen_peaks:'冰峰', stony_peaks:'石峰', windswept_hills:'風蝕丘陵', windswept_forest:'風蝕森林', windswept_gravelly_hills:'風蝕礫石丘陵', mushroom_fields:'蘑菇島', badlands:'惡地', eroded_badlands:'侵蝕惡地', wooded_badlands:'疏林惡地', dripstone_caves:'鐘乳石洞穴', lush_caves:'繁茂洞穴', deep_dark:'深暗之域', nether_wastes:'地獄荒原', crimson_forest:'緋紅森林', warped_forest:'扭曲森林', soul_sand_valley:'靈魂沙峽谷', basalt_deltas:'玄武岩三角洲', the_end:'終界', end_highlands:'終界高地', end_midlands:'終界中地', small_end_islands:'終界小島', end_barrens:'終界荒原', cherry_grove:'櫻花樹林', pale_garden:'蒼白之園' }
+      window.__duetBiomeName = name => {
+        if (!name) return window.__duetHudLabel('unknown')
+        const id = String(name).replace(/^minecraft:/, '')
+        if (window.__duetHudLang === 'zh') return HUD_BIOME_ZH[id] || id.replace(/_/g, ' ')
+        return id.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+      }
       function hudSetText (id, key) { const el = document.getElementById(id); if (el) el.textContent = window.__duetHudLabel(key) }
       function hudSetBtnLabel (id, key) { const el = document.querySelector('#'+id+' .btn-label') || document.getElementById(id); if (el) el.textContent = window.__duetHudLabel(key) }
       window.__duetApplyHudLangStatic = function () {
@@ -394,6 +430,20 @@
         const off = document.getElementById('offhand-slot'); if (off && off.classList.contains('offhand-empty')) { off.dataset.label = L('offhand'); off.title = L('offhandEmpty') }
         const vml = document.getElementById('view-mode-label'); if (vml && /^(Loading…|載入中…)$/.test(vml.textContent.trim())) vml.textContent = L('loading')
         const cb = document.getElementById('conn-banner'); if (cb && cb.style.display === 'none') cb.textContent = L('reconnecting')
+        // HUD_I18N_V3 aria/title/placeholder completeness: every control
+        // is named in the active language, not only visible text.
+        const setAria = (id, key) => { const el = document.getElementById(id); if (el) el.setAttribute('aria-label', L(key)) }
+        const langBtn = document.getElementById('lang-btn'); if (langBtn) { langBtn.title = L('language'); langBtn.setAttribute('aria-label', L('language')) }
+        setAria('toggle-view-btn','switchView'); setAria('inv-btn','inventoryTitle'); setAria('adv-btn','advancementsTitle')
+        setAria('inv-close','close'); setAria('adv-close','closeEsc'); setAria('dm-toggle','toggleComments')
+        setAria('dm-input-toggle','toggleInput'); setAria('dm-name','nicknameLabel'); setAria('dm-text','commentLabel')
+        setAria('dm-send','sendComment'); setAria('loading-skip','loadingSkip'); setAria('retry-now-btn','retryNow'); setAria('goal-bar','goalCard'); setAria('hotbar','hotbar')
+        setAria('hearts','health'); setAria('food','hunger'); setAria('air','oxygen'); setAria('xp-wrap','experience')
+        setAria('stat-chip','viewersTitle'); setAria('dm-bar','comments'); setAria('loading','loadingProgress')
+        const modeBtn = document.getElementById('mode-btn'); if (modeBtn) { modeBtn.title = L('modeTitle'); modeBtn.setAttribute('aria-label', L('modeTitle')) }
+        const uiBtn = document.getElementById('ui-toggle-btn'); if (uiBtn) { uiBtn.title = L('showHide'); uiBtn.setAttribute('aria-label', L('showHide')) }
+        const statChip = document.getElementById('stat-chip'); if (statChip) statChip.title = L('viewersTitle')
+        document.querySelectorAll('#hotbar .slot img, #offhand-slot img').forEach(img => { if (img.alt) img.alt = window.__duetItemName(img.alt) })
         if (!window.__duetHudStatusSeen) {
           const gh = document.querySelector('.goal-head-title'); if (gh) gh.textContent = '🎯 ' + L('main') + ': ' + window.__duetHudText('Beat the dragon')
           const rows = [['.goal-stage','stage','Survival basics'],['.goal-current','current','Muse is getting ready…'],['.goal-step','step','Planning']]
@@ -415,10 +465,10 @@
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
         const d = document.createElement('div')
-        d.className = 'slot' + (selected ? ' selected' : '')
+        d.className = 'slot' + (selected ? ' selected' : ''); if (it) d.setAttribute('aria-label', window.__duetItemName(it.name, it.displayName) + (it.count > 1 ? ' ×' + it.count : ''))
         if (it) {
           const img = document.createElement('img')
-          img.alt = it.name; img.title = it.name
+          img.alt = window.__duetItemName(it.name, it.displayName); img.title = img.alt
           attachIcon(img, it.name)
           d.appendChild(img)
           const f = full || it

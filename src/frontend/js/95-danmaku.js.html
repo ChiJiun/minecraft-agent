@@ -6,7 +6,7 @@
     sendBtn=document.getElementById('dm-send'),msgEl=document.getElementById('dm-msg'),inputToggle=document.getElementById('dm-input-toggle'),inputs=document.getElementById('dm-inputs');
   let on=(localStorage.getItem('dm_on')||((document.cookie.match(/dm_on=([01])/)||[])[1]))!=='0'; // 彈幕獨立開關，與UI總開關分開，偏好記住
   nameEl.value=localStorage.getItem('dm_name')||'';
-  function applyToggle(){layer.style.display=on?'':'none';toggle.textContent=window.__duetHudLabel(on?'commentsOn':'commentsOff');toggle.classList.toggle('off',!on)}
+  function applyToggle(){layer.style.display=on?'':'none';toggle.textContent=window.__duetHudLabel(on?'commentsOn':'commentsOff');toggle.classList.toggle('off',!on);toggle.setAttribute('aria-pressed',on);toggle.setAttribute('aria-label',window.__duetHudLabel('toggleComments'))}
   toggle.onclick=()=>{on=!on;localStorage.setItem('dm_on',on?'1':'0');document.cookie='dm_on='+(on?'1':'0')+'; path=/; max-age=31536000; SameSite=Lax';applyToggle()};
   applyToggle();
   let inputOn=(localStorage.getItem('dm_input')||((document.cookie.match(/dm_input=([01])/)||[])[1]))!=='0';
@@ -68,7 +68,7 @@
         body:JSON.stringify({name:nameEl.value.trim(),text})});
       const d=await r.json().catch(()=>({}));
       if(r.ok&&d.msg){lastTs=Math.max(lastTs,d.msg.ts);fly(d.msg);textEl.value=''}
-      else hint(window.__duetHudLang==='zh' ? window.__duetHudLabel('sendFailed') : (d.error||window.__duetHudLabel('sendFailed')));
+      else hint(window.__duetHudLabel('sendFailed')); // HUD_I18N_V3 server error text is not shown raw in either language
     }catch(e){hint(window.__duetHudLabel('connLost'))}
     sendBtn.disabled=false;textEl.focus();
   }

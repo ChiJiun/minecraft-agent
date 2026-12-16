@@ -25,9 +25,10 @@
       notice.id = 'lite-notice'
       notice.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(150px,18vh);z-index:10060;display:none;width:min(560px,92vw);box-sizing:border-box;padding:10px 14px;border-radius:12px;background:rgba(10,16,20,.92);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:14px;line-height:1.45;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.45)'
       document.body.appendChild(notice)
-      let noticeDismissed = false
-      function showNotice (html, actions) {
+      let noticeDismissed = false; let lastNotice = null
+      function showNotice (html, actions, rerender) {
         if (noticeDismissed) return
+        if (rerender) lastNotice = rerender
         notice.innerHTML = html
         for (const [label, fn] of actions || []) {
           const b = document.createElement('button')
@@ -44,7 +45,7 @@
         apply()
         const L = window.__duetHudLabel
         showNotice(L('liteMode') + ' — ' + L(reasonKey) + L('liteSuffix'),
-          [[L('ok'), () => { noticeDismissed = true }]])
+          [[L('ok'), () => { noticeDismissed = true }]], () => fallbackToReal(reasonKey))
       }
       // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示。
       // REAL_BRIGHT_VIEW_V1：Real 是 <video>，CSS filter 本來就能增亮；舊版只等絲滑 fidelity
@@ -82,7 +83,7 @@
       }
       function applyGamma(){
         window.__duetGamma=gamma
-        gBtn.textContent=window.__duetHudLabel(gamma==='bright'?'bright':'vanilla')
+        gBtn.textContent=window.__duetHudLabel(gamma==='bright'?'bright':'vanilla');gBtn.title=gBtn.textContent;gBtn.setAttribute('aria-label',gBtn.textContent);gBtn.setAttribute('aria-pressed',gamma==='bright')
         // 切換後讓絲滑 frame 與 Real 同步都重新寫入，避免舊 factor 與 CSS var 脫節。
         window.__duetBrightFactor=null
         if(gamma==='vanilla')setBrightVars(1)
@@ -175,7 +176,7 @@
             const L = window.__duetHudLabel
             showNotice(L('fpsNotice', { fps: Math.round(fps) }),
               [[L('switchLite'), () => { mode = 'real'; document.cookie = 'duet_mode=real; path=/; max-age=31536000; SameSite=Lax'; apply() }],
-               [L('keepSmooth'), () => { noticeDismissed = true }]])
+               [L('keepSmooth'), () => { noticeDismissed = true }]], () => showNotice(window.__duetHudLabel('fpsNotice', { fps: Math.round(fps) }), [[window.__duetHudLabel('switchLite'), () => { mode = 'real'; apply() }], [window.__duetHudLabel('keepSmooth'), () => { noticeDismissed = true }]]))
             return
           }
           setTimeout(fpsWatch, 1000)
@@ -192,17 +193,17 @@
         apply()
       })
       window.addEventListener('duet-hud-lang', () => {
+        if (notice.style.display === 'block' && lastNotice) { const r = lastNotice; noticeDismissed = false; r() }
         btn.title = window.__duetHudLabel('modeTitle')
         btn.textContent = window.__duetHudLabel(mode === 'real' ? 'lite' : 'smooth')
-        gBtn.textContent = window.__duetHudLabel(gamma === 'bright' ? 'bright' : 'vanilla')
+        gBtn.textContent = window.__duetHudLabel(gamma === 'bright' ? 'bright' : 'vanilla'); gBtn.title=gBtn.textContent; gBtn.setAttribute('aria-label',gBtn.textContent); gBtn.setAttribute('aria-pressed',gamma==='bright')
         bLabel.textContent = window.__duetHudLabel('brightening')
         document.getElementById('view-mode-label').textContent = window.__duetHudLabel(mode === 'real' ? 'firstFollow' : ((document.cookie.match(/duet_view=(first|third)/) || [])[1] === 'third' ? 'thirdPerson' : 'firstPerson'))
       })
       apply()
       if (autoFallback) {
         const L = window.__duetHudLabel
-        showNotice(L('liteNoGpu') + (caps.software ? L('liteSoftware') : '') + L('liteSuffix').replace('。','') + L('litePhones'),
-          [[L('ok'), () => { noticeDismissed = true }]])
+        const showAuto = () => { const L2 = window.__duetHudLabel; showNotice(L2('liteNoGpu') + (caps.software ? L2('liteSoftware') : '') + L2('liteSuffix').replace('。','') + L2('litePhones'), [[L2('ok'), () => { noticeDismissed = true }]], showAuto) }; showAuto()
       }
     })()
     </script>
