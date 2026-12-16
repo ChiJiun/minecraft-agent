@@ -1,0 +1,41 @@
+// TOOL_KNOWLEDGE_V1: tool categories/special uses + weapon scoring.
+const fs = require('fs'); const assert = require('assert'); const path = require('path')
+const src = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
+function extract (name) { const m = src.match(new RegExp('function ' + name + '[\\s\\S]*?\\n}')); assert.ok(m, name); return eval('(' + m[0].replace('function ' + name, 'function') + ')') }
+const info = eval('(' + src.match(/const TOOL_USE_INFO = \{[\s\S]*?\n\}/)[0].replace('const TOOL_USE_INFO = ', '') + ')')
+const MELEE_STATS = eval('(' + src.match(/const MELEE_STATS = \{.*\}/)[0].replace('const MELEE_STATS = ', '') + ')')
+const weaponDecision = eval('(function (MELEE_STATS) { return ' + src.match(/function weaponDecision[\s\S]*?\n\}/)[0] + ' })')(MELEE_STATS)
+const toolUseDecision = eval('(function (TOOL_USE_INFO) { return ' + src.match(/function toolUseDecision[\s\S]*?\n\}/)[0] + ' })')(info)
+for (const c of ['pickaxe','axe','shovel','hoe','sword','shears','bow','crossbow','trident','shield']) assert.ok(info[c] && info[c].blocks && info[c].special && info[c].attack, c)
+assert.strictEqual(toolUseDecision('iron_ore', 'mineable/pickaxe', ['stone_pickaxe']).category, 'pickaxe')
+assert.strictEqual(toolUseDecision('oak_log', 'mineable/axe', []).carried, false)
+assert.strictEqual(toolUseDecision('sand', 'mineable/shovel', ['stone_shovel']).category, 'shovel')
+assert.strictEqual(toolUseDecision('oak_leaves', 'mineable/hoe', ['shears']).category, 'shears')
+// Group fight: sword sweep wins over same-tier axe; shielded: axe wins.
+assert.strictEqual(weaponDecision(['stone_sword','stone_axe'], { targetHp: 20, targetCount: 3 }).best.name, 'stone_sword')
+assert.strictEqual(weaponDecision(['stone_sword','stone_axe'], { targetHp: 20, shielded: true }).best.name, 'stone_axe')
+// Pickaxe is fallback only; ranged advice needs distance+arrows.
+assert.strictEqual(weaponDecision(['iron_pickaxe','stone_sword'], {}).best.name, 'stone_sword')
+assert.ok(weaponDecision(['bow'], { dist: 16, arrows: 10 }).ranged)
+assert.strictEqual(weaponDecision(['bow'], { dist: 16, arrows: 0 }).ranged, null)
+assert.ok(src.includes("weaponDecision(inv().map(i => i.name)"), 'combat equip wired')
+assert.ok(src.includes('toolBriefLine()'), 'planner brief wired')
+const kb = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/knowledge.json'), 'utf8'))
+const rules = kb.humanTechniques.categories.basicGameRules.rules.join(' ')
+for (const w of ['shears','sweep','disable a raised shield','dirt paths','Silk Touch','crossbow']) assert.ok(rules.includes(w), w)
+
+// TOOL_ACTION_DECISION_V1: agent weighs craft/retrieve/gather/hand/defer by situation, not a fixed rule.
+const toolActionDecision = extract('toolActionDecision')
+const manyStone = toolActionDecision({ category:'pickaxe', craftable:true, craftSeconds:10, blocks:16, handDigSecPerBlock:7.5, toolDigSecPerBlock:0.6, dropLostWithoutTool:true, urgency:1, danger:1, wrongToolName:'stone_axe' })
+assert.strictEqual(manyStone.best.id, 'craft-first', manyStone.reason)
+assert.strictEqual(manyStone.options[manyStone.options.length-1].id, 'wrong-tool', 'axe on stone dominated')
+const escapeOne = toolActionDecision({ category:'pickaxe', craftable:true, craftSeconds:14, blocks:1, handDigSecPerBlock:7.5, toolDigSecPerBlock:0.6, dropLostWithoutTool:true, dropValuePerBlock:1, urgency:10, danger:8, futureValue:0 })
+assert.strictEqual(escapeOne.best.id, 'hand-dig', escapeOne.reason)
+const ironNoPick = toolActionDecision({ category:'pickaxe', craftable:false, materialGap:1, blocks:2, handDigSecPerBlock:15, toolDigSecPerBlock:1.5, dropLostWithoutTool:true, dropValuePerBlock:40, urgency:0, danger:6 })
+assert.ok(['defer-skip','gather-materials'].includes(ironNoPick.best.id), ironNoPick.reason)
+assert.ok(ironNoPick.options.find(o=>o.id==='hand-dig').score < ironNoPick.best.score)
+const dirtFew = toolActionDecision({ category:'shovel', craftable:true, craftSeconds:12, blocks:2, handDigSecPerBlock:0.75, toolDigSecPerBlock:0.25, dropLostWithoutTool:false, urgency:3, danger:0, futureValue:10 })
+assert.strictEqual(dirtFew.best.id, 'hand-dig', dirtFew.reason)
+assert.ok(src.includes('tool-action-choice') && src.includes('liveToolActionDecision()'), 'brief/check wired')
+
+console.log('test-tool-knowledge PASS')

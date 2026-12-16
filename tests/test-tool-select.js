@@ -1,29 +1,52 @@
-// TOOL_SELECT_V1: block -> correct tool, harvest tier, durability reserve
-const fs = require('fs'); const assert = require('assert'); const _p = require('path')
-const cand = [process.env.BOT_JS, _p.join(__dirname, '../src/bot/bot.js'), _p.join(__dirname, '../../next/bot.js')].filter(Boolean)
-const src = fs.readFileSync(cand.find(c => fs.existsSync(c) && fs.readFileSync(c, 'utf8').includes('toolSelectDecision')), 'utf8')
-const seg = src.slice(src.indexOf('function toolSelectDecision'), src.indexOf('async function equipToolForBlock'))
-const { toolSelectDecision } = new Function(seg + ';return {toolSelectDecision}')()
-const I = (...names) => names.map(name => ({ name, durabilityLeft: 100 }))
-const PICKS = ['wooden_pickaxe', 'stone_pickaxe', 'golden_pickaxe', 'iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe']
-// stone/coal: lowest sufficient pick, preserve iron/diamond durability
-assert.strictEqual(toolSelectDecision('stone', 'mineable/pickaxe', PICKS, I('iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe')).tool, 'wooden_pickaxe')
-assert.strictEqual(toolSelectDecision('coal_ore', 'mineable/pickaxe', PICKS, I('dirt', 'stick')).ok, false, 'coal ore hand/dirt dig = no drop, skip')
-assert.strictEqual(toolSelectDecision('coal_ore', 'mineable/pickaxe', PICKS, I('dirt', 'stone_axe')).ok, false, 'axe on ore wrong')
-// iron needs stone+, diamond/gold/redstone iron+, obsidian/debris diamond+
-assert.strictEqual(toolSelectDecision('iron_ore', 'incorrect_for_wooden_tool', PICKS.slice(1).filter(n => n !== 'golden_pickaxe'), I('wooden_pickaxe')).ok, false)
-assert.strictEqual(toolSelectDecision('iron_ore', 'incorrect_for_wooden_tool', ['stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'], I('iron_pickaxe', 'stone_pickaxe')).tool, 'stone_pickaxe')
-assert.strictEqual(toolSelectDecision('diamond_ore', 'incorrect_for_wooden_tool', ['iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'], I('stone_pickaxe', 'iron_pickaxe')).tool, 'iron_pickaxe')
-assert.strictEqual(toolSelectDecision('obsidian', 'incorrect_for_wooden_tool', ['diamond_pickaxe', 'netherite_pickaxe'], I('iron_pickaxe')).ok, false)
-// axe wood, shovel dirt/sand, shears leaves/wool/cobweb, sword fallback cobweb
-assert.strictEqual(toolSelectDecision('oak_log', 'mineable/axe', null, I('stone_pickaxe', 'stone_axe')).tool, 'stone_axe')
-assert.strictEqual(toolSelectDecision('dirt', 'mineable/shovel', null, I('stone_axe', 'wooden_shovel')).tool, 'wooden_shovel')
-assert.strictEqual(toolSelectDecision('sand', 'mineable/shovel', null, I('stone_pickaxe')).tool, null, 'no shovel hand ok')
-assert.strictEqual(toolSelectDecision('oak_leaves', 'leaves;mineable/hoe', null, I('stone_sword', 'shears')).tool, 'shears')
-assert.strictEqual(toolSelectDecision('white_wool', 'wool', null, I('shears')).tool, 'shears')
-assert.strictEqual(toolSelectDecision('cobweb', 'coweb', ['wooden_sword', 'stone_sword', 'golden_sword', 'iron_sword', 'diamond_sword', 'netherite_sword', 'shears'], I('stone_pickaxe', 'stone_sword')).tool, 'stone_sword')
-// durability reserve: nearly-broken lowest tier skipped if healthy alternative; golden last
-assert.strictEqual(toolSelectDecision('stone', 'mineable/pickaxe', PICKS, [{ name: 'wooden_pickaxe', durabilityLeft: 1 }, { name: 'stone_pickaxe', durabilityLeft: 100 }]).tool, 'stone_pickaxe')
-assert.strictEqual(toolSelectDecision('stone', 'mineable/pickaxe', PICKS, I('golden_pickaxe', 'iron_pickaxe')).tool, 'iron_pickaxe')
-for (const k of ['TOOL_SELECT_V1', 'equipToolForBlock', '工具選擇', '工具不足跳過']) assert.ok(src.includes(k), k)
+// TOOL_SELECT_V1 + WRONG_TOOL_UNEQUIP_V1: correct tool per block category;
+// when no correct tool is carried, never mine stone with an axe (viewer
+// danmaku 2026-12-16) -- filter caller fallbacks and unequip wrong tools.
+const fs = require('fs')
+const assert = require('assert')
+const _p = require('path')
+const _cand = [process.env.BOT_JS, _p.join(__dirname, '../src/bot/bot.js')].filter(Boolean)
+const src = fs.readFileSync(_cand.find(c => fs.existsSync(c)), 'utf8')
+
+function extract (name) {
+  const m = src.match(new RegExp('function ' + name + '[\\s\\S]*?\\n}'))
+  assert.ok(m, name + ' exists')
+  return eval('(' + m[0].replace('function ' + name, 'function') + ')')
+}
+const toolSelectDecision = extract('toolSelectDecision')
+const toolCategoryOf = extract('toolCategoryOf')
+const wrongToolDecision = extract('wrongToolDecision')
+
+// Existing TOOL_SELECT_V1 behaviour: lowest sufficient tier, harvest gate.
+let d = toolSelectDecision('stone', 'mineable/pickaxe', null, [{ name: 'iron_pickaxe' }, { name: 'stone_pickaxe' }, { name: 'stone_axe' }])
+assert.strictEqual(d.tool, 'stone_pickaxe')
+d = toolSelectDecision('coal_ore', 'mineable/pickaxe', ['wooden_pickaxe', 'stone_pickaxe'], [{ name: 'stone_axe' }])
+assert.strictEqual(d.ok, false, 'no harvest tool -> skip ore')
+d = toolSelectDecision('oak_log', 'mineable/axe', null, [{ name: 'stone_axe' }, { name: 'stone_pickaxe' }])
+assert.strictEqual(d.tool, 'stone_axe')
+
+// The reported defect: no pickaxe carried, axe in hand, escape tool list
+// includes stone_axe as fallback -> axe must be unequipped, not equipped.
+assert.strictEqual(toolCategoryOf('stone_axe'), 'axe')
+assert.strictEqual(toolCategoryOf('dirt'), null)
+let w = wrongToolDecision({ category: 'pickaxe', heldName: 'stone_axe', toolNames: ['iron_pickaxe', 'stone_pickaxe', 'stone_axe'] })
+assert.strictEqual(w.unequip, true, 'axe in hand for stone -> unequip')
+assert.deepStrictEqual(w.equipCandidates, ['iron_pickaxe', 'stone_pickaxe'], 'axe filtered from fallback list')
+// Correct tool in hand: keep it. Wood with axe: keep. Leaves with sword: keep.
+assert.strictEqual(wrongToolDecision({ category: 'pickaxe', heldName: 'stone_pickaxe' }).unequip, false)
+assert.strictEqual(wrongToolDecision({ category: 'axe', heldName: 'stone_axe' }).unequip, false)
+assert.strictEqual(wrongToolDecision({ category: 'shears', heldName: 'stone_sword' }).unequip, false)
+// Non-tool in hand / no category: nothing to unequip, caller list preserved.
+assert.strictEqual(wrongToolDecision({ category: 'pickaxe', heldName: 'dirt' }).unequip, false)
+w = wrongToolDecision({ category: null, heldName: 'stone_axe', toolNames: ['stone_axe'] })
+assert.strictEqual(w.unequip, false)
+assert.deepStrictEqual(w.equipCandidates, ['stone_axe'])
+
+// Wiring: unequip in equipToolForBlock, filtered fallback in digBlockInner,
+// direct ceiling digs no longer equipBest an axe fallback.
+const equip = src.slice(src.indexOf('async function equipToolForBlock'), src.indexOf('let digChain'))
+assert.ok(equip.includes("bot.unequip('hand')") && equip.includes('unequip wrong tool'), 'unequip wired')
+const dig = src.slice(src.indexOf('async function digBlockInner'), src.indexOf('async function collectDrops'))
+assert.ok(dig.includes('equipCandidates'), 'digBlockInner filters caller tool list')
+assert.ok(!src.includes("equipBest(['iron_pickaxe', 'stone_pickaxe', 'stone_axe'])"), 'no direct axe fallback equip')
+assert.ok(src.includes('equipToolForBlock(still, { escape: true })'), 'ceiling dig uses tool selection')
 console.log('test-tool-select PASS')

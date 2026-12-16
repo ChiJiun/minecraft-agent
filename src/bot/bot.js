@@ -505,7 +505,7 @@ function kbLiveCtx (skill) {
   const p = bot.entity.position
   return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // VITALS_INFO_V1
     isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
-    hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
+    hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), toolAction: (() => { try { return liveToolActionDecision() } catch { return null } })(), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
     hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
     rawFood: countAny(['beef','porkchop','chicken','mutton','rabbit','cod','salmon']), iron: count('iron_ingot') + count('raw_iron'), coal: count('coal') + count('charcoal'),
     torches: count('torch'), wood: inv().filter(i => i.name.endsWith('_log') || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
@@ -530,7 +530,7 @@ function kbLiveCtx (skill) {
 // situation. Emitted together by citeKnowledge.
 function kbExecutableChecks (ctx = {}) {
   const c = { hp: 20, food: 20, oxygen: 20, cooked: 0, rawFood: 0, iron: 0, coal: 0, torches: 0, wood: 0, stone: 0, woolSame: 0, seeds: 0, hostiles: [], ...ctx }
-  const out = []; const add = (id, score, advice) => { if (score > 0) out.push({ id, score: Math.round(score * 100) / 100, advice }) }
+  const out = []; const add = (id, score, advice, task) => { if (score > 0) out.push({ id, score: Math.round(score * 100) / 100, advice, task: task || null }) } // TOOL_ACTION_DECISION_V1 dynamic task
   add('iron-shield-first', c.iron > 0 && !c.hasShield ? 3 + Math.min(c.iron, 7) * 0.2 : 0, 'with iron, craft a shield first; defense pays more than a sword first')
   add('tool-tier', c.nearOre && !c.hasStonePickaxe ? 4 : 0, 'ores only drop with the right pickaxe tier; upgrade first or record coordinates')
   add('torch-place-not-hold', c.dark && c.torches > 0 ? 3.5 : 0, 'a held torch emits no light; place it to light the area and prevent spawns')
@@ -575,6 +575,9 @@ function kbExecutableChecks (ctx = {}) {
   add('basic-armor-equip', c.armorCarried > c.armorPieces ? 2.6 : 0, 'carried armor gives no protection; wear the best pieces and keep shield/totem in the offhand')
   add('basic-death-drops-timer', c.deathDropAgeSec != null && c.deathDropAgeSec < 300 && c.emptyInventory ? 2 + c.deathDropAgeSec / 100 : 0, 'death drops despawn after 5 minutes in loaded chunks; weigh corpse retrieval time against chest re-gearing')
   add('basic-crop-bonemeal', c.seeds > 0 && c.boneMeal > 0 ? 2 : 0, 'bone meal instantly advances most crops; hydrated farmland and light speed growth, replant after harvest')
+  add('tool-weapon-choice', c.hostiles.length && c.hasWeapon ? 2.4 : 0, 'sword = fast cooldown + sweep vs groups, axe = highest hit + disables shields, pickaxe/shovel are fallback weapons only; full-charge swings and falling crits (+50%) beat spam clicks') // TOOL_KNOWLEDGE_V1
+  add('tool-action-choice', c.toolAction && c.toolAction.best && c.toolAction.best.task ? Math.max(0, Math.min(5, c.toolAction.best.score)) : 0, c.toolAction ? 'no correct tool: ' + c.toolAction.reason + '; options ' + c.toolAction.options.map(o => o.id + '=' + o.score).join(' > ') : '', c.toolAction && c.toolAction.best ? c.toolAction.best.task : null) // TOOL_ACTION_DECISION_V1
+  add('tool-special-use', c.sheepNear || c.nearLeaves ? 2.2 : 0, 'shears shear sheep for 1-3 wool and make leaves/cobweb/wool drop themselves; hoe tills farmland and is fastest on leaves; shovel makes dirt paths')
   add('basic-totem-offhand', c.hasTotem && c.hp <= 10 ? 2.2 : 0, 'a totem in either hand prevents one death except void; keep it in the offhand when health is low')
   return out.sort((a, b) => b.score - a.score)
 }
@@ -616,7 +619,7 @@ function knowledgeBriefLine () { // planner brief: only the most relevant rules 
 const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
 function dbDecisionBiasDecision (queue, checks = [], experienceByTask = {}, suggest = null, now = Date.now()) {
   const bias = {}
-  for (const c of checks || []) { const t = KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 }
+  for (const c of checks || []) { const t = c.task || KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 } // TOOL_ACTION_DECISION_V1 dynamic task
   for (const [t, e] of Object.entries(experienceByTask || {})) {
     if (!e || !e.samples || e.successRate == null) continue
     bias[t] = (bias[t] || 0) + (e.successRate - 0.5) * Math.min(10, e.samples) * 0.25
@@ -1051,6 +1054,120 @@ function liveStatusDecision () {
     effects: bot.entity ? bot.entity.effects : {}, onFire, inLava, hasMilk: typeof count === 'function' ? count('milk_bucket') > 0 : false,
     xpLevel: bot.experience ? bot.experience.level : 0, armorPoints })
 }
+
+// TOOL_KNOWLEDGE_V1 (2026-12-16 user: does it know what each tool digs /
+// attacks / does?) Block->tool already existed (TOOL_SELECT_V1 registry
+// material/harvestTools + lowest sufficient tier) and hunt weapon stats
+// existed, but combat equip was a fixed sword-first list (ignoring axe
+// damage/shield-disable, sword sweep, cooldown DPS) and special uses
+// (shears/hoe/shovel paths, sword cobweb, durability cost of wrong use,
+// bow/crossbow/trident range) were not one decision the agent could weigh.
+const TOOL_USE_INFO = {
+  pickaxe: { blocks: 'stone/ores/metal/concrete/ice-type (mineable/pickaxe)', special: 'harvest tier gates ore drops: wood/gold coal+stone, stone iron/copper/lapis, iron gold/redstone/diamond/emerald, diamond/netherite obsidian+ancient debris', attack: 'weak melee fallback (2-5 dmg), never preferred over sword/axe' },
+  axe: { blocks: 'logs/planks/wooden blocks/pumpkin/melon (mineable/axe)', special: 'strip logs, scrape copper/wax; high single-hit damage, can disable a raised shield ~5s', attack: 'highest melee hit (7-10 dmg) but slow cooldown 1.0-1.25s; crit x1.5 one-shots farm animals with stone+' },
+  shovel: { blocks: 'dirt/sand/gravel/clay/snow/soul sand (mineable/shovel)', special: 'right-click grass/dirt/mycelium/podzol -> dirt path; extinguishes campfire', attack: 'poor melee, durability wasted fighting' },
+  hoe: { blocks: 'leaves/sculk/hay/sponge/shroomlight (mineable/hoe), fastest on leaves', special: 'till dirt/grass into farmland (needs water within 4 for hydration); harvest crops by hand, hoe only for tilling/speed', attack: 'poor melee (1-5 dmg by tier)' },
+  sword: { blocks: 'cobweb fast, bamboo; digging anything else is slow and costs 2 durability per block', special: 'sweep attack hits nearby mobs on full-charge ground swings; best sustained DPS (0.625s cooldown)', attack: '4-8 dmg fast cooldown; preferred vs groups and long fights' },
+  shears: { blocks: 'leaves/cobweb/vine/wool blocks drop themselves only with shears', special: 'shear sheep (1-3 wool, sheep regrows by eating grass), carve pumpkin, harvest honeycomb, defuse tripwire', attack: 'not a weapon' },
+  bow: { blocks: 'none', special: 'draw ~1s for full power (up to ~9-10 dmg crit arrow); needs arrows; useless point-blank/underwater drag', attack: 'ranged: skeletons/creepers/dragon at distance, keep cover between shots' },
+  crossbow: { blocks: 'none', special: 'pre-load then instant shot, slower reload than bow, fireworks/multishot/piercing options', attack: 'ranged burst, loaded shot ready before peeking' },
+  trident: { blocks: 'none', special: 'throwable melee (8 dmg), loyalty returns it, riptide launches in water/rain, impaling hurts aquatic mobs', attack: 'melee+ranged hybrid, do not throw away without loyalty' },
+  shield: { blocks: 'none', special: 'raised shield blocks frontal melee/arrows/most explosion; axe hits can disable it; offhand, must face threat', attack: 'defense only, lower to eat/shoot/swing' },
+  flint_and_steel: { blocks: 'none', special: 'light portals/campfires/TNT, burn leaves/webs; fire spreads, never near wooden base', attack: 'ignite mobs only as last resort' },
+  fishing_rod: { blocks: 'none', special: 'fish for food/treasure, pull mobs/items toward you', attack: 'knockback/pull utility, no real damage' },
+  bucket: { blocks: 'none', special: 'water bucket negates fall/fire/lava and makes obsidian/cobble; lava bucket is fuel (100 smelts) and a weapon', attack: 'lava placement burns, water placement pushes/slows' }
+}
+const MELEE_STATS = { netherite_axe:{dmg:10,cd:1000}, diamond_axe:{dmg:9,cd:1000}, iron_axe:{dmg:9,cd:1100}, stone_axe:{dmg:9,cd:1250}, golden_axe:{dmg:7,cd:1000}, wooden_axe:{dmg:7,cd:1250}, netherite_sword:{dmg:8,cd:625}, diamond_sword:{dmg:7,cd:625}, iron_sword:{dmg:6,cd:625}, stone_sword:{dmg:5,cd:625}, golden_sword:{dmg:4,cd:625}, wooden_sword:{dmg:4,cd:625}, netherite_pickaxe:{dmg:6,cd:833}, diamond_pickaxe:{dmg:5,cd:833}, iron_pickaxe:{dmg:4,cd:833}, stone_pickaxe:{dmg:3,cd:833}, golden_pickaxe:{dmg:2,cd:833}, wooden_pickaxe:{dmg:2,cd:833}, netherite_shovel:{dmg:6,cd:1000}, diamond_shovel:{dmg:5,cd:1000}, iron_shovel:{dmg:4,cd:1000}, stone_shovel:{dmg:3,cd:1000}, wooden_shovel:{dmg:2,cd:1000}, trident:{dmg:8,cd:909} }
+function weaponDecision (invNames, ctx = {}) {
+  const hp = ctx.targetHp ?? 20; const count = ctx.targetCount ?? 1
+  const cands = [...new Set(invNames || [])].filter(n => MELEE_STATS[n]).map(n => {
+    const w = MELEE_STATS[n]; const dps = w.dmg / (w.cd / 1000)
+    const hits = Math.max(1, Math.ceil(hp / w.dmg)); const killMs = (hits - 1) * w.cd
+    let score = dps * 2 - killMs / 2000
+    if (n.endsWith('_sword') && count >= 2) score += 3 + count // sweep vs groups
+    if (n.endsWith('_axe') && ctx.shielded) score += 6 // axe disables shields
+    if (n.endsWith('_axe') && hp <= w.dmg * 1.5) score += 2 // crit one-shot window
+    if (/_pickaxe$|_shovel$/.test(n)) score -= 4 // tools are fallback weapons, durability cost
+    return { name: n, dmg: w.dmg, cd: w.cd, dps: Math.round(dps * 10) / 10, hits, killMs, score: Math.round(score * 100) / 100 }
+  }).sort((a, b) => b.score - a.score)
+  const ranged = (ctx.dist ?? 0) >= 8 && (invNames || []).includes('bow') && (ctx.arrows ?? 0) > 0
+    ? { name: 'bow', reason: 'target ' + ctx.dist + ' blocks away with arrows: bow full-draw ~9 dmg from cover beats closing into melee' } : null
+  return { best: cands[0] || null, candidates: cands, ranged,
+    reason: cands[0] ? cands[0].name + ' ' + cands[0].dmg + 'dmg/' + cands[0].cd + 'ms dps' + cands[0].dps + ' hits' + cands[0].hits + (count >= 2 ? ' (sword sweep valued vs ' + count + ' targets)' : '') + (ctx.shielded ? ' (axe shield-disable valued)' : '') : 'no melee weapon carried; craft sword/axe before fighting' }
+}
+function toolUseDecision (blockName, material, invNames) {
+  const mat = String(material || ''); let category = null
+  if (/leaves|wool|cobweb|vine/.test(mat) || /_leaves$|cobweb|_wool$/.test(blockName || '')) category = 'shears'
+  else if (mat.includes('mineable/pickaxe') || mat.includes('incorrect_for_wooden_tool')) category = 'pickaxe'
+  else if (mat.includes('mineable/axe')) category = 'axe'
+  else if (mat.includes('mineable/shovel')) category = 'shovel'
+  else if (mat.includes('mineable/hoe')) category = 'hoe'
+  const info = category ? TOOL_USE_INFO[category] : null
+  return { category, info, carried: category ? (invNames || []).some(n => n === category || n.endsWith('_' + category)) : true,
+    reason: info ? blockName + ' wants ' + category + ': ' + info.blocks + '; ' + info.special : (blockName || 'block') + ' hand-ok, no tool speed/drop gain' }
+}
+// TOOL_ACTION_DECISION_V1 (2026-12-16 user: give the agent tool-use
+// knowledge and let IT decide what to do when). Knowing "axe=wood,
+// pickaxe=stone" is not enough: with no correct tool the real choice is
+// craft now vs retrieve from chest vs gather materials vs hand-dig vs
+// defer/skip, and the right answer flips with urgency (escape/oxygen),
+// planned blocks, drop loss, craft/travel cost and danger. This returns
+// every option with a continuous score + reason; callers/planner weigh
+// the ranking, nothing here is a gate. Wrong-category tools are scored
+// explicitly: axe on stone = hand speed + durability loss, so dominated.
+function toolActionDecision (i = {}) {
+  const category = i.category || null
+  const blocks = Math.max(1, i.blocks ?? 1)
+  const handSec = i.handDigSecPerBlock ?? 7.5
+  const toolSec = i.toolDigSecPerBlock ?? 0.6
+  const savedSec = blocks * Math.max(0, handSec - toolSec)
+  const dropTotal = i.dropLostWithoutTool ? blocks * (i.dropValuePerBlock ?? 3) : 0
+  const future = Math.min(i.futureValue ?? 60, 120) // tool stays useful after this job
+  const urgency = Math.min(10, Math.max(0, i.urgency ?? 0))
+  const danger = Math.min(10, Math.max(0, i.danger ?? 0))
+  const gain = savedSec + dropTotal + future * 0.3
+  const opts = []
+  const add = (id, score, reason, task) => opts.push({ id, task: task || null, score: Math.round(score * 100) / 100, reason })
+  if (i.carriedCorrect) add('use-carried', 12 - ((i.durabilityLeft ?? 99) < 5 ? 2 : 0), 'correct ' + category + ' already carried; lowest sufficient tier preserves durability')
+  if (i.craftable) add('craft-first', gain / 10 - (i.craftSeconds ?? 12) / 6 - danger * 0.7 + Math.min(blocks, 20) * 0.15,
+    'craft ' + category + ' first: saves ~' + Math.round(savedSec) + 's over ' + blocks + ' blocks' + (dropTotal ? ', preserves drops hand-digging would lose' : '') + ', tool reusable; cost ~' + (i.craftSeconds ?? 12) + 's standing/crafting', 'craftChain')
+  if (i.chestHasTool) add('retrieve-chest', gain / 10 - (i.chestDist ?? 32) / 18 - danger * 0.5,
+    'known chest ' + (i.chestDist ?? '?') + ' blocks away holds a ' + category + '; travel cost vs craft cost', 'chestStore')
+  if (!i.craftable && category) add('gather-materials', gain / 16 - (i.materialGap ?? 2) * 1.2 - danger * 0.4 + urgency * 0.2,
+    'cannot craft ' + category + ' yet (material gap ' + (i.materialGap ?? '?') + '); gather wood/stone/sticks, then craft', 'gatherWood')
+  add('hand-dig', urgency * 1.3 - savedSec / 12 - dropTotal / 8 - (blocks > 4 ? 1.5 : 0),
+    'hand-dig now: immediate, no setup' + (dropTotal ? ' but drops are lost without the right tool' : '') + '; ~' + handSec + 's/block vs ~' + toolSec + 's with ' + category)
+  if (i.wrongToolName) add('wrong-tool', urgency * 1.3 - savedSec / 12 - dropTotal / 8 - 3,
+    i.wrongToolName + ' on ' + (category || 'this') + ' blocks = hand speed, only burns durability; dominated by hand-dig/unequip')
+  add('defer-skip', dropTotal / 8 + danger * 0.8 - urgency * 1.6 - Math.min(blocks, 10) * 0.15,
+    'defer/skip and record the spot: keeps drops/durability, costs delay; wins when valuable + dangerous + not urgent')
+  opts.sort((a, b) => b.score - a.score)
+  return { category, options: opts, best: opts[0] || null,
+    reason: opts[0] ? opts[0].id + ' (' + opts[0].score + ') over ' + opts.slice(1, 3).map(o => o.id + ' ' + o.score).join(', ') + ': ' + opts[0].reason : 'no tool needed' }
+}
+function liveToolActionDecision () { // pickaxe is the recurring gap; brief/check surface the ranking
+  try {
+    if (inv().some(x => x.name.endsWith('_pickaxe'))) return null
+    const cobble = countAny(['cobblestone', 'cobbled_deepslate']); const planks = countAny(PLANKS); const logs = countAny(LOGS); const sticks = count('stick')
+    const craftable = (cobble >= 3 || planks >= 3 || logs >= 1) && (sticks >= 2 || planks + logs * 4 >= 2)
+    let chestHasTool = false; let chestDist = null
+    try { for (const c of chestEntriesMerged()) { if (c.contents && Object.keys(c.contents).some(n => n.endsWith('_pickaxe'))) { const d = Math.round(bot.entity.position.distanceTo(new Vec3(c.x, c.y, c.z))); if (chestDist == null || d < chestDist) { chestDist = d; chestHasTool = true } } } } catch {}
+    let hostileDist = 99; try { const h = nearestHostile(24); if (h) hostileDist = bot.entity.position.distanceTo(h.position) } catch {}
+    const urgency = Math.min(10, (physicallyInWater() && (bot.oxygenLevel ?? 20) <= 12 ? 8 : 0) + (hostileDist < 8 ? 5 : hostileDist < 16 ? 2 : 0) + (bot.health < 8 ? 2 : 0) + (bot.food <= 2 ? 2 : 0))
+    const danger = Math.min(10, (hostileDist < 12 ? (12 - hostileDist) * 0.6 : 0) + (isNight() && !isEnclosedNow() ? 2 : 0))
+    return toolActionDecision({ category: 'pickaxe', carriedCorrect: false, craftable, craftSeconds: has('crafting_table') ? 8 : 14,
+      materialGap: Math.max(0, 3 - Math.max(cobble, planks, logs * 4)) + (sticks >= 2 ? 0 : 1), chestHasTool, chestDist,
+      blocks: bot.entity.position.y < 55 ? 16 : 8, handDigSecPerBlock: 7.5, toolDigSecPerBlock: cobble >= 3 ? 0.6 : 1.15,
+      dropLostWithoutTool: true, dropValuePerBlock: 3, urgency, danger,
+      wrongToolName: bot.heldItem && /_axe$/.test(bot.heldItem.name) ? bot.heldItem.name : null })
+  } catch { return null }
+}
+function toolBriefLine () {
+  try { const names = inv().map(i => i.name); const wd = weaponDecision(names, { targetHp: 20, targetCount: 1 })
+    const owned = Object.keys(TOOL_USE_INFO).filter(c => names.some(n => n === c || n.endsWith('_' + c)))
+    return '- Tool knowledge (TOOL_KNOWLEDGE_V1): pickaxe=stone/ore (tier gates drops), axe=wood + highest hit/shield-disable, shovel=dirt/sand/gravel + paths, hoe=leaves + till farmland, sword=cobweb + sweep/fast DPS (digging with it wastes 2 durability/block), shears=leaves/wool/cobweb drops + shear sheep, bow/crossbow=ranged with arrows, shield=frontal block while raised. Owned categories: ' + (owned.join(',') || 'none') + '; best melee now: ' + wd.reason + '. Block digging already auto-equips the correct lowest sufficient tool and unequips wrong-category tools; weigh durability/speed, not as gates.' + (() => { const ta = liveToolActionDecision(); return ta ? ' No pickaxe carried: tool-action ranking ' + ta.options.map(o => o.id + '=' + o.score).join(' > ') + ' -- ' + ta.reason + '. The agent chooses by urgency/blocks/drop-loss/cost, not a fixed craft-first rule.' : '' })() + '\n' } catch { return '' }
+}
+
 function statusBriefLine () {
   try { const st = liveStatusDecision(); return '- Status knowledge (STATUS_KNOWLEDGE_V1, live): ' + st.summary + '; regen=' + (st.vitals ? st.vitals.regen : '?') + ' canSprint=' + (st.vitals ? st.vitals.canSprint : '?') + ' armorPoints=' + st.armorPoints + '/20 xpLevel=' + st.xpLevel + '. Meanings: hunger>=18 slow regen, 20+saturation fast regen, hunger<=6 cannot sprint, 0 starves; air bubbles 10=~15s then drowning damage; poison cannot kill (floor 1hp) but wither/fire/lava can; weakness/mining-fatigue/slowness/blindness make fighting/digging/fleeing much worse; milk cures all effects (also beneficial). ' + (st.advice.length ? 'Now: ' + st.advice.join('; ') + '. ' : '') + 'These scores already feed eat/combat/KB decisions; weigh them, not as gates.\n' } catch { return '' }
 }
@@ -1960,7 +2077,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     { const _rc = respawnChestInfo(); if (_rc.score >= 55) push('respawnChest', 'Respawn-point supply chest:' + _rc.reason, []) } // RESPAWN_CHEST_V1 機會評分排入,agent/planner可改判,非許可門檻
     { const _rs = reserveStock(); if (_rs.top && _rs.top.score >= 42 && has('stone_pickaxe')) push(_rs.top.task, 'material prep gap:' + _rs.reason, ['stone_pickaxe','stone_axe','stone_sword']); if (_rs.depositScore >= 24 && chestFeasible()) push('chestStore', 'Material prep chest-storage adjustment:' + _rs.summary, []) } // RESERVE_STOCK_V1缺口評分排入佇列,非01門檻
     if (!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) push('getWoolBed', 'has bed/wool: weigh returning to starterBase/home to place bed, sleep, set respawn, record places.bed', []) // BED_HOME_V1
-    const hasPick = has('wooden_pickaxe') || has('stone_pickaxe') || has('iron_pickaxe')
+    const hasPick = inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 any tier counts
     if (!hasPick) { push('gatherWood', 'Chop tree', ['stone_axe']); push('craftChain', 'Craft wooden pickaxe', []); push('mineStone', 'Dig stone', ['wooden_pickaxe']); push('collectFood', 'Collect food opportunistically', ['stone_sword']) }
     else if (!has('stone_pickaxe')) { push('mineStone', 'Dig stone', ['wooden_pickaxe']); push('craftChain', 'craft stone tools/furnace', []); push('collectFood', 'Collect food (4 carried + 8 in chest)', ['stone_sword']) }
     else if (!has('stone_sword')) { push('craftChain', 'Craft stone sword/furnace', []); push('collectFood', 'Collect food (4 carried + 8 in chest)', ['stone_sword']) }
@@ -3395,8 +3512,8 @@ async function digAboveIfBlocked () {
 async function craftPickaxeForEscape () {
   // 審計0525 P0:背包無鎬(birch_logx10/cobblestonex6)水中徒手挖石37-50s/格,固定30s逾時永遠歸零。
   // 挖階梯前先就地合成鎬:有cobble>=3直接石鎬,否則木鎬;工作台放鄰格(水格可放,靠牆/底參考面)。
-  const picks = ['iron_pickaxe','stone_pickaxe','wooden_pickaxe']
-  if (picks.some(n => has(n))) { await equipBest(picks); return true }
+  const picks = ['netherite_pickaxe','diamond_pickaxe','iron_pickaxe','stone_pickaxe','golden_pickaxe','wooden_pickaxe']
+  if (picks.some(n => has(n))) { await equipBest(picks); return true } // CRAFT_PICKAXE_FIRST_V1
   const canStone = countAny(['cobblestone','cobbled_deepslate']) >= 3
   const logItem = inv().find(i => LOGS.includes(i.name))
   if (!canStone && !logItem && countAny(PLANKS) < 3) { log('[water self-rescue] no pickaxe and insufficient materials to craft (need logs/planks or cobble>=3), switching to soft-block direction/long-timeout hand digging'); return false }
@@ -3862,7 +3979,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -4713,6 +4830,27 @@ function toolSelectDecision (blockName, material, harvestTools, invItems) {
   const healthy = cands.filter(i => (i.durabilityLeft ?? 99) > 2)
   return { ok: true, tool: (category === 'shears' ? (healthy.length ? healthy : cands)[0] : pickLowest(healthy.length ? healthy : cands)).name, category, reason: 'category-tool' }
 }
+// WRONG_TOOL_UNEQUIP_V1 (danmaku arch 2026-12-16: viewer saw axe mining stone):
+// toolSelectDecision only equips the correct tool; when none is carried it
+// returned tool=null and the previously held axe stayed in hand, and escape
+// dig paths passed ['iron_pickaxe','stone_pickaxe','stone_axe'] so equipBest
+// fell back to the axe on stone. Wrong-category tools dig at hand speed but
+// burn durability, so filter caller tool lists to the block's category and
+// unequip a wrong-category tool instead of mining with it.
+function toolCategoryOf (name) {
+  if (!name) return null
+  if (name === 'shears') return 'shears'
+  const m = String(name).match(/_(pickaxe|axe|shovel|hoe|sword)$/)
+  return m ? m[1] : null
+}
+function wrongToolDecision (i = {}) {
+  const cat = i.category || null
+  const heldCategory = toolCategoryOf(i.heldName)
+  const acceptable = cat === 'shears' ? ['shears', 'sword', 'hoe'] : [cat]
+  const unequip = !!(cat && heldCategory && !acceptable.includes(heldCategory))
+  const equipCandidates = (i.toolNames || []).filter(n => !cat || acceptable.includes(toolCategoryOf(n)))
+  return { unequip, heldCategory, equipCandidates }
+}
 async function equipToolForBlock (block, opts = {}) {
   try {
     const def = bot.registry.blocksByName[block.name]
@@ -4722,7 +4860,7 @@ async function equipToolForBlock (block, opts = {}) {
     if (!dec.ok) {
       const valuable = /_ore$|ancient_debris|obsidian|spawner/.test(block.name)
       memory.metrics.wrongToolSkips = (memory.metrics.wrongToolSkips || 0) + 1
-      if (valuable && !opts.keepJump) { log('[insufficient tools, skipping]', block.name, 'Need', dec.category, 'harvest tool, none in inventory, mining yields no drop, not wasting time'); return dec }
+      if (valuable && !opts.keepJump && !opts.escape) { log('[insufficient tools, skipping]', block.name, 'Need', dec.category, 'harvest tool, none in inventory, mining yields no drop, not wasting time'); return dec }
       log('[insufficient tools, hand digging]', block.name, 'none', dec.category, 'Escape priority barehanded dig (no drops)')
       return { ...dec, ok: true, tool: null }
     }
@@ -4730,8 +4868,135 @@ async function equipToolForBlock (block, opts = {}) {
       await equipBest([dec.tool])
       log('[tool selection]', block.name, '->', bot.heldItem?.name || 'Empty-handed', dec.category || '')
     }
+    // WRONG_TOOL_UNEQUIP_V1: no correct tool in hand (none carried, or equip
+    // failed) -> do not mine with a wrong-category tool; bare hand is the
+    // same speed and preserves durability until a pickaxe is crafted.
+    if (dec.category && bot.heldItem?.name !== dec.tool) {
+      const wd = wrongToolDecision({ category: dec.category, heldName: bot.heldItem?.name })
+      if (wd.unequip) {
+        log('[tool selection] unequip wrong tool', bot.heldItem.name, 'for', block.name, 'needs', dec.category, '- hand dig, craft correct tool first')
+        try { await withTimeout(bot.unequip('hand'), 5000, 'unequip wrong tool') } catch (e) { log('[tool selection] unequip failed', e.message) }
+      }
+    }
     return dec
   } catch (e) { return { ok: true, tool: null, category: null, reason: 'error:' + e.message } }
+}
+
+
+// CRAFT_PICKAXE_FIRST_V1 (2026-12-16 user: no pickaxe -> axe on stone; the
+// fix is to craft a pickaxe, not just unequip the axe and hand-dig).
+// Hand/axe digging stone is ~7.5s/block with NO cobblestone drop; a wooden
+// pickaxe is ~1.15s with drop, stone ~0.6s. So before digging a
+// pickaxe-category block with no pickaxe carried, craft one on the spot
+// when materials allow (stone first if cobble>=3, else wooden; iron only
+// as fallback). Emergency (low oxygen submerged, hostile on top of a
+// low-hp bot) still hand-digs/flees first -- crafting takes ~10s of
+// standing still. Material requirements are game rules, the rest is a
+// continuous benefit-vs-risk score, not a policy gate.
+function pickaxeCraftDecision (i = {}) {
+  const missing = []
+  if (i.category !== 'pickaxe') return { craft: false, want: null, reason: 'not-pickaxe-block', missing }
+  if (i.hasPickaxe) return { craft: false, want: null, reason: 'already-has-pickaxe', missing }
+  const planks = i.planks || 0; const logs = i.logs || 0; const sticks = i.sticks || 0
+  const cobble = i.cobble || 0; const iron = i.ironIngots || 0
+  const plankBudget = planks + logs * 4
+  const tablePlanks = (i.tableNearby || i.hasTableItem) ? 0 : 4
+  const stickPlanks = sticks >= 2 ? 0 : 2
+  const tableFeasible = !!(i.tableNearby || i.hasTableItem || (i.maxSamePlanks || 0) + logs * 4 >= 4)
+  const sticksFeasible = sticks >= 2 || plankBudget >= tablePlanks + 2
+  let want = null
+  if (cobble >= 3 && sticksFeasible && tableFeasible && plankBudget >= tablePlanks + stickPlanks) want = 'stone_pickaxe'
+  else if (((i.maxSamePlanks || 0) >= 3 || logs >= 1) && sticksFeasible && tableFeasible && plankBudget >= tablePlanks + stickPlanks + 3) want = 'wooden_pickaxe'
+  else if (iron >= 3 && sticksFeasible && tableFeasible && plankBudget >= tablePlanks + stickPlanks) want = 'iron_pickaxe'
+  if (!want) {
+    if (cobble < 3 && (i.maxSamePlanks || 0) < 3 && logs < 1 && iron < 3) missing.push('cobblestone>=3 or planks/logs for wooden pickaxe head')
+    if (!sticksFeasible) missing.push('sticks (2 planks)')
+    if (!tableFeasible) missing.push('crafting table (4 same-type planks)')
+    if (!missing.length) missing.push('planks for table+sticks+head')
+    return { craft: false, want: null, reason: 'materials-missing', missing }
+  }
+  const benefit = want === 'stone_pickaxe' ? 10 : want === 'iron_pickaxe' ? 11 : 8
+  let risk = 0
+  if (i.eyeInWater && (i.oxygen ?? 20) <= 12) risk += 14
+  else if (i.inWater && (i.oxygen ?? 20) <= 8) risk += 10
+  const hd = i.hostileDist ?? 99; const hp = i.hp ?? 20
+  if (hd < 12) risk += (12 - hd) * (hp < 10 ? 1.2 : 0.45)
+  const score = Math.round((benefit - risk) * 100) / 100
+  return { craft: score > 0, want, reason: score > 0 ? 'craft-' + want + '-first' : 'emergency-hand-dig-first', missing, score, benefit, risk: Math.round(risk * 100) / 100 }
+}
+async function maybeCraftPickaxeBeforeDig (block, opts = {}) {
+  try {
+    if (!block || globalThis.__pickCraftActive || digInnerActive) return false
+    if (inv().some(i => i.name.endsWith('_pickaxe'))) return false
+    const def = bot.registry.blocksByName[block.name]
+    const harvestTools = def && def.harvestTools ? Object.keys(def.harvestTools).map(id => bot.registry.items[id]?.name).filter(Boolean) : null
+    const dec0 = toolSelectDecision(block.name, def?.material, harvestTools, inv().map(i => ({ name: i.name })))
+    if (dec0.category !== 'pickaxe') return false
+    const sig = [countAny(['cobblestone', 'cobbled_deepslate']), countAny(PLANKS), countAny(LOGS), count('stick'), count('crafting_table'), count('iron_ingot')].join('/')
+    const fail = globalThis.__pickCraftFail
+    if (fail && fail.sig === sig && Date.now() - fail.at < 45000) return false
+    let hostileDist = 99; try { const h = nearestHostile(24); if (h) hostileDist = bot.entity.position.distanceTo(h.position) } catch {}
+    const dec = pickaxeCraftDecision({
+      category: dec0.category, hasPickaxe: false,
+      cobble: countAny(['cobblestone', 'cobbled_deepslate']), planks: countAny(PLANKS),
+      maxSamePlanks: Math.max(...PLANKS.map(n => count(n))), logs: countAny(LOGS),
+      sticks: count('stick'), ironIngots: count('iron_ingot'),
+      hasTableItem: has('crafting_table'), tableNearby: findBlocks(['crafting_table'], 5, 1).length > 0,
+      hp: bot.health, oxygen: bot.oxygenLevel ?? 20,
+      inWater: typeof physicallyInWater === 'function' && physicallyInWater(),
+      eyeInWater: typeof eyeInWater === 'function' && eyeInWater(), hostileDist
+    })
+    if (!dec.craft) {
+      if (Date.now() - (globalThis.__pickCraftLogAt || 0) > 60000) { globalThis.__pickCraftLogAt = Date.now(); log('[craft pickaxe first] no pickaxe for', block.name, dec.reason, dec.missing.join('; ') || ('score=' + dec.score), '- hand dig gives no drop, queue gatherWood/craftChain materials') }
+      return false
+    }
+    log('[craft pickaxe first] no pickaxe for', block.name, '- crafting', dec.want, 'before digging score=', dec.score, 'backpack', invStr())
+    let placedTempTable = false
+    globalThis.__pickCraftActive = true
+    const jumpHold = (opts.keepJump || (typeof physicallyInWater === 'function' && physicallyInWater())) ? setInterval(() => { try { bot.setControlState('jump', true) } catch {} }, 200) : null
+    try {
+      try { bot.pathfinder.setGoal(null) } catch {}
+      for (const c of ['forward', 'back', 'left', 'right', 'sprint']) { try { bot.setControlState(c, false) } catch {} }
+      // logs -> planks until the table+sticks(+head) budget is covered
+      let guard = 0
+      while (countAny(PLANKS) < 9 && inv().some(i => LOGS.includes(i.name)) && guard++ < 4) {
+        const li = inv().find(i => LOGS.includes(i.name))
+        if (!await craft(li.name.replace('_log', '_planks'), 1)) break
+      }
+      guard = 0
+      while (count('stick') < 2 && countAny(PLANKS) >= 2 && guard++ < 3) { if (!await craft('stick')) break }
+      if (count('stick') < 2) throw new Error('no sticks after crafting attempt')
+      let table = null
+      const nearTables = findBlocks(['crafting_table'], 5, 1)
+      if (nearTables.length) table = bot.blockAt(nearTables[0])
+      if (!table) {
+        if (!has('crafting_table') && !await craft('crafting_table')) throw new Error('crafting table craft failed')
+        const p0 = bot.entity.position.floored()
+        for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[1,1,0],[-1,1,0],[0,1,1],[0,1,-1],[2,0,0],[-2,0,0],[0,0,2],[0,0,-2]]) {
+          const target = p0.offset(dx, dy, dz)
+          const at = bot.blockAt(target)
+          if (at?.name === 'crafting_table') { table = at; break }
+          if (!at || !['air', 'cave_air', 'water', 'snow'].includes(at.name)) continue
+          if (await placeAt(target, 'crafting_table')) { table = bot.blockAt(target); placedTempTable = true; try { markTablePlaced(target, 'craft pickaxe first') } catch {}; log('[craft pickaxe first] crafting table placed', target.toString()); break }
+        }
+      }
+      if (!table) throw new Error('nowhere adjacent to place crafting table')
+      const ok = await craft(dec.want, 1, table)
+      if (!has(dec.want)) throw new Error('craft ' + dec.want + ' did not credit ok=' + ok)
+      await equipBest([dec.want])
+      log('[craft pickaxe first] crafted and equipped', dec.want, 'held=', bot.heldItem?.name, 'backpack', invStr())
+      delete globalThis.__pickCraftFail
+      if (placedTempTable) { globalThis.__pickCraftActive = false; try { await reclaimTempTable('craft pickaxe first done') } catch {}; globalThis.__pickCraftActive = true } // TABLE_CARRY_V1
+      return true
+    } catch (e) {
+      globalThis.__pickCraftFail = { at: Date.now(), sig }
+      log('[craft pickaxe first] failed:', e.message, '- backoff 45s unless materials change, hand dig this once')
+      return false
+    } finally {
+      if (jumpHold) clearInterval(jumpHold)
+      globalThis.__pickCraftActive = false
+    }
+  } catch (e) { log('[craft pickaxe first] error', e.message); return false }
 }
 
 // 挖掘連續性（2026-12-13 使用者反映「沒挖完重複挖」）：
@@ -4750,9 +5015,11 @@ function digBlock (block, toolNames = [], opts = {}) {
   // audit2055 P0死亡#81:digBlockInner內gotoNear成功->goto順路採集挖同一oak_log(17,76,849),
   // 同key去重回傳activeDigPromise等自己=死鎖11分鐘整天乾等,夜間苦力怕炸死;重入檢查必須在去重之前
   if (digInnerActive) { log('[digging reentry rejected]', key, 'in progress=', activeDigKey, 'avoid digChain self-wait deadlock'); return Promise.resolve(false) }
+  if (globalThis.__pickCraftActive) { log('[digging deferred] pickaxe crafting in progress, nested dig rejected to avoid digChain deadlock', key); return Promise.resolve(false) }
   if (activeDigKey === key && activeDigPromise) { log('[digging dedup] Same target already being dug; do not issue duplicate order', key); return activeDigPromise }
   const run = async () => { digInnerActive = true; try { return await digBlockInner(block, toolNames, opts) } finally { digInnerActive = false } }
-  const p = digChain.then(run, run)
+  const prevChain = digChain
+  const p = (async () => { await maybeCraftPickaxeBeforeDig(block, opts); return prevChain.then(run, run) })() // CRAFT_PICKAXE_FIRST_V1
   digChain = p.catch(() => {})
   activeDigKey = key; activeDigPromise = p
   p.finally(() => { if (activeDigPromise === p) { activeDigKey = null; activeDigPromise = null } }).catch(() => {})
@@ -4826,7 +5093,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     }
     const _toolDec = await equipToolForBlock(fresh, opts) // TOOL_SELECT_V1
     if (!_toolDec.ok) return false
-    if (!_toolDec.tool && toolNames.length && !(bot.heldItem && toolNames.includes(bot.heldItem.name))) await equipBest(toolNames)
+    if (!_toolDec.tool && toolNames.length) { const _cand = wrongToolDecision({ category: _toolDec.category, heldName: bot.heldItem?.name, toolNames }).equipCandidates; if (_cand.length && !(bot.heldItem && _cand.includes(bot.heldItem.name))) await equipBest(_cand) } // WRONG_TOOL_UNEQUIP_V1
     // 停穩再挖：移動/跳躍中挖掘進度與伺服器不一致，會被還原重挖
     try { bot.pathfinder.setGoal(null) } catch {}
     for (const c of ['forward', 'back', 'left', 'right', 'jump', 'sprint']) { if (opts.keepJump && c === 'jump') continue; try { bot.setControlState(c, false) } catch {} }
@@ -6628,7 +6895,7 @@ async function ensureBasics () {
   // 火把不需工作台（2x2），先補到 16 支供地下/夜晚照明；保留木棍給工具
   // audit-1425:盾未成且火把>=8不耗木棍合火把
   while (count('torch') < 16 && count('coal') + count('charcoal') >= 1 && count('stick') >= 3 && !(shieldPending && count('torch') >= 8)) { if (!await craft('torch', 1)) break }
-  const needPick = !has('wooden_pickaxe') && !has('stone_pickaxe') && !has('iron_pickaxe')
+  const needPick = !inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 diamond/golden/netherite count too
   const cobble = countAny(['cobblestone', 'cobbled_deepslate'])
   const woolCount = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
   // 教練修復：舊條件只在缺鎬時進工作台，導致石斧/熔爐/床永遠做不出。任何可合成需求都要進。
@@ -6649,8 +6916,8 @@ async function ensureBasics () {
     const table = await ensureTable()
     if (table) {
       // 有鵝卵石直接跳石鎬，不浪費木板做木鎬（也避開木鎬合成失敗迴圈）
-      if (needPick && countAny(['cobblestone', 'cobbled_deepslate']) < 3) await craft('wooden_pickaxe', 1, table)
-      if (countAny(['cobblestone', 'cobbled_deepslate']) >= 3 && !has('stone_pickaxe') && count('stick') >= 2) await craft('stone_pickaxe', 1, table)
+      if (countAny(['cobblestone', 'cobbled_deepslate']) >= 3 && !has('stone_pickaxe') && count('stick') >= 2) await craft('stone_pickaxe', 1, table) // CRAFT_PICKAXE_FIRST_V1 stone first
+      if (needPick && !inv().some(i => i.name.endsWith('_pickaxe'))) await craft('wooden_pickaxe', 1, table) // wooden fallback even with cobble>=3 when stone was infeasible (no sticks)
       if (count('stone_pickaxe') < 2 && !has('iron_pickaxe') && countAny(['cobblestone', 'cobbled_deepslate']) >= 12 && count('stick') >= 4) await craft('stone_pickaxe', 1, table) // 審計修復:備用石鎬,挖礦中斷鎬不致無鎬
       if (countAny(['cobblestone', 'cobbled_deepslate']) >= 3 && has('stone_pickaxe') && !has('stone_axe') && count('stick') >= 2) await craft('stone_axe', 1, table) // 材料保留：石鎬優先，鎬未成不耗鵝卵石做斧
       if (countAny(['cobblestone', 'cobbled_deepslate']) >= 2 && !has('stone_sword') && count('stick') >= 1) await craft('stone_sword', 1, table)
@@ -7292,7 +7559,7 @@ async function digOverheadCell (pos) {
   const still = bot.blockAt(pos)
   if (!still || still.boundingBox !== 'block') return true
   log('[staircase escape] overhead raycast dig failed, direct bottom-face dig', still.name, pos.toString(), posStr())
-  await equipBest(['iron_pickaxe', 'stone_pickaxe', 'stone_axe'])
+  await equipToolForBlock(still, { escape: true }) // WRONG_TOOL_UNEQUIP_V1
   busyLooking = true
   try { await bot.lookAt(pos.offset(0.5, 0, 0.5)); await withTimeout(bot.dig(still, true, new Vec3(0, -1, 0)), 10000, 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
   await sleep(400)
@@ -7328,7 +7595,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
           const _still = bot.blockAt(ceil.position)
           if (_still && _still.boundingBox === 'block') {
             log('[staircase escape] ceiling raycast dig failed, direct bottom-face dig', _still.name, ceil.position.toString(), posStr())
-            await equipBest(['iron_pickaxe', 'stone_pickaxe', 'stone_axe'])
+            await equipToolForBlock(_still, { escape: true }) // WRONG_TOOL_UNEQUIP_V1
             busyLooking = true
             try { await bot.lookAt(ceil.position.offset(0.5, 0, 0.5)); await withTimeout(bot.dig(_still, true, new Vec3(0, -1, 0)), 10000, 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
             await sleep(400)
@@ -8566,7 +8833,7 @@ async function combatLoop (h) {
   const dec = combatDecision(combatSnapshot())
   if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[combat survival] Refusing to engage', h.name, 'Judgment=', dec.action, dec.reason); return false }
   await equipBestArmor()
-  await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe']); // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
+  await equipBest(weaponDecision(inv().map(i => i.name), { targetHp: 20, targetCount: hostilesWithin(8).length }).candidates.map(c => c.name)) // TOOL_KNOWLEDGE_V1 dps/sweep/shield-disable scored, not fixed sword-first; // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
   const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; let _lastBoxedJumpAt = 0; const _hpStart = bot.health // INPLACE_JUMP_V1 boxed/wall-stuck jump cooldown // audit2125止損
   log('[skill-combat] Strafing cooldown, engage', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) {
@@ -8839,7 +9106,7 @@ async function fleeOrFight () {
   }
   if (dec.action === 'approachFight') { // COMBAT_TRY_V2 主動接近試打
     setGoal(`actively engaging ${h.name}`)
-    await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe'])
+    await equipBest(weaponDecision(inv().map(i => i.name), { targetHp: 20, targetCount: hostilesWithin(8).length }).candidates.map(c => c.name)) // TOOL_KNOWLEDGE_V1 dps/sweep/shield-disable scored, not fixed sword-first
     log('[combat test-fight] Actively approach', h.name, 'distance', d.toFixed(1), 'Weapon', snap.weaponName, 'Odds of winning', dec.winChance, posStr())
     if (['skeleton','stray','pillager','drowned'].includes(h.name) && d >= 8) await placeBarrierToward(h) // COVER_FIRST_V1
     await gotoNear(h.position, 2, 9000)
@@ -11052,7 +11319,7 @@ async function mainLoop () {
         }
       }
       // 規劃層：依開局關鍵路徑，一次做完一個主任務
-      const hasPick = has('wooden_pickaxe') || has('stone_pickaxe') || has('iron_pickaxe')
+      const hasPick = inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 any tier counts
       if (!hasPick) {
         if (countAny(LOGS) + countAny(PLANKS) / 4 < 4) {
           await runSkill('gatherWood', () => gatherLogs(6), () => countAny(LOGS) + countAny(PLANKS) / 4 >= 4)
