@@ -137,7 +137,50 @@ function iconCandidates (name) {
         return null
       }
       window.__duetMakeItemIcon = makeItemIcon
-      function iconUrl (name) { return TEX + (ICON_FIX_MAP[name] || ICON_MAP[name] || iconCandidates(name)[0].replace(/\.png$/, '')) + '.png' }
+
+      // CHEST_ICON_V1 (2026-12-16 使用者: Chest 圖示不正常、沒抓到正常圖片)
+      // entity/chest/*.png 是 64x64 UV 展開圖,直接當圖示是亂碼;舊版手繪平面色塊也不像箱子。
+      // 改用原材質三面(頂/正面/側面)仿射拼成原版等角物品圖示:正面=UV x42 面(末影眼/陷阱紅扣所在面),
+      // 側面=x28 面加暗,頂面=蓋頂 (28,0,14,14),扣件=(1,1,2,4)。載入失敗才退回舊手繪。
+      const CHEST_TEX = { chest: 'entity/chest/normal', trapped_chest: 'entity/chest/trapped', ender_chest: 'entity/chest/ender' }
+      const _chestIconCache = {}, _chestIconWait = {}
+      function composeChestIcon (tex) {
+        const c = document.createElement('canvas'); c.width = 128; c.height = 128
+        const g = c.getContext('2d'); g.imageSmoothingEnabled = false
+        const face = (sx, sy, sw, sh, p0, p1, p3, shade) => {
+          g.save(); g.setTransform(p1[0] - p0[0], p1[1] - p0[1], p3[0] - p0[0], p3[1] - p0[1], p0[0], p0[1])
+          g.drawImage(tex, sx, sy, sw, sh, 0, 0, 1, 1); g.restore()
+          if (shade) {
+            g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1])
+            g.lineTo(p1[0] + p3[0] - p0[0], p1[1] + p3[1] - p0[1]); g.lineTo(p3[0], p3[1]); g.closePath()
+            g.fillStyle = shade; g.fill()
+          }
+        }
+        // 側面(右,加暗):蓋側 (28,14,14,5) + 身側 (28,33,14,10)
+        face(28, 14, 14, 5, [84, 40], [116, 16], [84, 66], 'rgba(0,0,0,.28)')
+        face(28, 33, 14, 10, [84, 66], [116, 42], [84, 118], 'rgba(0,0,0,.28)')
+        // 正面:蓋前 (42,14,14,5) + 身前 (42,33,14,10)
+        face(42, 14, 14, 5, [12, 40], [84, 40], [12, 66], null)
+        face(42, 33, 14, 10, [12, 66], [84, 66], [12, 118], null)
+        // 頂面:蓋頂 (28,0,14,14),微亮
+        face(28, 0, 14, 14, [44, 16], [116, 16], [12, 40], 'rgba(255,255,255,.07)')
+        // 扣件置中跨蓋身接縫
+        g.drawImage(tex, 1, 1, 2, 4, 43, 57, 10, 17)
+        return c.toDataURL()
+      }
+      function makeChestIcon (name, cb) {
+        if (_chestIconCache[name]) { cb(_chestIconCache[name]); return }
+        if (_chestIconWait[name]) { _chestIconWait[name].push(cb); return }
+        _chestIconWait[name] = [cb]
+        const done = url => { const w = _chestIconWait[name] || []; delete _chestIconWait[name]; w.forEach(f => f(url)) }
+        const tex = new Image()
+        tex.onload = () => { try { done(_chestIconCache[name] = composeChestIcon(tex)) } catch (e) { done(null) } }
+        tex.onerror = () => done(null)
+        tex.src = TEX + CHEST_TEX[name] + '.png'
+      }
+      window.__duetChestIcon = makeChestIcon
+      Object.keys(CHEST_TEX).forEach(n => makeChestIcon(n, () => {})) // 預載,背包/成就開啟時已就緒
+      function iconUrl (name) { if (CHEST_TEX[name] && _chestIconCache[name]) return _chestIconCache[name]; return TEX + (ICON_FIX_MAP[name] || ICON_MAP[name] || iconCandidates(name)[0].replace(/\.png$/, '')) + '.png' }
       function blockIconUrl (name) { return iconUrl(name) }
       window.__duetIconUrl = iconUrl
       window.__duetIconCandidates = name => [iconUrl(name), ...iconCandidates(name).map(p => TEX + p)].filter((v, i, a) => a.indexOf(v) === i)
@@ -164,8 +207,14 @@ function iconCandidates (name) {
       }
       window.__duetShieldIcon = makeShieldIcon
       function attachIcon (img, name, onFail) {
+        img.dataset.iconName = name
         const drawn = makeItemIcon(name)
-        if (drawn) { img.onerror = null; img.classList.remove('anim-icon'); img.src = drawn; return }
+        if (drawn) {
+          img.onerror = null; img.classList.remove('anim-icon'); img.src = drawn
+          // Chest 先顯示手繪佔位,原材質拼圖就緒後換上正常圖示
+          if (CHEST_TEX[name]) makeChestIcon(name, url => { if (url && img.dataset.iconName === name) img.src = url })
+          return
+        }
         img.classList.toggle('anim-icon', ANIM_TEX.has(name) || ANIM_TEX.has((ICON_FIX_MAP[name] || ICON_MAP[name] || '').split('/').pop()))
         img.classList.remove('shield-icon')
         const cands = window.__duetIconCandidates(name)
