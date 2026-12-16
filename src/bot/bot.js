@@ -452,19 +452,28 @@ const KB_SKILL_KEYS = { collectFood: ['food', 'hunt', 'forage'], huntFood: ['hun
 // Keywords are bilingual on purpose: English matches a translated KB, the Chinese
 // aliases keep matching data/knowledge.json while its rules are still Chinese.
 const KB_SKILL_WORDS = { gatherWood: ['chop', 'log', 'tree trunk', 'Chop tree', 'Logs', 'Tree trunk'], craftChain: ['craft', 'crafting table', '2x2', 'Craft', 'Crafting table'], craftIronGear: ['iron', 'shield', 'armor', 'Iron', 'Shield', 'Armor'], craftTorches: ['torch', 'charcoal', 'coal', 'torch', 'Charcoal', 'Coal'], placeTorch: ['torch', 'lighting', 'torch', 'Light'], unstuck: ['unstuck', 'staircase', 'Escape', 'Stairs'], starterBase: ['base', 'seal', 'wall', 'Base', 'Seal hole', 'Wall'], buildNetherPortal: ['nether', 'portal', 'Nether', 'Portal'], treehouse: ['treehouse', 'base', 'treehouse', 'Base'], scanSurroundings: ['look around', 'resources', 'Look around', 'Resources'] }
-const KB_TAG_WORDS = { water: ['water', 'shore', 'swim', 'Water', 'Ashore', 'Swim'], drown: ['drown', 'oxygen', 'surface', 'Drown', 'oxygen', 'float up'], critical: ['near death', 'low health', 'regen', 'Near death', 'Low HP', 'Heal'], food: ['food', 'cooked', 'hunger', 'cook', 'Food', 'Cooked food', 'Satiety', 'Cook'], forage: ['forage', 'berries', 'apple', 'Forage', 'Wild berries', 'Apple'], night: ['night', 'dusk', 'seal', 'spawn', 'night', 'Dusk', 'Seal hole', 'Mob spawn'], combat: ['combat', 'strafe', 'shield', 'combat', 'Movement', 'Shield'], creeper: ['creeper', 'explosion', 'Creeper', 'Explosion'], skeleton: ['skeleton', 'cover', 'arrow', 'Skeleton', 'Cover', 'Arrow'], zombie: ['zombie', 'Zombie'], enderman: ['enderman', 'eye contact', 'Enderman', 'Look directly'], cave: ['cave', 'underground', 'torch', 'cave', 'underground', 'torch'], mine: ['mine', 'ore', 'pickaxe', 'Dig', 'Ore', 'Pickaxe'], wool: ['wool', 'bed', 'sheep', 'Wool', 'Bed', 'sheep'], storm: ['thunderstorm', 'rain', 'thunderstorm', 'Rain'], respawn: ['respawn', 'retrieve', 'gear', 'respawn', 'Retrieve', 'Equipment'], death: ['death', 'drops', 'recover', 'Death', 'drop', 'Recover'], inventory: ['inventory', 'chest', 'hotbar', 'Backpack', 'Chest', 'Hotbar'], farm: ['farm', 'wheat', 'seeds', 'Farm', 'Wheat', 'Seeds'], hunt: ['hunt', 'animal', 'Hunt', 'hunt', 'Animal'], notools: ['wooden pickaxe', 'stone tools', 'crafting table', 'log', 'Wooden pickaxe', 'Stone tools', 'Crafting table', 'Logs'] }
+const KB_TAG_WORDS = { water: ['water', 'shore', 'swim', 'Water', 'Ashore', 'Swim'], drown: ['drown', 'oxygen', 'surface', 'Drown', 'oxygen', 'float up'], critical: ['near death', 'low health', 'regen', 'Near death', 'Low HP', 'Heal'], food: ['food', 'cooked', 'hunger', 'cook', 'Food', 'Cooked food', 'Satiety', 'Cook'], forage: ['forage', 'berries', 'apple', 'Forage', 'Wild berries', 'Apple'], night: ['night', 'dusk', 'seal', 'spawn', 'night', 'Dusk', 'Seal hole', 'Mob spawn'], combat: ['combat', 'strafe', 'shield', 'combat', 'Movement', 'Shield'], creeper: ['creeper', 'explosion', 'Creeper', 'Explosion'], skeleton: ['skeleton', 'cover', 'arrow', 'Skeleton', 'Cover', 'Arrow'], zombie: ['zombie', 'Zombie'], enderman: ['enderman', 'eye contact', 'Enderman', 'Look directly'], cave: ['cave', 'underground', 'torch', 'cave', 'underground', 'torch'], mine: ['mine', 'ore', 'pickaxe', 'Dig', 'Ore', 'Pickaxe'], wool: ['wool', 'bed', 'sheep', 'Wool', 'Bed', 'sheep'], storm: ['thunderstorm', 'rain', 'thunderstorm', 'Rain'], respawn: ['respawn', 'retrieve', 'gear', 'respawn', 'Retrieve', 'Equipment'], death: ['death', 'drops', 'recover', 'Death', 'drop', 'Recover'], inventory: ['inventory', 'chest', 'hotbar', 'Backpack', 'Chest', 'Hotbar'], farm: ['farm', 'wheat', 'seeds', 'Farm', 'Wheat', 'Seeds'], hunt: ['hunt', 'animal', 'Hunt', 'hunt', 'Animal'], notools: ['wooden pickaxe', 'stone tools', 'crafting table', 'log', 'Wooden pickaxe', 'Stone tools', 'Crafting table', 'Logs'], basics: ['hunger', 'saturation', 'oxygen', 'light level', 'tool', 'durability', 'armor', 'basics'], vitals: ['hunger', 'saturation', 'regeneration', 'oxygen', 'health'], oxygen: ['oxygen', 'bubble', 'drowning', 'air'], light: ['light level', 'spawn', 'torch'], toolTier: ['tool-tier', 'harvest tier', 'pickaxe'], durability: ['durability', 'broken', 'repair'], armor: ['armor', 'shield'], effects: ['poison', 'wither', 'milk', 'totem'], deathDrops: ['death', 'despawn', 'drops'] } // BASIC_RULES_V1
 function kbSituationTags (ctx = {}) {
   const tags = new Set(KB_SKILL_KEYS[ctx.skill] || [])
   if (ctx.inWater) tags.add('water')
   if ((ctx.oxygen ?? 20) < 15) tags.add('drown')
   if ((ctx.hp ?? 20) <= 8) { tags.add('critical'); tags.add('food') }
   if ((ctx.food ?? 20) <= 6 || ctx.cooked === 0) { tags.add('food'); tags.add('forage') }
+  for (const e of ctx.effectNames || []) { if (['poison', 'wither'].includes(e)) { tags.add('critical'); tags.add('food') } if (e === 'hunger') tags.add('food'); if (['weakness', 'slowness', 'blindness', 'mining_fatigue'].includes(e)) tags.add('combat') } // STATUS_KNOWLEDGE_V1
   if (ctx.isNight || (ctx.secondsToSpawn != null && ctx.secondsToSpawn < 180)) tags.add('night')
   if (ctx.underground) { tags.add('cave'); tags.add('mine') }
   if (ctx.raining) tags.add('storm')
   if (ctx.hasPickaxe === false) tags.add('notools')
   if (ctx.hasBed === false) tags.add('wool')
   for (const n of ctx.hostiles || []) { tags.add('combat'); if (KB_TAG_WORDS[n]) tags.add(n) }
+  // BASIC_RULES_V1 (2026-12-16 user: at least know basic game rules): vitals/
+  // oxygen/light/tool/armor state always pulls the basic-rules category into
+  // retrieval, scored below situation-specific categories in kbRetrieve.
+  tags.add('basics')
+  if ((ctx.oxygen ?? 20) < 20 || ctx.inWater) tags.add('oxygen')
+  if (ctx.dark || ctx.isNight || ctx.underground) tags.add('light')
+  if ((ctx.food ?? 20) < 20 || (ctx.saturation ?? 0) < 6 || (ctx.hp ?? 20) < 20) tags.add('vitals')
+  if (ctx.hasPickaxe === false || ctx.nearOre) tags.add('toolTier')
   return [...tags]
 }
 function kbRetrieve (tags, skill, limit = 8) {
@@ -474,7 +483,7 @@ function kbRetrieve (tags, skill, limit = 8) {
   const scored = []
   for (const [key, cat] of Object.entries(cats)) {
     for (const rule of cat.rules || []) {
-      let score = wanted.has(key) ? 10 : 0
+      let score = wanted.has(key) ? (key === 'basicGameRules' ? 6 : 10) : 0 // BASIC_RULES_V1 basics inform, specific categories lead
       for (const w of words) if (rule.includes(w)) score += 2
       if (/(hp|health|hunger|food|血量|飽食)\s*[<≤>=]/i.test(rule)) score -= 3 // demote threshold-style legacy rules
       if (/tod\s*[=約]|座標\s*\(?-?\d|當前批次|位置約|批次稽核|current batch|batch audit/.test(rule)) score -= 3 // demote stale snapshot-style info
@@ -484,6 +493,12 @@ function kbRetrieve (tags, skill, limit = 8) {
   scored.sort((a, b) => b.score - a.score)
   const out = []; const perCat = {}; const seen = new Set()
   for (const r of scored) { if (seen.has(r.rule) || (perCat[r.category] || 0) >= 2) continue; seen.add(r.rule); perCat[r.category] = (perCat[r.category] || 0) + 1; out.push(r); if (out.length >= limit) break }
+  // BASIC_RULES_V1: guarantee the top basic rule is cited (specific rules
+  // still lead; basics are the floor knowledge every decision should see)
+  if (wanted.has('basicGameRules') && !out.some(r => r.category === 'basicGameRules')) {
+    const top = scored.find(r => r.category === 'basicGameRules')
+    if (top) { if (out.length >= limit) out[out.length - 1] = top; else out.push(top) }
+  }
   return out
 }
 function kbLiveCtx (skill) {
@@ -496,7 +511,18 @@ function kbLiveCtx (skill) {
     torches: count('torch'), wood: inv().filter(i => i.name.endsWith('_log') || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
     seeds: count('wheat_seeds'), blocks: inv().filter(i => ['dirt','cobblestone','stone'].includes(i.name) || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
     hasShield: has('shield'), hasWeapon: inv().some(i => /_(sword|axe)$/.test(i.name)), hasStonePickaxe: inv().some(i => ['stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'].includes(i.name)),
-    dark: p.y < 55 || isNight(), surplus: Math.max(0, inv().length - 20), emptyInventory: inv().length === 0 }
+    dark: p.y < 55 || isNight(), surplus: Math.max(0, inv().length - 20), emptyInventory: inv().length === 0,
+    // BASIC_RULES_V1 live basic-rule state: light level, tool durability,
+    // armor worn vs carried, effects, totem/milk/bone-meal availability
+    lightLevel: (() => { try { const b = bot.blockAt(p); return b ? Math.max(b.light ?? 0, 0) : null } catch { return null } })(),
+    skyLight: (() => { try { const b = bot.blockAt(p); return b ? (b.skyLight ?? null) : null } catch { return null } })(),
+    minToolDurability: (() => { const ds = inv().filter(i => /_(pickaxe|axe|sword|shovel|hoe)$/.test(i.name) && i.maxDurability).map(i => i.maxDurability - (i.durabilityUsed || 0)); return ds.length ? Math.min(...ds) : null })(),
+    armorPieces: (() => { try { return [5, 6, 7, 8].filter(i => bot.inventory.slots[i]).length } catch { return 0 } })(),
+    armorCarried: inv().filter(i => /_(helmet|chestplate|leggings|boots)$/.test(i.name)).length,
+    effects: (() => { try { return Object.keys(bot.entity.effects || {}) } catch { return [] } })(),
+    hasTotem: has('totem_of_undying'), hasMilk: has('milk_bucket'), boneMeal: count('bone_meal'),
+    hasWaterBucket: has('water_bucket'), onFire: !!(bot.entity && bot.entity.onFire),
+    deathDropAgeSec: memory.lastDeath && memory.lastDeath.at ? Math.round((Date.now() - Date.parse(memory.lastDeath.at)) / 1000) : null, status: (() => { try { return liveStatusDecision() } catch { return null } })(), effectNames: (() => { try { return liveStatusDecision().effects.map(e => e.name) } catch { return [] } })() } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
 }
 
 // KB_CHECKS_V1 (2026-12-15 user-approved: ~30 guide rules as executable checks)
@@ -511,6 +537,7 @@ function kbExecutableChecks (ctx = {}) {
   add('charcoal-bootstrap', c.dark && c.torches === 0 && c.wood > 0 ? 3 : 0, 'without coal, smelt logs into charcoal to bootstrap torches')
   add('craft-2x2', c.needSmallCraft ? 2 : 0, 'planks/sticks/torches are 2x2 crafts; no need to run to a crafting table')
   add('table-carry', c.tablesNearby > 1 ? 2.5 : 0, 'reclaim stray crafting tables and carry one; keep only one at base')
+  add('hunger-mechanics', c.food <= 7 || c.food === 0 ? 3 + Math.max(0, 7 - c.food) * 0.5 : 0, 'hunger>6 sprint 5.6b/s, hunger<=6 walk only 4.3b/s, hunger 0 starves 1HP/4s ignoring armor; sprinting costs 1 satiety point per ~40 blocks (sprint-jump ~20), walking/sneaking free; preserve the sprint escape reserve or eat before travel/fleeing') // HUNGER_MECHANICS_V1
   add('regen-saturation', (c.cooked > 0 || c.rawFood > 0) ? Math.max(0, 18 - c.food) * 0.25 + Math.max(0, 6 - (c.saturation ?? 0)) * 0.18 + (c.hp < 20 && c.food >= 20 && (c.saturation ?? 0) === 0 ? 1.2 : 0) : 0, 'slow regen starts at hunger 18, fast regen at hunger 20 with saturation>0; saturation is the hidden buffer, top it up with cooked food') // VITALS_INFO_V1
   add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, 'cook raw food in batches; one coal smelts exactly 8 items')
   add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, 'without coal, a campfire cooks food and provides light')
@@ -525,6 +552,10 @@ function kbExecutableChecks (ctx = {}) {
   add('combat-winchance', c.hostiles.length && c.hasWeapon ? 2 + Math.max(0, c.hp - 8) * 0.12 : 0, 'estimate win chance from weapon/shield/armor/hp/food before fighting or retreating')
   add('fall-damage', c.dropHeight > 3 ? (c.dropHeight - 3) * 0.5 : 0, 'fall damage is roughly drop height minus 3; use stairs or a water column from heights')
   add('oxygen-budget', c.inWater ? Math.max(0, 15 - c.oxygen) * 0.4 + 1 : 0, 'oxygen budget is about 15s; surface for air before digging blocks to self-rescue')
+  add('status-cure', c.status && c.status.harmful.length && c.status.cureValue > 1 ? Math.min(6, c.status.cureValue) : 0, 'harmful status effects (' + (c.status ? c.status.harmful.join(',') : '') + '): milk bucket cures all effects; poison cannot kill but wither can, weakness/mining-fatigue/blindness ruin fighting/digging until cured or expired') // STATUS_KNOWLEDGE_V1
+  add('status-window', c.status && c.status.opportunity > 0 ? c.status.opportunity : 0, 'beneficial effects active (' + (c.status ? c.status.beneficial.join(',') : '') + '): use the window (mine/fight/travel/cross water or lava) before it expires; milk would remove these too')
+  add('fire-escape', c.status && c.status.onFire ? 8 : 0, 'on fire: reach water immediately, fire ticks bypass armor; fire resistance makes fire/lava safe')
+  add('air-bubbles', c.inWater && !(c.status && c.status.canBreatheUnderwater) ? Math.max(0, 10 - Math.ceil((c.oxygen ?? 20) / 2)) * 0.5 + 0.5 : 0, 'air bubbles are the oxygen clock: 10 bubbles ~15s, then drowning damage every second; surface/air-pocket with budget to spare')
   add('water-shore-place', c.inWater && c.blocks > 0 ? 2.8 : 0, 'place blocks in water to stair up to shore instead of only swimming for a bank')
   add('dig-reach-eyes', c.digTargetHigh ? 2.4 : 0, 'dig reach is ~4.5 blocks from the eyes; clear leaves before overhead logs')
   add('leaves-decay', c.leavesBlocking ? 1.8 : 0, 'clear connected leaves or wait for decay; if the crosshair is blocked, clear the obstruction first')
@@ -536,6 +567,15 @@ function kbExecutableChecks (ctx = {}) {
   add('reserve-stock', c.stockGap > 0 ? Math.min(3.5, c.stockGap * 0.1) : 0, 'safety stock for wood/stone/coal/iron/torches/cooked food counts totals; top up gaps opportunistically')
   add('opportunistic-ore', c.nearOre ? 2.6 : 0, 'gather passing ores/animals/crops/drops opportunistically, scored by value minus detour risk')
   add('home-build', c.homeIncomplete && !c.isNight ? 2.3 : 0, 'home = walls/roof/door/bed/chest/farm living circle; by day, weigh building vs food')
+  // BASIC_RULES_V1 executable basic mechanics (continuous scores, not gates)
+  add('basic-oxygen-bubbles', c.inWater ? 1.5 + Math.max(0, 20 - c.oxygen) * 0.45 : 0, 'bubbles are about 15 seconds of air; surface or make an air pocket before the last bubbles, drowning damage ignores armor')
+  add('basic-light-zero-spawn', (c.dark || c.isNight || c.underground) && (c.lightLevel == null || c.lightLevel === 0) ? 3.2 : 0, 'hostiles spawn at block light level 0; placed torches (light 14) prevent spawns, a held torch emits no light')
+  add('basic-sprint-hunger', c.food <= 6 ? 2 + (6 - c.food) * 0.5 : 0, 'hunger at or below 6 removes sprint and sprint-swim escape speed; eat or forage before fleeing far')
+  add('basic-tool-durability', c.minToolDurability != null && c.minToolDurability <= 20 ? 1.5 + (20 - c.minToolDurability) * 0.12 : 0, 'a tool breaking mid-task fails the task; craft a spare, combine, or repair before the last uses')
+  add('basic-armor-equip', c.armorCarried > c.armorPieces ? 2.6 : 0, 'carried armor gives no protection; wear the best pieces and keep shield/totem in the offhand')
+  add('basic-death-drops-timer', c.deathDropAgeSec != null && c.deathDropAgeSec < 300 && c.emptyInventory ? 2 + c.deathDropAgeSec / 100 : 0, 'death drops despawn after 5 minutes in loaded chunks; weigh corpse retrieval time against chest re-gearing')
+  add('basic-crop-bonemeal', c.seeds > 0 && c.boneMeal > 0 ? 2 : 0, 'bone meal instantly advances most crops; hydrated farmland and light speed growth, replant after harvest')
+  add('basic-totem-offhand', c.hasTotem && c.hp <= 10 ? 2.2 : 0, 'a totem in either hand prevents one death except void; keep it in the offhand when health is low')
   return out.sort((a, b) => b.score - a.score)
 }
 
@@ -573,7 +613,7 @@ function knowledgeBriefLine () { // planner brief: only the most relevant rules 
 // bounded continuous bias: position prior decays, KB checks / experience
 // success rate / awareness suggestion nudge order, nothing is added, removed
 // or gated, and a pinned commitment still goes first in refreshQueue.
-const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat' }
+const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
 function dbDecisionBiasDecision (queue, checks = [], experienceByTask = {}, suggest = null, now = Date.now()) {
   const bias = {}
   for (const c of checks || []) { const t = KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 }
@@ -880,6 +920,141 @@ function actionInfoSummary (now = Date.now()) {
     .sort((a, b) => (+b[1].at) - (+a[1].at))
     .map(([key, e]) => ({ key, task: e.task, ageSecs: Math.round((now - (+e.at)) / 1000), pos: e.pos, delta: e.delta, facts: e.facts, count: e.count || 1 }))
 }
+
+// STATUS_KNOWLEDGE_V1 (2026-12-16 user: does the agent know what satiety /
+// air bubbles / other status values mean and how important they are?)
+// Audit: hunger+saturation (VITALS_INFO_V1) and oxygen (WATER_OPS_V2 budget,
+// escape reflex) were already interpreted and wired into decisions. The gap
+// was status EFFECTS: info-memory self.effects was a bare list of numeric
+// ids, planner/local decisions never interpreted poison/wither/hunger/
+// weakness/mining-fatigue/slowness/blindness/levitation or beneficial
+// windows (regen/resistance/water-breathing/slow-falling/absorption), and
+// on-fire had no explicit status. This table is the meaning+importance of
+// every status the HUD shows; statusDecision turns live values into
+// continuous urgency/opportunity scores (no binary gates) consumed by
+// info-memory, planner brief, KB retrieval/checks, eat (milk cure) and
+// combat win-chance.
+const STATUS_EFFECT_INFO = {
+  speed: { kind: 'beneficial', meaning: 'move +20% per level; travel/flee window', move: 0.2 },
+  slowness: { kind: 'harmful', meaning: 'move -15% per level; fleeing and kiting get harder', move: -0.15, urgency: 1.2 },
+  haste: { kind: 'beneficial', meaning: 'mine/attack +10% per level; use the window to mine', mining: 0.1, combat: 0.05 },
+  mining_fatigue: { kind: 'harmful', meaning: 'mining speed collapses (-70% then -91%+); digging out/self-rescue barely works, wait or cure', mining: -0.8, urgency: 2.2 },
+  strength: { kind: 'beneficial', meaning: '+3 melee damage per level; fight window', combat: 0.35 },
+  instant_health: { kind: 'beneficial', meaning: 'instant heal already applied', urgency: 0 },
+  instant_damage: { kind: 'harmful', meaning: 'instant damage already applied', urgency: 0.5 },
+  jump_boost: { kind: 'beneficial', meaning: 'jump higher, less fall damage; pillar/climb window', move: 0.1 },
+  nausea: { kind: 'harmful', meaning: 'screen wobble only, no stat loss; ignore for decisions', urgency: 0.2 },
+  regeneration: { kind: 'beneficial', meaning: 'heals over time regardless of hunger; can keep working/fighting', healPerSec: 0.4 },
+  resistance: { kind: 'beneficial', meaning: '-20% damage taken per level; fight/escape window', combat: 0.3 },
+  fire_resistance: { kind: 'beneficial', meaning: 'immune to fire/lava damage; lava/fire hazards are safe to cross', urgency: -2 },
+  water_breathing: { kind: 'beneficial', meaning: 'oxygen does not drain underwater; bubbles stop mattering until it expires', urgency: -2 },
+  invisibility: { kind: 'beneficial', meaning: 'mobs detect from much closer range; sneak past hostiles', combat: 0.2 },
+  blindness: { kind: 'harmful', meaning: 'cannot sprint or crit, vision cut; retreat to safety, do not fight/explore', combat: -0.4, move: -0.2, urgency: 2.4 },
+  night_vision: { kind: 'beneficial', meaning: 'see in darkness; night/cave work window (spawns still happen)', urgency: -0.5 },
+  hunger: { kind: 'harmful', meaning: 'exhaustion drains saturation then hunger fast; eat sooner, milk cures', foodDrain: 1, urgency: 1.6 },
+  weakness: { kind: 'harmful', meaning: '-4 melee damage per level; melee barely hurts, avoid fighting', combat: -0.45, urgency: 1.8 },
+  poison: { kind: 'harmful', meaning: 'damage over time but cannot kill (stops at 1 hp); retreat, eat to regen after, milk cures', hpDrainPerSec: 0.4, urgency: 2.0 },
+  wither: { kind: 'harmful', meaning: 'damage over time and CAN kill; cure/retreat/eat immediately', hpDrainPerSec: 0.5, urgency: 3.2 },
+  health_boost: { kind: 'beneficial', meaning: 'max hp raised; extra buffer until expiry', combat: 0.15 },
+  absorption: { kind: 'beneficial', meaning: 'golden hearts absorb damage first; fight/escape buffer', combat: 0.25 },
+  saturation: { kind: 'beneficial', meaning: 'instantly restores hunger+saturation', urgency: -1 },
+  glowing: { kind: 'harmful', meaning: 'visible through walls; minor, ignore unless hiding', urgency: 0.3 },
+  levitation: { kind: 'harmful', meaning: 'forced upward; fall damage when it ends unless water/slow-falling', urgency: 2.6 },
+  luck: { kind: 'beneficial', meaning: 'better loot/fishing odds', urgency: 0 },
+  unluck: { kind: 'harmful', meaning: 'worse loot/fishing odds', urgency: 0.2 },
+  slow_falling: { kind: 'beneficial', meaning: 'no fall damage, slow descent; cliff/dragon window', urgency: -1 },
+  conduit_power: { kind: 'beneficial', meaning: 'underwater breathing+vision+haste near conduit', urgency: -2 },
+  dolphins_grace: { kind: 'beneficial', meaning: 'swim much faster; cross water now', move: 0.3 },
+  bad_omen: { kind: 'harmful', meaning: 'entering a village starts a raid; stay away from villages or cure with milk', urgency: 2.0 },
+  hero_of_the_village: { kind: 'beneficial', meaning: 'villager trade discounts; trade window', urgency: 0 },
+  darkness: { kind: 'harmful', meaning: 'vision pulses dark (warden); retreat from deep dark', urgency: 1.8 },
+  trial_omen: { kind: 'harmful', meaning: 'trial spawners turn ominous; harder trial chamber', urgency: 1.2 },
+  raid_omen: { kind: 'harmful', meaning: 'raid is about to start here', urgency: 2.4 },
+  wind_charged: { kind: 'harmful', meaning: 'death releases a wind burst', urgency: 0.4 },
+  weaving: { kind: 'harmful', meaning: 'death spawns cobwebs', urgency: 0.3 },
+  oozing: { kind: 'harmful', meaning: 'death spawns slimes', urgency: 0.4 },
+  infested: { kind: 'harmful', meaning: 'damage may spawn silverfish', urgency: 0.6 }
+}
+const STATUS_EFFECT_ID = { 1: 'speed', 2: 'slowness', 3: 'haste', 4: 'mining_fatigue', 5: 'strength', 6: 'instant_health', 7: 'instant_damage', 8: 'jump_boost', 9: 'nausea', 10: 'regeneration', 11: 'resistance', 12: 'fire_resistance', 13: 'water_breathing', 14: 'invisibility', 15: 'blindness', 16: 'night_vision', 17: 'hunger', 18: 'weakness', 19: 'poison', 20: 'wither', 21: 'health_boost', 22: 'absorption', 23: 'saturation', 24: 'glowing', 25: 'levitation', 26: 'luck', 27: 'unluck', 28: 'slow_falling', 29: 'conduit_power', 30: 'dolphins_grace', 31: 'bad_omen', 32: 'hero_of_the_village', 33: 'darkness', 34: 'trial_omen', 35: 'raid_omen', 36: 'wind_charged', 37: 'weaving', 38: 'oozing', 39: 'infested' }
+function normalizeStatusEffects (raw) {
+  const out = []
+  const push = (key, v) => {
+    let name = null; let id = null
+    if (typeof v === 'string') name = v
+    else if (v && typeof v === 'object' && v.name) name = v.name
+    if (!name && key != null && STATUS_EFFECT_ID[key]) { id = +key; name = STATUS_EFFECT_ID[key] }
+    if (!name && typeof key === 'string' && STATUS_EFFECT_INFO[key]) name = key
+    if (!name) name = 'effect_' + key
+    const amp = (v && typeof v === 'object' && v.amplifier != null) ? v.amplifier : 0
+    const durTicks = (v && typeof v === 'object' && v.duration != null) ? v.duration : null
+    const info = STATUS_EFFECT_INFO[name] || { kind: 'unknown', meaning: 'unknown effect, treat cautiously', urgency: 0.5 }
+    out.push({ id, name, level: amp + 1, amplifier: amp, durationSec: durTicks == null || durTicks < 0 ? null : Math.round(durTicks / 20), kind: info.kind, meaning: info.meaning })
+  }
+  if (Array.isArray(raw)) for (const v of raw) push(v && (v.id ?? v.name), v)
+  else if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) push(k, v)
+  return out
+}
+function statusDecision (i = {}) {
+  const hp = Math.max(0, Math.min(20, i.hp ?? 20))
+  const oxygen = Math.max(0, Math.min(20, i.oxygen ?? 20))
+  const effects = normalizeStatusEffects(i.effects)
+  const has = n => effects.find(e => e.name === n)
+  const bubbles = Math.ceil(oxygen / 2) // HUD air bubbles: 10 bubbles = 20 air = ~15s
+  const airSeconds = +(oxygen * 0.75).toFixed(1)
+  const canBreatheUnderwater = !!(has('water_breathing') || has('conduit_power'))
+  const drownUrgency = canBreatheUnderwater ? 0 : (i.eyeInWater || i.inWater ? +Math.max(0, (16 - oxygen)) .toFixed(2) : 0)
+  let urgency = 0; let hpDrainPerSec = 0; let foodDrain = 0; let combatDelta = 0; let miningDelta = 0; let moveDelta = 0; let opportunity = 0
+  const advice = []
+  for (const e of effects) {
+    const info = STATUS_EFFECT_INFO[e.name] || {}
+    const lvl = e.level || 1
+    const remain = e.durationSec == null ? 1 : Math.min(1, e.durationSec / 60) // expiring effects matter less / windows close
+    urgency += (info.urgency || 0) * (0.6 + 0.4 * lvl) * (info.kind === 'harmful' ? 0.7 + 0.3 * remain : 1) // lethal effects stay urgent even when expiring
+    hpDrainPerSec += (info.hpDrainPerSec || 0) * lvl
+    foodDrain += (info.foodDrain || 0) * lvl
+    combatDelta += (info.combat || 0) * lvl; miningDelta += (info.mining || 0) * lvl; moveDelta += (info.move || 0) * lvl
+    if (info.kind === 'beneficial' && e.durationSec != null && e.durationSec > 5) opportunity += 0.6
+    if (info.kind === 'harmful') advice.push(e.name + ' ' + lvl + (e.durationSec != null ? ' ' + e.durationSec + 's' : '') + ': ' + info.meaning)
+  }
+  if (has('poison') && hp <= 4) { urgency += 2; advice.push('poison at low hp: it stops at 1 hp but any mob hit kills; shelter and eat') }
+  if (has('wither')) advice.push('wither can kill outright: milk/retreat/eat now, do not keep working')
+  if (has('hunger')) advice.push('hunger effect drains saturation first: eat cooked food, milk cures it')
+  const fireImmune = !!has('fire_resistance')
+  const onFire = !!i.onFire && !fireImmune
+  if (onFire) { urgency += 6; hpDrainPerSec += 0.5; advice.push('on fire: get to water / stop drop, fire ticks bypass armor') }
+  if (i.inLava && !fireImmune) { urgency += 10; hpDrainPerSec += 2; advice.push('in lava: exit immediately, gear burns on death in lava') }
+  if (drownUrgency > 0) advice.push('air bubbles ' + bubbles + '/10 (~' + airSeconds + 's): surface or air-pocket before the budget runs out')
+  const harmful = effects.filter(e => e.kind === 'harmful')
+  const beneficial = effects.filter(e => e.kind === 'beneficial')
+  // milk cures ALL effects: worth it when harmful urgency outweighs losing beneficial windows
+  const cureValue = harmful.length ? +(urgency - opportunity * 0.8 - (i.hasMilk ? 0 : 1.5)).toFixed(2) : 0
+  const vitals = typeof vitalsDecision === 'function' ? vitalsDecision({ hp, food: i.food ?? i.hunger ?? 20, saturation: i.saturation ?? 0 }) : null
+  const xpLevel = i.xpLevel ?? 0
+  return { hp, oxygen, bubbles, airSeconds, canBreatheUnderwater, drownUrgency, onFire, fireImmune,
+    effects, harmful: harmful.map(e => e.name), beneficial: beneficial.map(e => e.name),
+    urgency: +urgency.toFixed(2), hpDrainPerSec: +hpDrainPerSec.toFixed(2), foodDrain,
+    combatDelta: +combatDelta.toFixed(2), miningDelta: +miningDelta.toFixed(2), moveDelta: +moveDelta.toFixed(2),
+    opportunity: +opportunity.toFixed(2), cureValue, hasMilk: !!i.hasMilk,
+    vitals, xpLevel, xpDeathLoss: 'death drops at most 100 xp points (~level 7); higher level = more to lose, bank gear before expeditions',
+    armorPoints: i.armorPoints ?? null,
+    advice,
+    summary: 'hp ' + hp + ' hunger ' + (vitals ? vitals.hunger : '?') + ' sat ' + (vitals ? vitals.saturation : '?') + ' air ' + bubbles + '/10 bubbles' + (effects.length ? ' effects ' + effects.map(e => e.name + e.level + (e.durationSec != null ? '(' + e.durationSec + 's)' : '')).join(',') : ' no effects') + (onFire ? ' ON FIRE' : '') + ' statusUrgency ' + urgency.toFixed(1) }
+}
+function liveStatusDecision () {
+  let onFire = false; let inLava = false
+  try { const m = bot.entity && bot.entity.metadata; const flags = m && (typeof m[0] === 'number' ? m[0] : (m[0] && m[0].value)); onFire = !!(flags & 0x01) } catch {}
+  try { const feet = bot.blockAt(bot.entity.position); const head = bot.blockAt(bot.entity.position.offset(0, 1, 0)); inLava = [feet, head].some(b => b && b.name === 'lava'); if ([feet, head].some(b => b && (b.name === 'fire' || b.name === 'soul_fire'))) onFire = true } catch {}
+  const armorPts = { leather_helmet: 1, leather_chestplate: 3, leather_leggings: 2, leather_boots: 1, golden_helmet: 2, golden_chestplate: 5, golden_leggings: 3, golden_boots: 1, chainmail_helmet: 2, chainmail_chestplate: 5, chainmail_leggings: 4, chainmail_boots: 1, iron_helmet: 2, iron_chestplate: 6, iron_leggings: 5, iron_boots: 2, diamond_helmet: 3, diamond_chestplate: 8, diamond_leggings: 6, diamond_boots: 3, netherite_helmet: 3, netherite_chestplate: 8, netherite_leggings: 6, netherite_boots: 3, turtle_helmet: 2 }
+  let armorPoints = 0; try { for (const idx of [5, 6, 7, 8]) { const it = bot.inventory.slots[idx]; if (it) armorPoints += armorPts[it.name] || 0 } } catch {}
+  return statusDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, oxygen: bot.oxygenLevel ?? 20,
+    inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : false, eyeInWater: typeof eyeInWater === 'function' ? eyeInWater() : false,
+    effects: bot.entity ? bot.entity.effects : {}, onFire, inLava, hasMilk: typeof count === 'function' ? count('milk_bucket') > 0 : false,
+    xpLevel: bot.experience ? bot.experience.level : 0, armorPoints })
+}
+function statusBriefLine () {
+  try { const st = liveStatusDecision(); return '- Status knowledge (STATUS_KNOWLEDGE_V1, live): ' + st.summary + '; regen=' + (st.vitals ? st.vitals.regen : '?') + ' canSprint=' + (st.vitals ? st.vitals.canSprint : '?') + ' armorPoints=' + st.armorPoints + '/20 xpLevel=' + st.xpLevel + '. Meanings: hunger>=18 slow regen, 20+saturation fast regen, hunger<=6 cannot sprint, 0 starves; air bubbles 10=~15s then drowning damage; poison cannot kill (floor 1hp) but wither/fire/lava can; weakness/mining-fatigue/slowness/blindness make fighting/digging/fleeing much worse; milk cures all effects (also beneficial). ' + (st.advice.length ? 'Now: ' + st.advice.join('; ') + '. ' : '') + 'These scores already feed eat/combat/KB decisions; weigh them, not as gates.\n' } catch { return '' }
+}
+
 function buildInfoMemory (now = Date.now()) {
   const pl = memory.places || {}
   const anchors = {}
@@ -896,7 +1071,7 @@ function buildInfoMemory (now = Date.now()) {
   try {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
-      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, exhaustion: bot.foodExhaustion ?? null, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, xpProgress: bot.experience ? +(bot.experience.progress || 0).toFixed(2) : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null, enclosed: typeof isEnclosedNow === 'function' ? isEnclosedNow() : null, inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, onGround: !!(bot.entity && bot.entity.onGround), freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, effects: (() => { try { return Object.keys(bot.entity.effects || {}).length ? Object.keys(bot.entity.effects) : [] } catch { return [] } })(), pendingFurnace: memory.pendingFurnace ? { x: memory.pendingFurnace.x, y: memory.pendingFurnace.y, z: memory.pendingFurnace.z } : null, discardZones: (memory.discardZones || []).filter(z => !z.until || z.until > Date.now()).length } // INFO_DECISION_V1 self completeness: enclosed/water/ground/freeSlots/effects/pendingFurnace/discardZones
+      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, exhaustion: bot.foodExhaustion ?? null, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, xpProgress: bot.experience ? +(bot.experience.progress || 0).toFixed(2) : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null, enclosed: typeof isEnclosedNow === 'function' ? isEnclosedNow() : null, inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, onGround: !!(bot.entity && bot.entity.onGround), freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, effects: (() => { try { return liveStatusDecision().effects } catch { return [] } })(), status: (() => { try { const _st = liveStatusDecision(); return { summary: _st.summary, urgency: _st.urgency, bubbles: _st.bubbles, airSeconds: _st.airSeconds, onFire: _st.onFire, harmful: _st.harmful, beneficial: _st.beneficial, cureValue: _st.cureValue, advice: _st.advice } } catch { return null } })(), pendingFurnace: /* STATUS_KNOWLEDGE_V1 interpreted effects, not bare ids */ memory.pendingFurnace ? { x: memory.pendingFurnace.x, y: memory.pendingFurnace.y, z: memory.pendingFurnace.z } : null, discardZones: (memory.discardZones || []).filter(z => !z.until || z.until > Date.now()).length } // INFO_DECISION_V1 self completeness: enclosed/water/ground/freeSlots/effects/pendingFurnace/discardZones
       for (const i of inv()) inventory[i.name] = (inventory[i.name] || 0) + i.count
       const slot = idx => { const i = bot.inventory.slots[idx]; return i ? { name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null } : null }
       equipment = { head: slot(5), torso: slot(6), legs: slot(7), feet: slot(8), mainHand: slot(bot.inventory.selectedItem ? 36 + bot.quickBarSlot : 36), offHand: slot(45), tools: inv().filter(i => /_(pickaxe|axe|sword|shovel|hoe)$/.test(i.name) || i.name === 'shield' || i.name === 'bow').map(i => ({ name: i.name, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null })) }
@@ -978,6 +1153,7 @@ function _infoSignature () {
   return {
     pos: [Math.floor(pos.x / 4), Math.floor(pos.y / 4), Math.floor(pos.z / 4)].join(','),
     vitals: [Math.round((bot.health || 0) * 2) / 2, bot.food, Math.round((bot.foodSaturation || 0) * 2) / 2, bot.oxygenLevel ?? 20].join(','), // VITALS_INFO_V1 saturation change refreshes cache
+    status: (() => { try { const _st = liveStatusDecision(); return _st.effects.map(e => e.name + e.level + ':' + Math.ceil((e.durationSec || 0) / 10)).join(',') + (_st.onFire ? '|fire' : '') } catch { return '' } })(), // STATUS_KNOWLEDGE_V1 effect/fire change refreshes cache
     xp: bot.experience ? bot.experience.level + ':' + bot.experience.points : '',
     held: bot.heldItem ? bot.heldItem.name : '',
     dim: bot.game ? bot.game.dimension : '',
@@ -1247,6 +1423,55 @@ function adultAnimalCounts (radius = 48) {
 // in info-memory and ignored by eat/food scoring, so food=18/sat=0 (about to
 // drop, no fast regen) looked identical to food=18/sat=18. This pure scorer
 // makes saturation a continuous input everywhere hunger already is.
+// HUNGER_MECHANICS_V1 (2026-12-16 user example: sprint/walk by hunger,
+// starvation damage): basic game rules as continuous decision inputs, not
+// policy gates. Mechanics (Java): walk 4.317 b/s, sprint 5.612 (needs
+// hunger>6), sprint-jump 7.127, sneak ~1.3, sprint-swim ~3.92; exhaustion
+// per block sprint 0.1 / sprint-jump ~0.2 / swim 0.01 / walk+sneak 0, jump
+// 0.05, attack/damage 0.1, regen 6 per HP; every 4 exhaustion drains 1
+// saturation first, then 1 hunger. Regen: hunger>=18 slow 1HP/4s, hunger=20
+// + saturation>0 fast 1HP/0.5s, hunger<18 none. Hunger=0 starves 1HP/4s
+// ignoring armor, floor easy=10 / normal=1 / hard=death (unknown difficulty
+// is planned as hard). sprintDecision weighs time saved vs exhaustion cost
+// and the escape reserve (dropping to hunger<=6 loses sprint entirely), so
+// fleeing still sprints, routine travel walks, and near the reserve the
+// agent eats or walks instead of spending its last sprint capability.
+const HUNGER_MECHANICS = { walkSpeed: 4.317, sprintSpeed: 5.612, sprintJumpSpeed: 7.127, sneakSpeed: 1.3, sprintSwimSpeed: 3.92, swimSpeed: 2.2, exhaustionPerBlock: { walk: 0, sneak: 0, sprint: 0.1, sprintJump: 0.2, swim: 0.01 }, exhaustionPerJump: 0.05, exhaustionPerAttack: 0.1, exhaustionPerDamage: 0.1, exhaustionPerRegenHp: 6, exhaustionPerPoint: 4, starvationHpPerSec: 0.25, starvationFloor: { easy: 10, normal: 1, hard: 0 } }
+function hungerMechanicsDecision (i = {}) {
+  const hp = Math.max(0, Math.min(20, i.hp ?? 20))
+  const hunger = Math.max(0, Math.min(20, i.food ?? i.hunger ?? 20))
+  const saturation = Math.max(0, Math.min(hunger, i.saturation ?? 0))
+  const canSprint = hunger > 6
+  const regenHpPerSec = hunger >= 20 && saturation > 0 ? 2 : hunger >= 18 ? 0.25 : 0
+  const starving = hunger <= 0
+  const floor = HUNGER_MECHANICS.starvationFloor[i.difficulty] ?? 0 // unknown -> hard
+  const starvationSecondsToFloor = starving ? Math.max(0, (hp - floor) / HUNGER_MECHANICS.starvationHpPerSec) : null
+  // Points (saturation first) that can be spent before losing sprint / regen / hitting 0.
+  const pointsToLoseSprint = Math.max(0, saturation + Math.max(0, hunger - 6))
+  const pointsToLoseRegen = Math.max(0, saturation + Math.max(0, hunger - 17))
+  const pointsToStarve = saturation + hunger
+  const blocks = (pts, per) => per > 0 ? Math.floor(pts * HUNGER_MECHANICS.exhaustionPerPoint / per) : null
+  return { canSprint, walkSpeed: HUNGER_MECHANICS.walkSpeed, sprintSpeed: canSprint ? HUNGER_MECHANICS.sprintSpeed : HUNGER_MECHANICS.walkSpeed,
+    regenHpPerSec, starving, starvationHpPerSec: starving ? HUNGER_MECHANICS.starvationHpPerSec : 0, starvationFloor: floor,
+    starvationSecondsToFloor: starvationSecondsToFloor == null ? null : +starvationSecondsToFloor.toFixed(1),
+    sprintBlocksToLoseSprint: blocks(pointsToLoseSprint, HUNGER_MECHANICS.exhaustionPerBlock.sprint),
+    sprintBlocksToStarve: blocks(pointsToStarve, HUNGER_MECHANICS.exhaustionPerBlock.sprint),
+    sprintJumpBlocksToLoseSprint: blocks(pointsToLoseSprint, HUNGER_MECHANICS.exhaustionPerBlock.sprintJump),
+    pointsToLoseSprint: +pointsToLoseSprint.toFixed(2), pointsToLoseRegen: +pointsToLoseRegen.toFixed(2), pointsToStarve: +pointsToStarve.toFixed(2),
+    escapeReserve: +Math.max(0, Math.min(1, pointsToLoseSprint / 8)).toFixed(2) }
+}
+function sprintDecision (i = {}) {
+  const m = hungerMechanicsDecision(i)
+  const dist = Math.max(0, i.distance ?? 16)
+  const urgency = Math.max(0, i.urgency ?? 0) // flee/combat/nightfall weight from caller
+  const timeSavedSec = dist / HUNGER_MECHANICS.walkSpeed - dist / HUNGER_MECHANICS.sprintSpeed
+  const hungerCost = dist * HUNGER_MECHANICS.exhaustionPerBlock.sprint / HUNGER_MECHANICS.exhaustionPerPoint
+  const reserveCost = hungerCost * (2.2 - m.escapeReserve * 1.6) // spending near hunger 7 is expensive
+  const score = +(urgency * 3 + timeSavedSec * 0.35 - reserveCost).toFixed(2)
+  const sprint = m.canSprint && score > 0
+  return { sprint, mode: !m.canSprint ? 'walk (hunger<=6 cannot sprint)' : sprint ? 'sprint' : 'walk (save hunger/escape reserve)',
+    score, timeSavedSec: +timeSavedSec.toFixed(2), hungerCost: +hungerCost.toFixed(2), ...m }
+}
 function vitalsDecision (i = {}) {
   const hp = Math.max(0, Math.min(20, i.hp ?? 20))
   const hunger = Math.max(0, Math.min(20, i.food ?? i.hunger ?? 20))
@@ -1254,12 +1479,13 @@ function vitalsDecision (i = {}) {
   const effectiveSatiety = +(hunger + saturation).toFixed(2) // buffer before hunger bar falls
   const regen = hunger >= 20 && saturation > 0 ? 'fast' : hunger >= 18 ? 'slow' : hunger > 0 ? 'none' : 'starving'
   const canSprint = hunger > 6
+  const mechanics = hungerMechanicsDecision(i) // HUNGER_MECHANICS_V1
   // urgency: missing hunger dominates, missing saturation buffer and low hp add;
   // a full saturation buffer genuinely defers eating/foraging.
   const urgency = +((20 - hunger) * 0.45 + Math.max(0, 12 - saturation) * 0.12 + Math.max(0, 16 - hp) * 0.35 + (hunger <= 6 ? 2.5 : 0) + (hunger === 0 ? 3 : 0)).toFixed(2)
   const topUpValue = hunger >= 18 && saturation < 6 ? +((6 - saturation) * 0.3 + Math.max(0, 20 - hp) * 0.1).toFixed(2) : 0
-  return { hp, hunger, saturation: +saturation.toFixed(2), effectiveSatiety, regen, canSprint, urgency, topUpValue,
-    reason: 'hunger ' + hunger + '/20 saturation ' + saturation.toFixed(1) + ' effective ' + effectiveSatiety + ' regen=' + regen + (canSprint ? '' : ' cannot sprint') }
+  return { hp, hunger, saturation: +saturation.toFixed(2), effectiveSatiety, regen, canSprint, urgency, topUpValue, mechanics,
+    reason: 'hunger ' + hunger + '/20 saturation ' + saturation.toFixed(1) + ' effective ' + effectiveSatiety + ' regen=' + regen + (canSprint ? ' can sprint (' + mechanics.sprintBlocksToLoseSprint + ' sprint-blocks before losing sprint)' : ' cannot sprint, walk only') + (mechanics.starving ? ' STARVING 1HP/4s floor=' + mechanics.starvationFloor + ' ~' + mechanics.starvationSecondsToFloor + 's to floor' : '') }
 }
 function liveVitals () { return vitalsDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0 }) }
 function foodReserve () {
@@ -3636,13 +3862,14 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full.\n` })() + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
       yaw: bot.entity.yaw, pitch: bot.entity.pitch, velocity: bot.entity.velocity ? [+bot.entity.velocity.x.toFixed(2), +bot.entity.velocity.y.toFixed(2), +bot.entity.velocity.z.toFixed(2)] : null,
       onGround: !!bot.entity.onGround, dimension: bot.game ? bot.game.dimension : null, biome,
       hp: bot.health, food: bot.food, foodSaturation: bot.foodSaturation ?? null, oxygen: bot.oxygenLevel ?? null,
+      status: (() => { try { const _st = liveStatusDecision(); return { summary: _st.summary, urgency: _st.urgency, bubbles: _st.bubbles, airSeconds: _st.airSeconds, onFire: _st.onFire, effects: _st.effects, harmful: _st.harmful, beneficial: _st.beneficial, cureValue: _st.cureValue, combatDelta: _st.combatDelta, miningDelta: _st.miningDelta, moveDelta: _st.moveDelta, advice: _st.advice } } catch { return null } })(), // STATUS_KNOWLEDGE_V1
       xp: bot.experience ? { level: bot.experience.level, points: bot.experience.points, progress: bot.experience.progress } : null,
       heldItem: bot.heldItem ? bot.heldItem.name : null,
       weather: { raining: !!bot.isRaining, thunder: !!bot.thunderState },
@@ -6574,6 +6801,9 @@ async function eatIfNeeded () {
   if (handUseBusy && handUseBusy !== 'eat') { log('[mutex] eating deferred, main hand in use=', handUseBusy); return false }
   if (windowOpenNow()) { log('[mutual exclusion] Window open; do not eat, close window first'); return false }
   if (globalThis.__inWaterReflex) return false // 水中自救擁有控制權,不搶
+  // STATUS_KNOWLEDGE_V1: milk cures all effects; drink when harmful urgency
+  // outweighs losing beneficial windows (cureValue), not on any effect.
+  try { const _st = liveStatusDecision(); if (_st.hasMilk && _st.cureValue >= 2.5 && !windowOpenNow() && !(physicallyInWater() && eyeInWater())) { const milk = item('milk_bucket'); if (milk) { log('[status cure] drinking milk harmful=', _st.harmful.join(','), 'cureValue=', _st.cureValue, 'urgency=', _st.urgency); handUseBusy = 'eat'; try { await bot.equip(milk, 'hand'); await withTimeout(bot.consume(), 8000, 'Milk cure'); log('[status cure] milk drunk, effects now=', liveStatusDecision().effects.map(e => e.name).join(',') || 'none'); return true } catch (e) { log('[status cure failed]', e.message) } finally { if (handUseBusy === 'eat') handUseBusy = '' } } } } catch {}
   const cooked = [...COOKED_FOODS, 'apple', 'sweet_berries', 'melon_slice']
   // PARALLEL:水中氧氣低/頭沉水先上岸再吃;水面則按住 jump 上浮邊吃。陸上移動中進食不清 pathfinder/方向鍵
   if (physicallyInWater() && !bot.vehicle && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16)) {
@@ -8466,13 +8696,14 @@ function surroundScore (hostiles = []) {
 }
 function combatWinChance (s, h) {
   const mob = MOB_STATS[h.name] || { hp: 20, dmg: 3, interval: 1 }
-  const dps = (s.weaponDps || (s.weapon ? 5 : 1)) * 0.6 // audit2125校準:實測石劍4秒僅命中1下、殭屍約每秒打2.5,hp11.8勝算0.77迎戰→hp1.8;命中率折算0.6,滿血仍可試打、半血改拉距
+  const _stDelta = s.statusCombatDelta ?? (() => { try { return liveStatusDecision().combatDelta } catch { return 0 } })() // STATUS_KNOWLEDGE_V1 weakness/blindness vs strength/resistance/absorption
+  const dps = (s.weaponDps || (s.weapon ? 5 : 1)) * 0.6 * Math.max(0.15, 1 + _stDelta) // audit2125校準:實測石劍4秒僅命中1下、殭屍約每秒打2.5,hp11.8勝算0.77迎戰→hp1.8;命中率折算0.6,滿血仍可試打、半血改拉距
   const ttk = mob.hp / Math.max(0.5, dps)
   const armorCut = Math.min(0.6, (s.armor || 0) * 0.12)
   const shieldCut = s.shield ? 0.45 : 0 // 冷卻期間舉盾擋下約半數近戰/箭
   const _weightedMobs = Math.max(1, (s.hostiles || []).reduce((a, x) => a + Math.exp(-Math.max(0, (x.d ?? 3) - 2) / 7), 0)) // NIGHT_FLEE_SURROUND_V1 遠怪不全額計入,近怪+圍攻方向計入
   const incoming = (mob.dmg / mob.interval) * 0.9 * (1 - armorCut) * (1 - shieldCut) * _weightedMobs * (1 + surroundScore(s.hostiles || []).angular * 0.35)
-  const effectiveHp = s.hp + Math.min(8, (s.cooked || 0) * 2) // 有熟食可戰後/間隙回血
+  const effectiveHp = Math.max(1, s.hp + Math.min(8, (s.cooked || 0) * 2) - ((s.statusHpDrainPerSec ?? (() => { try { return liveStatusDecision().hpDrainPerSec } catch { return 0 } })()) * 8)) // STATUS_KNOWLEDGE_V1 poison/wither/fire drain during fight; 有熟食可戰後/間隙回血
   const ttd = effectiveHp / Math.max(0.1, incoming)
   const ratio = ttd / Math.max(0.1, ttk)
   const chance = 1 / (1 + Math.exp(-2.2 * Math.log(ratio)))
@@ -8687,7 +8918,8 @@ async function fleeOrFight () {
   }
   try {
     await bot.look(fleeYaw, 0)
-    bot.setControlState('sprint', true); bot.setControlState('forward', true)
+    { const _sd = sprintDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, distance: 16, urgency: 3 }); bot.setControlState('sprint', _sd.sprint); if (!_sd.canSprint) log('[hunger mechanics] HUNGER_MECHANICS_V1 fleeing on foot, hunger<=6 cannot sprint, hunger=', bot.food, posStr()) } // HUNGER_MECHANICS_V1
+    bot.setControlState('forward', true)
     const _zigzag = ['skeleton', 'stray', 'pillager', 'drowned', 'creeper'].includes(h.name); let _fleePrevPos = null // AUDIT0325:宣告原被//註解吞掉致_fleePrevPos is not defined; COVER_FIRST_V1/audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
     for (let i = 0; i < 20; i++) { // audit2125死亡82-84:固定6x450ms=2.7s就判成功,敵仍0.8-4.8格;改跑到敵>12格或上限9s
       const _nh = nearestHostile(24)
