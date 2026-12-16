@@ -103,6 +103,11 @@ function slimState(s) {
     // slimState used to strip nearbyEntities, so the reviewer truthfully
     // answered "state does not show nearby entities" even when the bot
     // had a wandering_trader 23 blocks away in state.json.
+    // PLANNER_AUTHORITY_V1: who owns general goals right now + local
+    // candidates as information (not a dispatch order).
+    plannerAuthority: s.plannerAuthority && { mode: s.plannerAuthority.mode, reason: s.plannerAuthority.reason,
+      planRemaining: s.plannerAuthority.planRemaining, adoptedRemaining: s.plannerAuthority.adoptedRemaining,
+      planTasks: s.plannerAuthority.planTasks, candidates: (s.plannerAuthority.candidates || []).slice(0, 4) },
     nearbyEntities: (Array.isArray(s.nearbyEntities) ? s.nearbyEntities : [])
       .filter(e => e && e.name && e.name !== 'item')
       .slice(0, 16).map(e => ({ name: e.name, dist: e.dist })),
@@ -197,7 +202,7 @@ const BRIEF_CATEGORIES = [
   ['Bed information', 500], ['Furnace knowledge', 700],
   ['Night tradeoff', 300], ['Night opportunity', 400],
   ['Vitals', 300], ['Tool knowledge', 300], ['Status knowledge', 300],
-  ['Last death', 300], ['Respawn supply chest', 200],
+  ['Last death', 300], ['Respawn supply chest', 200], ['Local candidates', 500],
 ];
 function plannerBriefExcerpt(text, maxChars = 7000) {
   const lines = String(text || '').split('\n');
@@ -530,7 +535,11 @@ class Harness {
   pollPlanner() {
     const trig = readJson(TRIGGER_FILE, null);
     const state = readJson(STATE_FILE, {});
-    const queueLen = Array.isArray(state.queue) ? state.queue.length : 99;
+    // PLANNER_AUTHORITY_V1: local preview queue is always ~4 candidates;
+    // planner cadence keys off remaining planner tasks, not that preview.
+    const queueLen = state.plannerAuthority && Number.isFinite(state.plannerAuthority.planRemaining)
+      ? state.plannerAuthority.planRemaining
+      : (Array.isArray(state.queue) ? state.queue.length : 99);
     const trigNew = trig && !trig.acked && trig.at !== this.state.lastTriggerAt;
     const urgent = trigNew && ['death', 'low_hp', 'damage', 'kicked', 'watchdog_restart', 'danmaku_urgent'].includes(trig.type);
     // DANMAKU_FASTLANE_V1: an urgent trigger supersedes a slow non-urgent
@@ -549,6 +558,7 @@ class Harness {
       'Return JSON only: {"tasks":[{"id":"whitelisted task","label":"short English label","n":optional session-effort count chosen from stock/gap/marginal value/time/risk, omit to let executor judge}]},"reason":"one-sentence prediction","lesson":"failure lesson or empty string"}; at most 6 tasks, chosen only from: ' + [...WHITELIST_TASKS].join(','),
       'Tasks may be empty when the queue is healthy and there is no new trigger. Do not override a committed subgoal; queue prerequisites first when they are missing.',
       'ARCH_AUDIT_BATCH1: the brief field carries live stock/marginal-value facts (food/material/armor/bed/furnace/mining/night). Judge from those facts, not from the main-line order alone: do not queue mining/hunting for a stock whose marginal value is already near zero, and cite the marginal values you used in reason.',
+      'PLANNER_AUTHORITY_V1: general goals are yours to choose. Local candidates in state.plannerAuthority / brief are information (score/feasibility/risk), not a dispatch order; local code only supplies candidates and lifesaving reflexes, and waits with safe low-risk work while your plan runs or while waiting for your next plan. Return tasks whenever planRemaining is low; empty only when a healthy plan is already remaining.',
     ].join('\n');
     const turns = [{ role: 'user', content: JSON.stringify({ trigger: trigNew ? trig : { type: 'queue_low', queueLen }, state: slimState(state), brief: readPlannerBrief(), lessons: this.recentLessons() }) }]; // ARCH_AUDIT_BATCH1 brief wiring
     const seq = (this.state.plannerSeq = (this.state.plannerSeq || 0) + 1);
