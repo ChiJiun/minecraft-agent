@@ -4045,8 +4045,26 @@ function physicallyInWater () { return waterState() !== 'dry' }
 // but gatherWood->explore->goto->digPath swallowed every interrupt as a plain
 // goto failure and retried new directions for ~25s until oxygen hit 0. The
 // running skill must unwind immediately so the lifesaving intent can dispatch.
+function shoreWaterArbitrationDecision (i = {}) { // DEATH118_SHORE_SHELTER_ARBITRATION_V1 pure
+  // Shallow grounded shore (feet wet, ground underfoot, oxygen full) is
+  // already ashore for shelter purposes: escapeWater and nightShelter
+  // ping-ponged there (death #118), each preempting the other while a
+  // drowned closed in. Shelter owns the slot; swimming/submerged or
+  // falling oxygen still belongs to escapeWater immediately.
+  if (i.waterState === 'shallow' && i.shallowGrounded && (i.oxygen ?? 20) > 16) return { owner: 'shelter', reason: 'shallow grounded shore, oxygen full: seal in place, no escapeWater preempt' }
+  if (i.waterState === 'swimming' || i.waterState === 'submerged' || (i.oxygen ?? 20) <= 16) return { owner: 'escapeWater', reason: 'swimming/submerged or oxygen falling' }
+  return { owner: 'shelter', reason: 'dry' }
+}
 function waterEmergency () {
-  try { return !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && physicallyInWater() && (eyeInWater() || (bot.oxygenLevel ?? 20) <= 16) } catch { return false }
+  try {
+    if (globalThis.__inWaterReflex || currentSkill === 'escapeWater' || !physicallyInWater()) return false
+    if (!(eyeInWater() || (bot.oxygenLevel ?? 20) <= 16)) return false
+    // DEATH118: momentary eye-water at a shallow grounded shore must not
+    // abort nightShelter digging (oxygen was 20); shelter sealing is the
+    // lifesaving action there. Oxygen <=16 still preempts instantly.
+    if (globalThis.__digInBusy && shoreWaterArbitrationDecision({ waterState: waterState(), oxygen: bot.oxygenLevel ?? 20, shallowGrounded: shallowGrounded() }).owner === 'shelter') return false
+    return true
+  } catch { return false }
 }
 function throwIfWaterEmergency (where = '') {
   if (!waterEmergency()) return false
@@ -11139,7 +11157,7 @@ async function fleeOrFight () {
   const h = nearestHostile(24) // COMBAT_TRY_V2 有武器主動接近24格內單隻怪
   if (!h) return false
   const d = bot.entity.position.distanceTo(h.position)
-  if (physicallyInWater()) { log('[combat survival] hostile in water', h.name, 'Distance', d.toFixed(1), 'Do not zigzag flee on land, switch to water barrier/swim toward shore'); if (waterReflexBusy) return true; return await escapeWater() } // audit1455:barrierFlee水中移動0.4格無效
+  if (physicallyInWater() && !shallowGrounded()) { log('[combat survival] hostile in water', h.name, 'Distance', d.toFixed(1), 'Do not zigzag flee on land, switch to water barrier/swim toward shore'); if (waterReflexBusy) return true; return await escapeWater() } // audit1455:barrierFlee水中移動0.4格無效; DEATH118 shallow grounded shore stays with combat/shelter, no escapeWater ping-pong
   await equipBestArmor() // 有甲盾先穿戴再判定,不裸裝迎戰
   { const _rd = respawnDangerNow(); if (_rd.action === 'digInOrLeave' && !physicallyInWater()) { log('[respawn danger] RESPAWN_DANGER_V1', _rd.reason, 'digging in / sealing instead of fleeing through water or back to respawn point', posStr()); if (await digInNow('Respawn danger ranged hostiles near respawn: ' + _rd.reason)) return true; log('[respawn danger] dig-in failed, flee route will price water/death spots') } }
   const snap = combatSnapshot()
@@ -11974,6 +11992,34 @@ function nightExposed () {
   sheltered = false
   return true
 }
+// DEATH118_SHORE_SHELTER_ARBITRATION_V1 (death #118, 2026-12-16): night
+// shore seal at (-75,62,982) hp20, no dirt/planks but birch_log x2 and
+// doors x3 in hand. digInNow ignored convertible logs, dug adjacent dirt
+// for sealing material, every dig was hostile-aborted (drowned 6.4 -> 0.5)
+// and it retried the next adjacent cell until killed; escapeWater and
+// nightShelter also preempted each other at the shallow shore. Mechanics
+// facts priced continuously: 1 log = 4 planks by inventory crafting (no
+// table, no exposure), adjacent material digging exposes the bot for the
+// dig duration and each hostile abort is evidence it will not finish,
+// relocating inland trades travel time for hostile distance and dry
+// ground. No fixed quota: open wall/roof cells are geometry, not strategy.
+function shoreShelterDecision (i = {}) {
+  const blocks = i.blocks || 0
+  const convertible = (i.logs || 0) * 4 // mechanics: 1 log -> 4 planks
+  const openCells = Math.max(1, i.openCells ?? 9)
+  const dist = i.hostileDist ?? 999
+  const proximity = Math.exp(-Math.max(0, dist) / 6)
+  const aborts = Math.max(0, i.digAborts || 0)
+  const vulnerability = Math.max(0, Math.min(1, (20 - (i.hp ?? 20)) / 20))
+  const scores = {
+    craftPlanks: blocks < openCells && convertible > 0 ? 12 + proximity * 6 : -30,
+    seal: blocks > 0 ? 8 + Math.min(1, blocks / openCells) * 6 + proximity * 4 : -30,
+    digMaterial: 7 - aborts * 4.5 - proximity * 7 - vulnerability * 3,
+    relocate: 2 + aborts * 4.5 + proximity * 8 + vulnerability * 4
+  }
+  const action = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]
+  return { action, scores, convertible, openCells, reason: `blocks=${blocks} logs=${i.logs || 0} hostileDist=${dist} hp=${i.hp ?? 20} digAborts=${aborts} -> ${action}` }
+}
 let digInBusy = false
 async function digInNow (reason = '') {
   if (!bot.entity || bot.health <= 0) return false
@@ -11988,7 +12034,7 @@ async function digInNow (reason = '') {
     for (const c of ['forward','back','left','right','jump','sprint']) { try { bot.setControlState(c, false) } catch {} }
     const roof0 = bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))
     if (!isInWaterNow() && (sheltered || (roof0 && roof0.boundingBox === 'block')) && countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0) { log('[dig-in seal] underground/has roof, seal wall first, do not dig down', posStr()); if (await sealShelter()) return true } // 審計0455:nightExposed先把sheltered設false,0425的sheltered閘封牆永不觸發,夜隧轉角(2面+屋頂)被判暴露->緊急洞連挖三格y55->52->49鎬全斷;改以屋頂實心判地下先封牆
-    if (isInWaterNow()) { await escapeWater() }
+    if (isInWaterNow() && !shallowGrounded()) { await escapeWater() } // DEATH118 shallow grounded: seal in place, do not ping-pong with escapeWater
     // 審計0955死亡#32:地下淹水自救回乾隧道後,舊版直接emergencyHole往下挖(y53->50)再朝水體探礦;地下先封牆,封不成也不往下挖
     { const pp2 = bot.entity.position.floored(); const roof2 = bot.blockAt(pp2.offset(0, 2, 0))
       if (!isInWaterNow() && pp2.y < 62 && roof2 && roof2.boundingBox === 'block') { // audit1155:地下有屋頂無方塊也原地封/等,不往下挖(死亡#39 y46緊急洞挖穿進水窒息)
@@ -12020,6 +12066,20 @@ async function digInNow (reason = '') {
       await unstuckMove()
       below = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))
     }
+    { // DEATH118: convertible logs are sealing blocks already in hand.
+      // Craft planks (inventory recipe) before exposed adjacent digging.
+      const _p118 = bot.entity.position.floored()
+      let _open118 = 0
+      for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) for (let dy = 0; dy < 2; dy++) if (bot.blockAt(_p118.offset(dx, dy, dz))?.boundingBox !== 'block') _open118++
+      if (bot.blockAt(_p118.offset(0, 2, 0))?.boundingBox !== 'block') _open118++
+      const _h118 = nearestHostile(16)
+      const _dec118 = shoreShelterDecision({ blocks: countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]), logs: countAny(LOGS), openCells: _open118, hostileDist: _h118 ? bot.entity.position.distanceTo(_h118.position) : 999, hp: bot.health, digAborts: 0 })
+      if (_dec118.action === 'craftPlanks') {
+        log('[dig-in seal] DEATH118 craft planks from logs for sealing instead of exposed adjacent digging', _dec118.reason, posStr())
+        while (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) < _open118 && countAny(LOGS) > 0) { const _li = inv().find(i => LOGS.includes(i.name)); if (!_li || !await craft(_li.name.replace('_log', '_planks'), 1)) break }
+        log('[dig-in seal] DEATH118 sealing blocks now', countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]), 'openCells', _open118, posStr())
+      }
+    }
     { // COVER_FIRST_V1 death#105:有方塊+遠程敵近先掩體封牆斷射線,不先找軟土柱暴露移動
       const _hCover = nearestHostile(16)
       const _blocksCover = countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS])
@@ -12039,8 +12099,9 @@ async function digInNow (reason = '') {
     if (await emergencyHole()) return true
     // audit1555:空背包站在石路y69,emergencyHole無鎬不挖石、軟土柱移動距離判定失敗,夜間暴露循環。
     // 先挖手邊相鄰軟土(腳/頭層,4格內)取得dirt封頂料,再封牆/封頂;挖不到才換柱。
+    let _shoreRelocate118 = false
     if (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) === 0) {
-      const _bp = bot.entity.position.floored(); let _dug = 0
+      const _bp = bot.entity.position.floored(); let _dug = 0; let _digAborts118 = 0
       outer: for (let _r = 1; _r <= 3 && _dug < 4; _r++) for (let dx = -_r; dx <= _r; dx++) for (let dz = -_r; dz <= _r; dz++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== _r) continue
         for (const dy of [0, 1, -1]) {
@@ -12048,10 +12109,43 @@ async function digInNow (reason = '') {
           if (_b && ['grass_block','dirt','coarse_dirt','sand','gravel','clay','podzol','mud'].includes(_b.name) && bot.entity.position.offset(0,1.62,0).distanceTo(_b.position.offset(0.5,0.5,0.5)) <= 4.4) {
             log('[dig-in seal] dig adjacent soft dirt for sealing material', _b.name, _b.position.toString(), posStr())
             if (await digBlock(_b, ['stone_shovel','wooden_shovel'])) { _dug++; try { await collectDrops(3) } catch {} if (countAny(['dirt']) >= 2) break outer }
+            else { // DEATH118: hostile-aborted material digs are evidence, not a queue of next cells to die on
+              const _hh = nearestHostile(12)
+              if (_hh) { _digAborts118++; const _dd = shoreShelterDecision({ blocks: 0, logs: countAny(LOGS), hostileDist: bot.entity.position.distanceTo(_hh.position), hp: bot.health, digAborts: _digAborts118 }); log('[dig-in seal] DEATH118 adjacent dig aborted by', _hh.name, bot.entity.position.distanceTo(_hh.position).toFixed(1), 'blocks aborts=', _digAborts118, 'decision', _dd.action, _dd.reason, posStr()); if (_dd.action === 'relocate') { _shoreRelocate118 = true; break outer } }
+            }
           }
         }
       }
       if (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0) { if (await emergencyHole()) return true; if (await sealShelter()) return true }
+    }
+    if (_shoreRelocate118 && bot.health > 0) { // DEATH118 relocate inland to dry ground away from hostile/water, then seal there
+      const _hR = nearestHostile(24); const _bpR = bot.entity.position.floored(); const _curD = _hR ? bot.entity.position.distanceTo(_hR.position) : 99
+      const _candsR = []
+      const _cellsR = []; for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) _cellsR.push([dx, dz])
+      await chunkedScan(_cellsR, ([dx, dz]) => {
+        const d = Math.hypot(dx, dz); if (d < 3 || d > 8) return
+        for (let dy = 2; dy >= -2; dy--) {
+          const g = bot.blockAt(_bpR.offset(dx, dy - 1, dz)); const f = bot.blockAt(_bpR.offset(dx, dy, dz)); const hd = bot.blockAt(_bpR.offset(dx, dy + 1, dz))
+          if (!g || g.boundingBox !== 'block' || ['water','lava'].includes(g.name)) continue
+          if (!f || f.boundingBox === 'block' || ['water','lava'].includes(f.name) || !hd || hd.boundingBox === 'block' || ['water','lava'].includes(hd.name)) continue
+          if ([[1,0],[-1,0],[0,1],[0,-1],[0,0]].some(([ax,az]) => ['water','lava'].includes(bot.blockAt(_bpR.offset(dx+ax, dy, dz+az))?.name))) continue
+          const cell = new Vec3(_bpR.x + dx, _bpR.y + dy, _bpR.z + dz)
+          const hd2 = _hR ? cell.distanceTo(_hR.position) : 99
+          if (hd2 <= _curD + 1) continue
+          _candsR.push({ cell, score: hd2 - d * 0.7 }); break
+        }
+      })
+      _candsR.sort((a, b) => b.score - a.score)
+      for (const _cR of _candsR.slice(0, 3)) {
+        log('[dig-in seal] DEATH118 relocate inland to dry cell', _cR.cell.toString(), 'hostileDist', _hR ? _cR.cell.distanceTo(_hR.position).toFixed(1) : 'none', posStr())
+        globalThis.__digInRelocate = true
+        try { await gotoNear(_cR.cell.offset(0.5, 0, 0.5), 0.5, 7000) } catch {} finally { globalThis.__digInRelocate = false }
+        if (bot.health <= 0) return false
+        if (bot.entity.position.distanceTo(_cR.cell.offset(0.5, 0, 0.5)) < 1.8 && !isInWaterNow()) { if (await emergencyHole()) return true; if (await sealShelter()) return true; if (isEnclosedNow()) { sheltered = true; return true } }
+      }
+      log('[dig-in seal] DEATH118 relocate failed, barrier/seal with whatever is in hand', posStr())
+      const _hB = nearestHostile(16); if (_hB) { try { await placeBarrierToward(_hB) } catch {} }
+      if (await sealShelter()) return true
     }
     // 原地挖不了(石頭無鎬/懸空/樹冠):找附近可徒手挖的軟土柱,短距離移動後再挖;不回基地不開箱
     const SOFT = ['grass_block','dirt','coarse_dirt','rooted_dirt','sand','red_sand','gravel','clay','snow_block','moss_block','mud','podzol','mycelium']

@@ -23,4 +23,18 @@ const base = { hp: 20, oxygen: 20, inWater: false, hostileDist: 999, mustShelter
 assert.strictEqual(digPathDecision(base).eligible, true, 'dry healthy dig-path eligible')
 assert.strictEqual(digPathDecision({ ...base, inWater: true, oxygen: 4 }).eligible, false, 'in water low oxygen: no dig-path')
 assert.strictEqual(digPathDecision({ ...base, oxygen: 10 }).eligible, false, 'low oxygen: no dig-path')
+
+// DEATH110 (2026-12-16): escapeEnclosed ran via runSurvival (currentSkill
+// empty) and stair-dug into a water pocket; the water reflex triggered at
+// oxygen 20 but sleep/dig retries never yielded, underwater stone digs
+// (digMs 14100) burned oxygen 20->0. Non-escape digging must abort and
+// unwind; escapeWater's own digging stays exempt via waterEmergency().
+assert.ok(src.includes('DEATH110'), 'death110 fix marker present')
+assert.ok(src.includes("throwIfWaterEmergency('dig:' + block.name)"), 'dig attempts abort in water emergency')
+assert.ok(src.includes("throwIfWaterEmergency('stairUp')"), 'stair escape aborts in water emergency')
+assert.ok(/waterAbort[\s\S]{0,400}throw new Error\('WATER_REFLEX_INTERRUPT'\)/.test(src), 'mid-dig water abort unwinds, not retry')
+assert.ok(src.includes('(currentSkill || globalThis.__execOwner) && globalThis.__waterReflex'), 'sleep yields for survival-owner work with empty currentSkill')
+assert.ok(/function waterEmergency \(\) \{[\s\S]{0,300}globalThis\.__inWaterReflex \|\| currentSkill === 'escapeWater'/.test(src), 'escapeWater own digging exempt from water emergency')
+assert.ok(src.includes('DEATH118_SHORE_SHELTER_ARBITRATION_V1'), 'death118 shallow shelter arbitration present')
+
 console.log('test-water-preempt PASS')
