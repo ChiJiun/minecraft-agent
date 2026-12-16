@@ -1008,7 +1008,31 @@ function strategyDeathDecision (s) {
   if (s.hostileNear) risks.push('Hostile nearby')
   if (s.inWater) risks.push('In water')
   // audit1855死亡#76:舊fallback hp<=12或food<=6即eligible,hp12/food20且生牛肉x5仍自殺全裝掉;只准真無任何食物(starving)才重置
-  return { eligible: reasons.length > 0, reasons, blockers, risks }
+  // AUDIT0555_STORE_TRAP_V1: hp7.1/food15 無食即全存重置,重置失敗裸裝困地下 food15->0。
+  // 連續效用:重置收益 vs 覓食機會(food高=吃到東西就能回血,不值得全存賭重置);困住無覓食機會時不扣。
+  const benefit = (20 - s.hp) * 0.55 + (20 - s.food) * 0.2
+  const forageOpp = s.trapped ? 0 : Math.max(0, s.food - 6) * 0.55 + (s.nearQuickFood ? 3 : 0)
+  const utility = +(benefit - forageOpp).toFixed(2)
+  const eligible = reasons.length > 0 && utility >= 5
+  if (reasons.length && !eligible) risks.push('Reset utility ' + utility + ' < forage opportunity (food=' + s.food + '), forage/heal first instead of store-all reset')
+  return { eligible, reasons, blockers, risks, utility }
+}
+// AUDIT0555_STORE_TRAP_V1 純函式:存箱前先驗證重置手段可行,不可行不存(存了鎬就挖不了天花板)
+function strategyResetFeasibility (i = {}) {
+  const dropNeeded = Math.ceil((i.hp ?? 20) + 3) // 摔傷約 drop-3,需 >= hp
+  const clearAbove = i.clearAbove ?? 0
+  const pillarBlocks = i.pillarBlocks ?? 0
+  const canPillar = clearAbove >= dropNeeded || (i.ceilingDiggable && i.hasPickaxe)
+  const feasible = canPillar && pillarBlocks >= Math.min(10, dropNeeded)
+  return { feasible, dropNeeded, clearAbove, pillarBlocks,
+    reason: feasible ? 'pillar/drop feasible' : (!canPillar ? 'ceiling blocks pillaring and cannot dig through (clearAbove=' + clearAbove + ' dropNeeded=' + dropNeeded + ')' : 'not enough pillar blocks ' + pillarBlocks) }
+}
+// AUDIT0555_STORE_TRAP_V1 純函式:中止後冷卻+下一步(取回/脫困/覓食),不每分鐘重觸發 store-first
+function strategyAbortDecision (i = {}) {
+  const attempts = Math.max(1, i.attempts || 1)
+  const cooldownMs = Math.min(1800000, 600000 * attempts) // 10分起,連敗拉長,上限30分
+  const nextAction = i.retrievePending ? 'retrieve_or_dig_to_chest' : (i.trapped ? 'escape_underground' : 'forage')
+  return { cooldownMs, nextAction, reason: i.reason || 'aborted' }
 }
 // STRATEGY_DEATH_STORE_V2 (2026-12-15 使用者:策略死亡先存放物資;21:30 hp1.8石工具全套+煤29
 // 目標只寫策略死亡重置,觀眾看不出先存;且遠箱58格夜行冒險,重生後重置迴圈還繼續)
@@ -2693,7 +2717,8 @@ async function escapeWater () {
         mem.triedLands.add(`${land.x},${land.y},${land.z}`) // 無進展岸點不再重試
         if (prog <= 0.5) { // audit1555死亡#73:卡牆換岸點只會左右振盪耗氧,先挖岸台階/換氣再游
           if ((bot.oxygenLevel ?? 20) > 8 && await tryPillarEscape()) { progressed = true; break } // WATER_SIM_V1 pillar before slow underwater dig
-          if (await placeShoreStair(land)) { progressed = true; break } // WATER_PLACE_DIG_V1先放台階再挖岸\n          for (let _k = 0; _k < 4; _k++) { if (!await digShoreStep(land)) break; const p2 = await swimToward(land, 4000); if (p2 > 0.5 || await sustainedDry(600, 1000)) { progressed = true; break } await swimSurface(2000) }
+          if (await placeShoreStair(land)) { progressed = true; break } // WATER_PLACE_DIG_V1/AUDIT0325:字面\n原吞掉挖岸迴圈
+          for (let _k = 0; _k < 4; _k++) { if (!await digShoreStep(land)) break; const p2 = await swimToward(land, 4000); if (p2 > 0.5 || await sustainedDry(600, 1000)) { progressed = true; break } await swimSurface(2000) }
           if (progressed) break
           if ((bot.oxygenLevel ?? 20) <= 10) { await swimSurface(2500); break }
         }
@@ -3286,19 +3311,20 @@ async function digPathTunnel (goal) {
   try { if (!countAny(['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'])) await craftPickaxeForEscape() } catch (e) { log('[dig path] pickaxe craft failed', e.message) }
   try { if (!count('torch') && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) { await craft('torch', 1); log('[dig path] crafted torches for tunnel, now', count('torch')) } } catch {}
   const deadline = Date.now() + 90000
-  const startDist = Math.hypot(goal.x - bot.entity.position.x, goal.z - bot.entity.position.z)
+  const startDist = Math.hypot(goal.x - bot.entity.position.x, (goal.y ?? bot.entity.position.y) - bot.entity.position.y, goal.z - bot.entity.position.z) // AUDIT0555:箱在正下方時水平距~0舊式直接結束,永遠下不去
   let steps = 0; let noProgress = 0; let lastDist = startDist
   const maxSteps = Math.min(12, Math.max(2, Math.ceil(startDist)))
   while (steps < maxSteps && Date.now() < deadline && bot.health > 0) {
     if (!digPathSafeNow()) { log('[dig path] safety gate abort (night/hostile/low HP/low oxygen)', posStr()); break }
     const p = bot.entity.position
-    const dist = Math.hypot(goal.x - p.x, goal.z - p.z)
+    const dist = Math.hypot(goal.x - p.x, (goal.y ?? p.y) - p.y, goal.z - p.z)
     if (dist <= (goal.range || 2) + 0.5) break
-    const dir = Math.abs(goal.x - p.x) > Math.abs(goal.z - p.z) ? { x: Math.sign(goal.x - p.x) || 1, z: 0 } : { x: 0, z: Math.sign(goal.z - p.z) || 1 }
+    // AUDIT0555:目標正下方先朝 +x 挖階梯下降,再水平挖回;水平目標照舊選主軸
+    const dir = (Math.hypot(goal.x - p.x, goal.z - p.z) < 1.5 && (goal.y ?? p.y) < p.y - 0.5) ? { x: 1, z: 0 } : (Math.abs(goal.x - p.x) > Math.abs(goal.z - p.z) ? { x: Math.sign(goal.x - p.x) || 1, z: 0 } : { x: 0, z: Math.sign(goal.z - p.z) || 1 })
     const feet = p.floored(); const front = feet.offset(dir.x, 0, dir.z)
     const dyGoal = (goal.y ?? p.y) - p.y
     // 階梯:上行挖前頭+再上,下行/水平挖前腳+前頭
-    const cells = dyGoal > 0.5 ? [front.offset(0, 1, 0), front.offset(0, 2, 0)] : [front, front.offset(0, 1, 0)]
+    const cells = dyGoal > 0.5 ? [front.offset(0, 1, 0), front.offset(0, 2, 0)] : (dyGoal < -0.5 ? [front.offset(0, -1, 0), front, front.offset(0, 1, 0)] : [front, front.offset(0, 1, 0)]) // AUDIT0555 下行挖前下格成階梯
     let blocked = false
     for (const cell of cells) {
       const b = bot.blockAt(cell)
@@ -3315,7 +3341,7 @@ async function digPathTunnel (goal) {
     }
     if (blocked) break
     // 前進一格(上行跳上台階,下行落一格;退路=已挖隧道不封)
-    const targetY = dyGoal > 0.5 ? front.y + 1 : front.y
+    const targetY = dyGoal > 0.5 ? front.y + 1 : (dyGoal < -0.5 ? front.y - 1 : front.y) // AUDIT0555
     const before = bot.entity.position.clone()
     await gotoOnce(new goals.GoalNear(front.x + 0.5, targetY, front.z + 0.5, 0), 6000, 'Dig path forward')
     if (bot.entity.position.distanceTo(before) < 0.4) {
@@ -3325,11 +3351,11 @@ async function digPathTunnel (goal) {
     steps++
     // 暗處照明:腳下光<=7且火把>4,每4步插一支
     try { const fl = bot.blockAt(bot.entity.position.floored()); if ((steps === 1 || steps % 4 === 0) && (fl?.light ?? 15) <= 7 && count('torch') > 0) await placeAt(bot.entity.position.floored(), 'torch') } catch {}
-    const nd = Math.hypot(goal.x - bot.entity.position.x, goal.z - bot.entity.position.z)
+    const nd = Math.hypot(goal.x - bot.entity.position.x, (goal.y ?? bot.entity.position.y) - bot.entity.position.y, goal.z - bot.entity.position.z)
     if (nd < lastDist - 0.5) { lastDist = nd; noProgress = 0 } else if (++noProgress >= 3) { log('[dig path] 3 steps no progress, abort'); break }
     log('[dig path] step', steps, '/', maxSteps, 'Target distance', nd.toFixed(1), posStr())
   }
-  const endDist = Math.hypot(goal.x - bot.entity.position.x, goal.z - bot.entity.position.z)
+  const endDist = Math.hypot(goal.x - bot.entity.position.x, (goal.y ?? bot.entity.position.y) - bot.entity.position.y, goal.z - bot.entity.position.z)
   log('[dig path] end steps', steps, 'distance', startDist.toFixed(1), '->', endDist.toFixed(1))
   return endDist < startDist - 1
 }
@@ -7186,7 +7212,7 @@ async function fleeOrFight () {
   try {
     await bot.look(fleeYaw, 0)
     bot.setControlState('sprint', true); bot.setControlState('forward', true)
-    const _zigzag = ['skeleton', 'stray', 'pillager', 'drowned', 'creeper'].includes(h.name); // COVER_FIRST_V1 zigzag vs trident let _fleePrevPos = null // audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
+    const _zigzag = ['skeleton', 'stray', 'pillager', 'drowned', 'creeper'].includes(h.name); let _fleePrevPos = null // AUDIT0325:宣告原被//註解吞掉致_fleePrevPos is not defined; COVER_FIRST_V1/audit2125:近戰怪直線衝刺拉距最快,之字橫移減速被殭屍貼身打死x3;遠程/苦力怕才之字躲箭躲爆
     for (let i = 0; i < 20; i++) { // audit2125死亡82-84:固定6x450ms=2.7s就判成功,敵仍0.8-4.8格;改跑到敵>12格或上限9s
       const _nh = nearestHostile(24)
       if (!_nh || bot.entity.position.distanceTo(_nh.position) > 12) break
@@ -8854,7 +8880,7 @@ function strategyDeathSnapshot () {
     secondsToSpawn: nightRisk().secondsToSpawn, hostileNear: !!nearestHostile(12),
     sinceStrategyDeathMs: Date.now() - ((memory.strategyDeath && memory.strategyDeath.lastAtMs) || 0),
     sinceRespawnMs: Date.now() - (globalThis.__deathAt || memory.lastRespawnAtMs || 0),
-    inWater: physicallyInWater(), enclosed: isEnclosedNow(), anchor, chest,
+    inWater: physicallyInWater(), enclosed: isEnclosedNow(), trapped: isEnclosedNow() || (typeof hasRoofAbove === 'function' && hasRoofAbove() && pos.y <= 68), anchor, chest, // AUDIT0555
     value: deathCost().itemValue || 0, valuable: deathCost().valuable,
     canPlaceChest: has('chest') || countAny(PLANKS) >= 8 || countAny(LOGS) >= 2,
     hostileDist: (() => { const h = nearestHostile(32); return h ? bot.entity.position.distanceTo(h.position) : 999 })(),
@@ -8916,7 +8942,8 @@ async function depositAllValuables (storeDec) { // STRATEGY_STORE_CAPACITY_V3 �
   if (!chestBlock) {
     for (const near of knownChestPositions()) {
       const pos = new Vec3(near.x, near.y, near.z)
-      if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, 90000)
+      // AUDIT0555:箱在下方8-15格 goto 90s No path 反覆 aborted;短逾時試一次,不可達就就近放箱/中止冷卻
+      if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, Math.min(20000, 6000 + bot.entity.position.distanceTo(pos) * 600))
       const b = bot.blockAt(pos)
       if (b && ['chest', 'trapped_chest', 'barrel'].includes(b.name)) { chestBlock = b; break }
       log('[strategy death store first] recorded chest missing/not loaded, try next', JSON.stringify(near))
@@ -8976,7 +9003,23 @@ async function depositAllValuables (storeDec) { // STRATEGY_STORE_CAPACITY_V3 �
   if (remaining.length) log('[strategic death] only least important supplies unstashed (expanding chest costs more than their value), agent judges reset is OK:', remaining.map(i => i.name + 'x' + i.count).join(','))
   return true
 }
+function recordStrategyAbort (reason) { // AUDIT0555_STORE_TRAP_V1
+  const prev = memory.strategyDeathAbort || {}
+  const attempts = (Date.now() - (prev.at || 0) < 3600000) ? (prev.attempts || 0) + 1 : 1
+  const d = strategyAbortDecision({ attempts, reason, retrievePending: !!(memory.strategyDeath && memory.strategyDeath.retrievePending), trapped: isEnclosedNow() || (typeof hasRoofAbove === 'function' && hasRoofAbove()) })
+  memory.strategyDeathAbort = { at: Date.now(), until: Date.now() + d.cooldownMs, attempts, reason, nextAction: d.nextAction }
+  if (memory.strategyDeath) memory.strategyDeath.abortAt = Date.now()
+  saveMemory(); log('[strategy death abort cooldown]', reason, 'attempts', attempts, 'cooldownMin', Math.round(d.cooldownMs / 60000), 'next', d.nextAction)
+  return d
+}
+function resetFeasibilityNow () { // AUDIT0555 存前驗證:頭頂淨空/天花板可挖/墊高料
+  const pp = bot.entity.position.floored(); let clearAbove = 0; let ceiling = null
+  for (let dy = 2; dy <= 24; dy++) { const b = bot.blockAt(pp.offset(0, dy, 0)); if (b && b.boundingBox === 'block') { ceiling = b; break } clearAbove++ }
+  return strategyResetFeasibility({ hp: bot.health, clearAbove, ceilingDiggable: !!(ceiling && !['bedrock', 'obsidian'].includes(ceiling.name)), hasPickaxe: countAny(['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']) > 0, pillarBlocks: count('cobblestone') + count('dirt') })
+}
 async function strategyDeathReset () {
+  // AUDIT0555:中止冷卻內不重觸發 store-first(舊版每60s重試不可達箱);取回/脫困/覓食優先
+  if (memory.strategyDeathAbort && Date.now() < (memory.strategyDeathAbort.until || 0)) { log('[strategy death] abort cooldown until', new Date(memory.strategyDeathAbort.until).toISOString(), 'next', memory.strategyDeathAbort.nextAction, 'not re-triggering store-first'); return false }
   const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(snap)
   log('[strategic death evaluation]', JSON.stringify({ hp: snap.hp, food: snap.food, cooked: snap.cooked, eligible: dec.eligible, reasons: dec.reasons, blockers: dec.blockers }))
   log('[strategic death decision] NO_THRESHOLD agent decided to reset, reason:', dec.reasons.join(';'), 'Risk info:', (dec.risks || []).join(';') || 'none')
@@ -8991,9 +9034,13 @@ async function strategyDeathReset () {
   if (snap.enclosed && nightRisk().shelterDue && count('dirt') + count('cobblestone') < 10 && storeDec.action === 'skip_low') { log('[strategic death deferred] Sealed at night with <10 pillaring materials; do not dig out onto a night cliff edge; wait for daylight to reset/forage'); return false } // audit1925
   if (snap.enclosed) { try { await leaveShelter() } catch {} }
   let deposited = false
-  if (storeDec.action === 'abort_no_store') { log('[strategy death aborted] supplies valuable but chest-storage utility low/no chest available, do not suicide and drop gear, forage/return to chest first'); return false }
+  if (storeDec.action === 'abort_no_store') { log('[strategy death aborted] supplies valuable but chest-storage utility low/no chest available, do not suicide and drop gear, forage/return to chest first'); recordStrategyAbort('abort_no_store'); return false }
   if (storeDec.action !== 'skip_low') { // 使用者定案:先存放物資,存完驗證貴重歸零才重置
-    if (!await depositAllValuables(storeDec)) { log('[strategic death aborted] supplies not confirmed fully stashed, not suiciding'); return false }
+    // AUDIT0555:存箱前先驗證重置可行;地下天花板擋柱高又挖不穿時先脫困,不把鎬存進箱裸裝困死
+    let feas = resetFeasibilityNow()
+    if (!feas.feasible) { log('[strategy death] reset not feasible here:', feas.reason, 'escape first, do not deposit tools yet'); try { await escapeIfEnclosed() } catch {} feas = resetFeasibilityNow() }
+    if (!feas.feasible) { log('[strategic death aborted] reset infeasible:', feas.reason); recordStrategyAbort('reset_infeasible:' + feas.reason); return false }
+    if (!await depositAllValuables(storeDec)) { log('[strategic death aborted] supplies not confirmed fully stashed, not suiciding'); recordStrategyAbort('chest_unreachable_or_unconfirmed'); return false }
     if ((memory.metrics.deaths || 0) !== deaths0) { log('[strategic death] died and respawned while stashing, old reset cancelled, supplies in chest awaiting retrieval'); return true }
     deposited = true
     setGoal('Strategy death reset: supplies stored in chest verified, swap to full HP full hunger (not accidental death)')
@@ -9026,7 +9073,7 @@ async function strategyDeathReset () {
     if (waters.length) { await gotoNear(waters[0], 0, 20000); bot.setControlState('sneak', true); for (let i = 0; i < 25 && bot.health > 0; i++) await sleep(1000) }
   }
   if ((memory.metrics.deaths || 0) !== deaths0) { log('[strategy_death] Reset and respawned; old loop ended'); return true }
-  if (bot.health > 0) { log('[strategy_death] reset did not die, cancel pending and return to normal survival'); memory.strategyDeath.pending = false; memory.strategyDeath.abortAt = Date.now(); if (memory.strategyDeath.deposited) memory.strategyDeath.retrievePending = true; saveMemory(); return false } // audit2155:中止重置也要回箱取回已存物資
+  if (bot.health > 0) { log('[strategy_death] reset did not die, cancel pending and return to normal survival'); memory.strategyDeath.pending = false; if (memory.strategyDeath.deposited) memory.strategyDeath.retrievePending = true; saveMemory(); recordStrategyAbort('reset_did_not_die'); return false } // audit2155+AUDIT0555:中止重置回箱取回+冷卻不重觸發
   return true
 }
 async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實際存入的全部箱子取回(雙箱/多箱逐一),不跑錯基地/重生箱
@@ -9039,6 +9086,11 @@ async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實
     setGoal('Retrieve strategy-death chest supplies:chest(' + target.x + ',' + target.y + ',' + target.z + ')')
     log('[strategy-death retrieval] Heading to actual deposit chest', JSON.stringify(target), 'Distance', Math.round(bot.entity.position.distanceTo(pos)), 'content record', JSON.stringify(sd.contents || {}))
     for (let seg = 0; seg < 10 && bot.entity.position.distanceTo(pos) > 4; seg++) { const cur = bot.entity.position; const d = cur.distanceTo(pos); const t = Math.min(1, 16 / d); const wp = new Vec3(cur.x + (pos.x - cur.x) * t, cur.y + (pos.y - cur.y) * t, cur.z + (pos.z - cur.z) * t); const before = d; await gotoNear(wp, 2, 45000); log('[strategic death retrieval segments]', seg + 1, 'Distance to chest', Math.round(bot.entity.position.distanceTo(pos))); if (before - bot.entity.position.distanceTo(pos) < 2) break }
+    if (bot.entity.position.distanceTo(pos) > 6 && bot.entity.position.distanceTo(pos) <= 28) { // AUDIT0555:箱在下方不可達就挖階梯/隧道過去,不只 goto No path
+      log('[strategy-death retrieval] chest unreachable by walking, digging toward it', JSON.stringify(target), 'dist', Math.round(bot.entity.position.distanceTo(pos)))
+      try { await digPathTunnel(pos) } catch (e) { log('[strategy-death retrieval] dig toward chest failed', e.message) }
+      if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, 30000)
+    }
     if (bot.entity.position.distanceTo(pos) > 6) { log('[strategy-death retrieval] Did not reach chest, keep pending retrieval', JSON.stringify(target)); remainingTotal++; continue }
     const block = bot.blockAt(pos)
     if (!block || !['chest', 'trapped_chest', 'barrel'].includes(block.name)) { log('[strategy death retrieval] chest does not exist', block && block.name, 'kept pending confirmation'); remainingTotal++; continue }
@@ -9056,8 +9108,11 @@ async function retrieveStrategyDeposit () { // STRATEGY_STORE_CAPACITY_V3 回實
     try { const ci2 = chest.containerItems(); recordChestContents(target, Object.fromEntries([...new Set(ci2.map(i => i.name))].map(n => [n, ci2.filter(j => j.name === n).reduce((a, j) => a + j.count, 0)]))) } catch {} // CHEST_MEMORY_RETRIEVE_V1
     try { chest.close() } catch {}
   }
-  if (took > 0 && remainingTotal === 0 && reached === targets.length) { memory.strategyDeath.retrievePending = false; memory.strategyDeath.retrievedAt = new Date().toISOString(); saveMemory(); globalThis.__strategyRetrieveBusy = false; log('[strategy-death retrieval complete] Retrieved', took, 'Inventory=', invStr()); return true }
-  globalThis.__strategyRetrieveBusy = false; log('[strategy-death retrieval incomplete] Retrieved', took, 'in chest/below target still has', remainingTotal, 'Keep pending retrieval backpack=', invStr()); return false
+  if (took > 0 && remainingTotal === 0 && reached === targets.length) { memory.strategyDeath.retrievePending = false; memory.strategyDeath.retrievedAt = new Date().toISOString(); memory.strategyDeath.retrieveFails = 0; memory.strategyDeath.retrieveNextAt = 0; memory.strategyDeathAbort = null; saveMemory(); globalThis.__strategyRetrieveBusy = false; log('[strategy-death retrieval complete] Retrieved', took, 'Inventory=', invStr()); return true }
+  globalThis.__strategyRetrieveBusy = false
+  // AUDIT0555:取回失敗退避(60s起連敗拉長上限10分),期間主迴圈先脫困/覓食,不每分鐘撞同一不可達箱
+  { const sd2 = memory.strategyDeath || {}; sd2.retrieveFails = (sd2.retrieveFails || 0) + 1; sd2.retrieveNextAt = Date.now() + Math.min(600000, 60000 * sd2.retrieveFails); memory.strategyDeath = sd2; saveMemory(); log('[strategy-death retrieval backoff] fails', sd2.retrieveFails, 'next in', Math.round((sd2.retrieveNextAt - Date.now()) / 1000), 's') }
+  log('[strategy-death retrieval incomplete] Retrieved', took, 'in chest/below target still has', remainingTotal, 'Keep pending retrieval backpack=', invStr()); return false
 }
 async function mainLoop () {
   log('[memory recovery]', JSON.stringify({ base: memory.base, shelter: memory.shelter, skills: memory.skills }))
@@ -9076,9 +9131,10 @@ async function mainLoop () {
       if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
-      if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] After respawn return to actual deposit chest to retrieve supplies'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
+      if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() >= (memory.strategyDeath.retrieveNextAt || 0) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] After respawn return to actual deposit chest to retrieve supplies'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
       if (memory.respawnRetrievePending && bot.health>0 && !nearestHostile(10) && Date.now()-(globalThis.__respawnRetrieveAt||0)>30000) { globalThis.__respawnRetrieveAt=Date.now(); const _rd=respawnRetrieveInfo(); log('[respawn supply retrieval decision]', _rd.action, _rd.reason, 'Options', JSON.stringify(_rd.options)); if (_rd.action!=='rebuild') { const _ok=await runSkill('collectDrops',()=>retrieveRespawnSupplies(_rd),()=>true); memory.respawnRetrievePending=false; saveMemory(); if(_ok) continue } else { memory.respawnRetrievePending=false; saveMemory() } } // HUNT_CRIT_RETRIEVE_V1 意外死亡也評估撿屍/取箱,不直接重建
-      if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() - ((memory.strategyDeath && memory.strategyDeath.abortAt) || 0) > 600000) // audit2155:重置中止後10分鐘冷卻,先取回物資覓食不立刻重觸發存箱-中止循環 { globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
+      if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() >= ((memory.strategyDeathAbort && memory.strategyDeathAbort.until) || 0)) { // AUDIT0555 中止冷卻閘 audit2155/AUDIT0325:原{被//吞掉,pending恢復區塊被誤門控
+        globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
         if (pend && PLAN_TASKS[pend.id] && nightFieldDeferNow(pend.id)) log('[night shelter defer] AUDIT0055 pending', pend.id, 'kept for dawn; falling through to night policy instead of resuming in spawn darkness')
