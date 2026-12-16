@@ -489,6 +489,63 @@ html[data-hud-lang="zh"] .goal-meta .goal-cell small{text-transform:none}
 .dm-item b{font-weight:var(--fw-semibold)}
 #adv-count{font-weight:var(--fw-semibold)}
 .adv-node .ck{font-weight:var(--fw-bold)}
+
+/* FULL_TEXT_AUDIT_V1 (2026-12-16 user: watch text across the whole
+   layout; Current need not be bold). Hierarchy by size, colour and
+   position, not weight: one calm ladder everywhere (400 body / 500
+   emphasis / 600 only panel+loading titles and counts). Current is the
+   largest, brightest row on a tinted band with a left accent; Step is
+   second by size. No 700+ anywhere in the HUD. */
+:root{--fw-semibold:500;--fw-bold:600;--fw-display:500}
+html[data-hud-lang="zh"]{--fw-semibold:500}
+button,#toggle-view-btn,#mode-btn,#gamma-btn,#inv-btn,#adv-btn,#lang-btn,
+#dm-bar button,.adv-tab{font-weight:500!important}
+.goal-head-title,.goal-stage b,.goal-pending b,.goal-step b,
+.goal-row small,.goal-meta .goal-cell small,.goal-meta .goal-cell b,
+.survived-pill small{font-weight:500}
+.goal-current{position:relative;background:rgba(126,231,135,.13);
+  border-left:3px solid #7ee787;border-radius:8px;padding:3px 7px 3px 6px;margin:0 -7px 0 -9px}
+.goal-current b{font-weight:500;color:#fff}
+.survived-pill b,.slot .count,.inv-slot .count,#xp-level,#adv-btn-count{font-weight:600}
+#inv-panel .inv-title,#adv-head b,#loading,#full-overlay{font-weight:600}
+.dm-item,.dm-item b,.dm-item.dm-official,.dm-official .dm-name{font-weight:500}
+#dm-msg,#token-banner,#conn-banner,#third-zoom-hint,#lite-notice b{font-weight:500}
+.goal-meta .goal-cell small{color:rgba(255,255,255,.78)}
+input::placeholder{color:rgba(255,255,255,.66)}
+/* View label collided with the centred goal card below ~1500px; the
+   toggle button + title already say it. */
+@media(max-width:1500px){#view-mode-label{display:none!important}}
+/* Danmaku lanes start below the goal card instead of flying through it;
+   brightening chip sits under the control row, clear of lanes. */
+#dm-layer{inset:236px 0 auto 0}
+#bright-label{top:48px!important;left:10px}
+@media(max-width:640px){#dm-layer{inset:308px 0 auto 0}#bright-label{top:auto!important}}
+/* Lite notice must not cover panels, comment bar or status chips. */
+body:has(#inv-overlay.open,#adv-overlay.open) #lite-notice{display:none!important}
+#lite-notice{bottom:max(176px,20vh)!important;text-wrap:balance}
+#dm-msg{z-index:10061;background:rgba(10,16,20,.78);padding:3px 12px;border-radius:999px}
+/* Mobile top row: language + inventory + advancements overlapped in EN.
+   Compact labels, fixed slots, no overlap at 390px. */
+@media(max-width:640px){
+  #view-switch{gap:4px;max-width:calc(100vw - 118px)}
+  #mode-btn,#gamma-btn{padding:0 7px!important}
+  #lang-btn{padding:0 7px!important;white-space:nowrap;font-size:12px!important}
+  #inv-btn{right:86px!important;width:38px!important}
+  #adv-btn{right:8px!important;width:70px!important;padding:0 6px!important}
+  #dm-name{width:62px!important;flex:none}
+  #offhand-slot::after{left:0;transform:none}
+  .goal-current{margin:0 -5px 0 -7px}
+  /* Advancement tabs: one scrollable row, never overlapping pills. */
+  #adv-tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding-bottom:6px;scrollbar-width:none}
+  #adv-tabs::-webkit-scrollbar{display:none}
+  .adv-tab{flex:none}
+  #adv-head{gap:7px;padding:10px 10px 4px}
+  #adv-prog{min-width:36px}
+}
+@media(max-width:380px){
+  #mode-btn .btn-label,#gamma-btn .btn-label{max-width:64px;overflow:hidden;text-overflow:ellipsis}
+  #dm-name{width:54px!important}
+}
 </style>
 </body>
 </html>
