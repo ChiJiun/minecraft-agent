@@ -571,6 +571,7 @@ function kbExecutableChecks (ctx = {}) {
   add('basic-oxygen-bubbles', c.inWater ? 1.5 + Math.max(0, 20 - c.oxygen) * 0.45 : 0, 'bubbles are about 15 seconds of air; surface or make an air pocket before the last bubbles, drowning damage ignores armor')
   add('basic-light-zero-spawn', (c.dark || c.isNight || c.underground) && (c.lightLevel == null || c.lightLevel === 0) ? 3.2 : 0, 'hostiles spawn at block light level 0; placed torches (light 14) prevent spawns, a held torch emits no light')
   add('basic-sprint-hunger', c.food <= 6 ? 2 + (6 - c.food) * 0.5 : 0, 'hunger at or below 6 removes sprint and sprint-swim escape speed; eat or forage before fleeing far')
+  add('water-starve-reset', c.inWater && c.food <= 6 ? 2.5 + (6 - c.food) * 0.6 + Math.max(0, 12 - c.hp) * 0.25 : 0, 'hunger 0 still swims normally (~2.2 b/s), only sprint-swim (~3.9 b/s) is lost, but starvation drains 1HP/4s: weigh swim-to-shore ETA and no-progress against pillaring up, placing a chest, storing supplies and resetting to full hp/food (retrieve cost after respawn counts); near shore swim, far shore/no progress/low hp may make store+reset win') // WATER_STARVE_RESET_V1
   add('basic-tool-durability', c.minToolDurability != null && c.minToolDurability <= 20 ? 1.5 + (20 - c.minToolDurability) * 0.12 : 0, 'a tool breaking mid-task fails the task; craft a spare, combine, or repair before the last uses')
   add('basic-armor-equip', c.armorCarried > c.armorPieces ? 2.6 : 0, 'carried armor gives no protection; wear the best pieces and keep shield/totem in the offhand')
   add('basic-death-drops-timer', c.deathDropAgeSec != null && c.deathDropAgeSec < 300 && c.emptyInventory ? 2 + c.deathDropAgeSec / 100 : 0, 'death drops despawn after 5 minutes in loaded chunks; weigh corpse retrieval time against chest re-gearing')
@@ -616,7 +617,7 @@ function knowledgeBriefLine () { // planner brief: only the most relevant rules 
 // bounded continuous bias: position prior decays, KB checks / experience
 // success rate / awareness suggestion nudge order, nothing is added, removed
 // or gated, and a pinned commitment still goes first in refreshQueue.
-const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
+const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'water-starve-reset': 'escapeWater', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
 function dbDecisionBiasDecision (queue, checks = [], experienceByTask = {}, suggest = null, now = Date.now()) {
   const bias = {}
   for (const c of checks || []) { const t = c.task || KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 } // TOOL_ACTION_DECISION_V1 dynamic task
@@ -1896,9 +1897,69 @@ function strategyDeathDecision (s) {
   const benefit = (20 - s.hp) * 0.55 + (20 - s.food) * 0.2
   const forageOpp = s.trapped ? 0 : Math.max(0, s.food - 6) * 0.55 + (s.nearQuickFood ? 3 : 0)
   const utility = +(benefit - forageOpp).toFixed(2)
-  const eligible = reasons.length > 0 && utility >= 5
+  // WATER_STARVE_RESET_V1: in water with no sprint-swim, store+reset can win
+  // even when chest food exists far away (starving flag above would block it).
+  const waterReset = s.waterDecision && s.waterDecision.action === 'store_reset'
+  if (waterReset) reasons.push('water store+reset scored above swimming ashore: ' + s.waterDecision.reason)
+  const eligible = reasons.length > 0 && (utility >= 5 || waterReset)
   if (reasons.length && !eligible) risks.push('Reset utility ' + utility + ' < forage opportunity (food=' + s.food + '), forage/heal first instead of store-all reset')
-  return { eligible, reasons, blockers, risks, utility }
+  return { eligible, reasons, blockers, risks, utility, waterDecision: s.waterDecision || null }
+}
+// WATER_STARVE_RESET_V1 (2026-12-16 user: no hunger, cannot swim ashore?
+// Should it just store supplies in a chest and wait for respawn? Let the
+// agent decide.) Game fact first: hunger 0 does NOT stop swimming. Normal
+// swim ~2.2 b/s still works; only sprint-swim ~3.92 b/s needs hunger>6,
+// and hunger=0 starves 1HP/4s ignoring armor. So near shore the agent
+// should simply swim; far shore + no progress + low hp can make pillaring
+// up, placing a chest, storing supplies and resetting (full hp/food,
+// retrieve after respawn) the higher-value option. All options are scored
+// continuously; reset needs a margin over swimming because death +
+// retrieval trip is a real cost, and it is infeasible while drowning
+// (low oxygen / enclosed ceiling) or when valuables cannot be stored.
+function waterStarveResetDecision (i = {}) {
+  const hp = Math.max(0, Math.min(20, i.hp ?? 20))
+  const food = Math.max(0, Math.min(20, i.food ?? i.hunger ?? 20))
+  const oxygen = Math.max(0, Math.min(20, i.oxygen ?? 20))
+  const shoreKnown = i.shoreDist != null && Number.isFinite(i.shoreDist)
+  const shoreDist = shoreKnown ? Math.max(0, i.shoreDist) : 64 // no shore in scan radius: at least far
+  const shoreDy = Math.max(0, i.shoreDy ?? 0)
+  const noProgress = Math.max(0, i.noProgressRounds ?? 0)
+  const hostileDist = i.hostileDist == null ? 999 : i.hostileDist
+  const value = Math.max(0, i.value ?? 0)
+  const canSprintSwim = food > 6
+  const swimSpeed = canSprintSwim ? HUNGER_MECHANICS.sprintSwimSpeed : HUNGER_MECHANICS.swimSpeed
+  const effSpeed = Math.max(0.15, swimSpeed / (1 + noProgress * 0.9) * (shoreDy > 2 ? 0.55 : 1))
+  const etaSec = shoreDist / effSpeed
+  const starveDmg = food <= 0 ? etaSec * HUNGER_MECHANICS.starvationHpPerSec : food <= 2 ? etaSec * 0.02 : 0
+  const lethalSwim = starveDmg >= hp
+  const survivalProb = +Math.max(0, Math.min(0.97,
+    0.95 - etaSec / 160 - noProgress * 0.18 - (hp > 0 ? (starveDmg / hp) * 0.55 : 1) -
+    (hostileDist <= 8 ? 0.3 : hostileDist <= 16 ? 0.12 : 0) - (oxygen <= 6 ? 0.25 : 0))).toFixed(2)
+  const hostilePenalty = hostileDist <= 8 ? 3 : hostileDist <= 16 ? 1.2 : 0
+  const swimScore = +(7 - etaSec * 0.09 - starveDmg * 0.55 - noProgress * 1.7 - hostilePenalty +
+    (i.hasBoat ? 3.5 : 0) - Math.max(0, shoreDy - 1) * 0.5).toFixed(2)
+  const escapeScore = +(2.5 + Math.min(16, i.pillarBlocks ?? 0) * 0.18 + (i.hasAirPocket ? 1.5 : 0) +
+    (i.hasBoat ? 2 : 0) - noProgress * 0.8 - (i.ceilingSolid ? 2 : 0) - (oxygen <= 6 ? 2 : 0)).toFixed(2)
+  const canStore = !!i.canPlaceChest || (i.chestDist != null && i.chestDist <= 24) || value < 8
+  const canPlatform = (i.pillarBlocks ?? 0) >= 4 || (i.chestDist != null && i.chestDist <= 8)
+  const storeFeasible = oxygen > 4 && !i.ceilingSolid && canStore && canPlatform
+  const retrieveCost = Math.min(6, Math.max(0, i.retrieveDist ?? 60) * 0.035)
+  const storeRisk = hostilePenalty * 0.7 + (oxygen <= 8 ? 2 : 0) + (i.night ? 1 : 0)
+  const resetBenefit = (20 - hp) * 0.42 + (20 - food) * 0.34
+  const storeScore = storeFeasible
+    ? +(resetBenefit + Math.min(4, value * 0.06) - retrieveCost - storeRisk - 2.2 - survivalProb * 7).toFixed(2)
+    : -999
+  const scores = { swim_shore: swimScore, escape_strategies: escapeScore, store_reset: storeScore }
+  const bestOther = Math.max(swimScore, escapeScore)
+  const action = storeFeasible && storeScore > bestOther + 1.2 ? 'store_reset'
+    : swimScore >= escapeScore ? 'swim_shore' : 'escape_strategies'
+  const reason = 'food=' + food + (canSprintSwim ? ' sprint-swim ' + swimSpeed : ' no sprint-swim, normal swim ' + swimSpeed) +
+    ' b/s shore=' + (shoreKnown ? Math.round(shoreDist) : 'none<=32') + ' eta~' + Math.round(etaSec) + 's starveDmg~' +
+    starveDmg.toFixed(1) + ' hp=' + hp + ' survivalProb=' + survivalProb + ' noProgress=' + noProgress +
+    ' scores swim=' + swimScore + ' escape=' + escapeScore + ' storeReset=' + (storeFeasible ? storeScore : 'infeasible') +
+    ' -> ' + action
+  return { action, scores, storeFeasible, canSprintSwim, swimSpeed, effSpeed: +effSpeed.toFixed(2),
+    etaSec: +etaSec.toFixed(1), starveDmg: +starveDmg.toFixed(2), lethalSwim, survivalProb, reason }
 }
 // AUDIT0555_STORE_TRAP_V1 純函式:存箱前先驗證重置手段可行,不可行不存(存了鎬就挖不了天花板)
 function strategyResetFeasibility (i = {}) {
@@ -3595,7 +3656,7 @@ async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync
 function swimProgressXZ (start, target, cur) { return Math.hypot(target.x - start.x, target.z - start.z) - Math.hypot(target.x - cur.x, target.z - cur.z) } // AUDIT0655
 async function swimToward (target, ms = 4500) {
   const start = bot.entity.position.clone(); const startDist = target ? start.distanceTo(target) : 0
-  bot.setControlState('forward', true); bot.setControlState('sprint', true)
+  bot.setControlState('forward', true); bot.setControlState('sprint', (bot.food ?? 20) > 6) // WATER_STARVE_RESET_V1 hunger<=6 cannot sprint-swim, normal swim only
   const t0 = Date.now(); let lastPos = start.clone(); let lastCheck = Date.now(); let drySince = 0
   while (Date.now() - t0 < ms && bot.health > 0) { // audit0555:1格淺水跳躍浮沉feet瞬間高於水面使waterSafe() flicker,舊版游泳段0.5s中止x14輪原地卡水溝;須持續離水+落地600ms才算上岸停游
     if (!physicallyInWater() && bot.entity.onGround) { if (!drySince) drySince = Date.now(); if (Date.now() - drySince >= 600) break } else drySince = 0
@@ -3604,7 +3665,7 @@ async function swimToward (target, ms = 4500) {
     // sprint-swim horizontally (fast swim pose), look level toward target.
     const _eye = eyeInWater()
     try { bot.setControlState('jump', _eye && !ceilingSolidAbove()) } catch {}
-    try { bot.setControlState('sprint', true); bot.setControlState('forward', true) } catch {}
+    try { bot.setControlState('sprint', (bot.food ?? 20) > 6); bot.setControlState('forward', true) } catch {} // WATER_STARVE_RESET_V1
     if (target) { try { await bot.lookAt(new Vec3(target.x + 0.5, Math.min(target.y + 0.4, bot.entity.position.y + (_eye ? 1.2 : 1.55)), target.z + 0.5)) } catch {} } // audit1255:岸點y高時仰頭撞崖面卡住
     await sleep(150)
     if (Date.now() - lastCheck >= 1200) {
@@ -4053,6 +4114,35 @@ async function escapeWater () {
       }
       if (await sustainedDry(1000, 1800)) break
       if (!progressed) noProgressRounds++; else noProgressRounds = 0
+      // WATER_STARVE_RESET_V1: hunger<=6 loses sprint-swim (normal swim
+      // still works) and hunger=0 starves; let the agent score swimming
+      // ashore vs pillaring up + chest-store + reset, instead of swimming
+      // until starvation/drowning decides for it.
+      if ((bot.food ?? 20) <= 6 && bot.health > 0 && Date.now() - (globalThis.__waterStoreResetAt || 0) > 300000) {
+        const _land0 = lands && lands.length ? lands[0] : null
+        const _snapW = strategyDeathSnapshot()
+        const _wd = waterStarveResetDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0,
+          oxygen: bot.oxygenLevel ?? 20, shoreDist: _land0 ? _land0.distanceTo(bot.entity.position) : null,
+          shoreDy: _land0 ? Math.max(0, _land0.y - bot.entity.position.y) : 0, noProgressRounds,
+          hostileDist: _snapW.hostileDist, value: _snapW.value, canPlaceChest: _snapW.canPlaceChest,
+          chestDist: _snapW.chestDist, pillarBlocks: count('cobblestone') + count('dirt') + countAny(PLANKS),
+          hasBoat: inv().some(i => /(_boat|_raft)$/.test(i.name)), hasAirPocket: hasAirPocketItem(),
+          ceilingSolid: ceilingSolidAbove(), night: isNight(),
+          retrieveDist: _snapW.anchor ? Math.hypot(bot.entity.position.x - _snapW.anchor.x, bot.entity.position.z - _snapW.anchor.z) : 60 })
+        log('[water starve decision]', _wd.reason)
+        if (_wd.action === 'store_reset' && (_wd.lethalSwim || noProgressRounds >= 1) && (bot.oxygenLevel ?? 20) > 6) {
+          globalThis.__waterStoreResetAt = Date.now()
+          log('[water starve decision] store+reset wins; pillaring to a dry platform to place chest and store supplies first')
+          let _dry = await sustainedDry(800, 1500)
+          if (!_dry) _dry = await tryPillarEscape()
+          if (!_dry && !eyeInWater()) _dry = await pillarUpSelf()
+          if (_dry || (bot.entity.onGround && !eyeInWater())) {
+            const _resetOk = await strategyDeathReset({ waterDecision: _wd })
+            if (_resetOk || bot.health <= 0) break
+            log('[water starve decision] store+reset did not complete; resuming water escape strategies')
+          } else log('[water starve decision] could not reach a dry platform to store; resuming water escape strategies')
+        }
+      }
       if (noProgressRounds >= 1 && bot.entity.position.y < 62) await sealWaterInflow() // WATER_PLACE_DIG_V1地下封水流
       // audit2025死亡#80:三岸點游泳/旁柱/台階耗氧到<=10後,pillarUp/digStair氧氣>10門檻全跳過,剩游泳輪替溺死。
       // 無進展即先挖階梯(軟岸快)再腳下墊高,氧氣>6就做(挖階梯內含慢挖>6s禁挖與氧氣換氣),不等耗盡。
@@ -11251,7 +11341,7 @@ function strategyDeathSnapshot () {
   }
   const animals = Object.values(adultAnimalCounts(32)).reduce((a, b) => a + b, 0)
   const matureCrop = findBlocks(['wheat', 'carrots', 'potatoes'], 24, 4).some(pt => { const b = bot.blockAt(pt); const age = b && b.getProperties ? Number(b.getProperties().age) : b?.metadata; return age >= 7 })
-  return { hp: bot.health, food: bot.food, cooked: r.carryCooked, chestCooked: r.chestCooked,
+  return { hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, oxygen: bot.oxygenLevel ?? 20, pillarBlocks: count('cobblestone') + count('dirt') + countAny(PLANKS), cooked: r.carryCooked, chestCooked: r.chestCooked, // WATER_STARVE_RESET_V1
     rawEdible: countAny(RAW_FOOD_ITEMS) + countAny(['carrot', 'apple', 'sweet_berries', 'melon_slice']),
     nearQuickFood: animals > 0 || matureCrop || count('wheat') >= 3,
     chestKnown: !!chest, chestDist: chest ? pos.distanceTo(new Vec3(chest.x, chest.y, chest.z)) : 999,
@@ -11396,10 +11486,10 @@ function resetFeasibilityNow () { // AUDIT0555 存前驗證:頭頂淨空/天花�
   for (let dy = 2; dy <= 24; dy++) { const b = bot.blockAt(pp.offset(0, dy, 0)); if (b && b.boundingBox === 'block') { ceiling = b; break } clearAbove++ }
   return strategyResetFeasibility({ hp: bot.health, clearAbove, ceilingDiggable: !!(ceiling && !['bedrock', 'obsidian'].includes(ceiling.name)), hasPickaxe: countAny(['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']) > 0, pillarBlocks: count('cobblestone') + count('dirt') })
 }
-async function strategyDeathReset () {
+async function strategyDeathReset (opts = {}) { // WATER_STARVE_RESET_V1 opts.waterDecision
   // AUDIT0555:中止冷卻內不重觸發 store-first(舊版每60s重試不可達箱);取回/脫困/覓食優先
   if (memory.strategyDeathAbort && Date.now() < (memory.strategyDeathAbort.until || 0)) { log('[strategy death] abort cooldown until', new Date(memory.strategyDeathAbort.until).toISOString(), 'next', memory.strategyDeathAbort.nextAction, 'not re-triggering store-first'); return false }
-  const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(snap)
+  const snap = strategyDeathSnapshot(); const dec = strategyDeathDecision(opts.waterDecision ? { ...snap, waterDecision: opts.waterDecision } : snap)
   log('[strategic death evaluation]', JSON.stringify({ hp: snap.hp, food: snap.food, cooked: snap.cooked, eligible: dec.eligible, reasons: dec.reasons, blockers: dec.blockers }))
   log('[strategic death decision] NO_THRESHOLD agent decided to reset, reason:', dec.reasons.join(';'), 'Risk info:', (dec.risks || []).join(';') || 'none')
   const deaths0 = memory.metrics.deaths || 0 // STRATEGY_DEATH_STORE_V2 重生後舊重置迴圈不得續跑(21:31重生hp20還跳下)
