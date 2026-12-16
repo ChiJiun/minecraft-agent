@@ -428,7 +428,7 @@
  },
  "humanTechniques": {
   "version": "1.21.4",
-  "importedAt": "2026-12-16-basic-rules-v1",
+  "importedAt": "2026-12-16-tool-knowledge-v1",
   "source": "General human survival/combat/building techniques (an extension of the strategy-guide.md guide); 2026-12-14 additions on food cooking/saturation/shield wind-up/iron ore dead zones (Minecraft Wiki Cooking/Shield, saturation and iron generation guides)",
   "categories": {
    "combatMovement": {
@@ -1195,7 +1195,17 @@
      "Inventory basics: most items stack to 64, eggs/snowballs/ender pearls to 16, tools/armor/beds/boats do not stack; the offhand holds a shield/torch/food/totem, a double chest has 54 slots, and shulker boxes carry their contents when broken",
      "Ore basics: coal is common high up, iron peaks around y16 and in mountains, copper around y48, gold below y0 (and in badlands), redstone/lapis/diamond deep around y-59 in deepslate which mines slower; caves and exposed faces beat blind digging for early iron/coal",
      "Portal basics: a Nether portal needs an obsidian frame lit with flint and steel, Nether travel is 8x overworld distance, beds and water buckets do not work normally in the Nether, and the End is reached via stronghold end portal frames filled with eyes of ender",
-     "Progression basics: the survival spine is logs -> table -> wooden pickaxe -> stone tools -> food/bed/shelter -> iron/shield/armor -> diamonds/enchanting -> Nether (blaze rods, pearls) -> End dragon -> advancements; advancements can be done out of order, but skipping food, light or respawn safety is what kills runs"
+     "Progression basics: the survival spine is logs -> table -> wooden pickaxe -> stone tools -> food/bed/shelter -> iron/shield/armor -> diamonds/enchanting -> Nether (blaze rods, pearls) -> End dragon -> advancements; advancements can be done out of order, but skipping food, light or respawn safety is what kills runs",
+     "Tool category basics: pickaxe mines stone/ores/metal/concrete, axe logs/planks/wooden blocks, shovel dirt/sand/gravel/clay/snow, hoe leaves/sculk/hay and tills farmland, shears make leaves/cobweb/vines/wool drop themselves; the matching tool is much faster and wrong-tool mining wastes durability (sword digging costs 2 durability per block)",
+     "Pickaxe tier basics: wooden/golden pickaxe harvests coal and stone, stone adds iron/copper/lapis, iron adds gold/redstone/diamond/emerald, diamond/netherite is required for obsidian and ancient debris; below tier the block breaks with no drop, golden tools are fastest but very low durability",
+     "Axe basics: axes chop wood fastest, strip logs and scrape copper, deal the highest single melee hit (stone/iron 9, diamond 9, netherite 10) with a slow 1.0-1.25s cooldown, and a hit can disable a raised shield for about 5 seconds; falling crits multiply damage by 1.5",
+     "Sword basics: swords deal 4-8 damage with a fast 0.625s cooldown for the best sustained DPS, sweep nearby mobs on full-charge ground swings, cut cobwebs and bamboo fast, and are the group-fighting weapon; spam clicking without charge wastes the cooldown",
+     "Shovel and hoe basics: shovels dig soft ground and right-click grass/dirt into dirt paths; hoes till dirt/grass into farmland (hydrated by water within 4 blocks) and mine leaves/sculk/hay fastest, but crops are harvested by hand and neither is a real weapon",
+     "Shears basics: shears collect leaf blocks, cobwebs, vines and wool blocks as themselves, shear sheep for 1-3 wool without killing (wool regrows when sheep eat grass), carve pumpkins, harvest honeycomb and defuse tripwires; killing sheep for 1 wool destroys the renewable source",
+     "Ranged basics: a fully drawn bow (about 1s) shoots arrows up to about 9-10 damage and needs arrows, a crossbow pre-loads for an instant shot with slower reload, a trident is 8-damage melee that can be thrown (loyalty returns it, riptide launches in water/rain); ranged weapons need distance and cover, not point-blank use",
+     "Tool durability basics: correct-tool digging costs 1 durability, attacking with a tool costs 2, digging with a sword costs 2 per block; carry spares for pickaxe/weapon, combine or anvil-repair, and Unbreaking/Mending extend life (Mending converts XP to 2 durability per point)",
+     "Enchantment basics for tools: Efficiency speeds mining, Fortune multiplies ore/crop drops, Silk Touch drops the block itself (ore, grass, ice), Sharpness/Smite/Bane raise sword/axe damage, Power raises bow damage, Infinity saves arrows; silk touch and fortune are mutually exclusive choices per pickaxe",
+     "Utility item basics: water bucket negates falls/fire/lava and creates obsidian/cobble, lava bucket smelts 100 items, flint and steel lights portals/campfires (fire spreads near wood), fishing rod catches food/treasure and pulls mobs, boat is fast safe water travel, bed sets respawn only when slept in"
     ]
    }
   },
