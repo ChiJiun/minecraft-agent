@@ -1,0 +1,41 @@
+// GOAL_HYSTERESIS_V2: goal must not suddenly flip on nested sub-skills,
+// interim filler during a soon-due pending task, queue score wobble, or
+// night sleep<->shelter utility wobble; completion/urgent/long-defer switch.
+const fs = require('fs'); const path = require('path'); const assert = require('assert')
+const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
+assert(src.includes('GOAL_HYSTERESIS_V2'))
+let a = src.indexOf('function goalDisplayDecision'); let b = src.indexOf('function displayGoalText', a)
+assert(a > 0 && b > a); eval(src.slice(a, b))
+// nested sub-skill keeps outer headline
+assert.deepStrictEqual(
+  goalDisplayDecision({ commitLabel: 'Hunt for food', commitId: 'huntFood', nested: true, parentLabel: 'Collect food', currentGoal: 'Hunt pig for food' }),
+  { headline: 'Collect food', subGoal: 'Hunt pig for food' })
+// urgent reflex takes headline even when nested
+assert.strictEqual(goalDisplayDecision({ commitLabel: 'Avoid / fight hostile', commitId: 'fleeOrFight', nested: true, parentLabel: 'Collect food', urgent: true, currentGoal: 'Avoid danger creeper' }).headline, 'Avoid / fight hostile')
+// soon-due pending is incumbent during interim filler
+assert.deepStrictEqual(
+  goalDisplayDecision({ commitLabel: 'Organize backpack', commitId: 'organizeInventory', pendingLabel: 'Store / restock supplies', pendingId: 'chestStore', pendingResumeInMs: 30000, currentGoal: 'Organize inventory' }),
+  { headline: 'Store / restock supplies', subGoal: 'Organize inventory' })
+// long-deferred pending does not stick the headline
+assert.strictEqual(goalDisplayDecision({ commitLabel: 'Mine underground for iron/coal', commitId: 'staircaseMine', pendingLabel: 'Store / restock supplies', pendingId: 'chestStore', pendingResumeInMs: 3600000, currentGoal: 'Staircase mine' }).headline, 'Mine underground for iron/coal')
+assert.strictEqual(goalDisplayDecision({ pendingLabel: 'Store / restock supplies', pendingResumeInMs: 3600000, currentGoal: 'Mine iron' }).headline, 'Mine iron')
+// queue head hold vs urgent/cooling/vanished/aged incumbent
+const q = [{ id: 'chestStore' }, { id: 'collectFood' }, { id: 'mineIron' }]
+assert.strictEqual(goalQueueHysteresisDecision('collectFood', q, { now: 100000, headSince: 90000 }).held, true)
+assert.strictEqual(goalQueueHysteresisDecision('collectFood', [{ id: 'nightShelter' }, { id: 'collectFood' }], { now: 100000, headSince: 90000 }).held, false)
+assert.strictEqual(goalQueueHysteresisDecision('collectFood', q, { now: 100000, headSince: 90000, coolingIds: ['collectFood'] }).held, false)
+assert.strictEqual(goalQueueHysteresisDecision('gone', q, { now: 100000, headSince: 90000 }).held, false)
+assert.strictEqual(goalQueueHysteresisDecision('collectFood', q, { now: 1000000, headSince: 90000 }).held, false)
+// night tradeoff: sleep inertia holds a near-tie
+a = src.indexOf('function nightTradeoffDecision'); b = src.indexOf('function nightTradeoffSnapshot', a)
+assert(a > 0 && b > a); eval(src.slice(a, b))
+const base = { hp: 20, food: 20, cooked: 4, armor: 2, shield: true, weaponDps: 5, torches: 8, blocks: 32, hostileDist: 999, hostileCount: 0, surfaceSpawn: true, minsToDawn: 5, enclosed: true, bedReachable: true, bedDist: 10, hasRespawn: true, hasPick: true, rawFood: 0, rawIron: 0, ironDone: false, baseDone: true, chestKnown: true }
+const dSleep = nightTradeoffDecision({ ...base, previousChoice: 'sleep' })
+const dShelter = nightTradeoffDecision({ ...base, previousChoice: 'shelter' })
+assert(dSleep.utilities.sleep > dShelter.utilities.sleep, 'sleep inertia applied')
+assert(Math.abs((dSleep.utilities.sleep - dShelter.utilities.sleep) - 1.4) < 0.01)
+// wiring: nested marking, cooling guard, canonical labels
+assert(src.includes('nested: !!_outerCommit'))
+assert(src.includes("dispatchCoolingDecision(name, taskCooling(name)) === 'defer'"))
+assert(src.includes("collectFood: 'Collect food'"))
+console.log('test-goal-hysteresis PASS')

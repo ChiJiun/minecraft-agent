@@ -119,7 +119,22 @@ const COMMIT_MIN_MS = { collectFood: 60000, gatherWood: 30000, mineStone: 30000,
 const COMMIT_MAX_ATTEMPTS = 999 // NO_THRESHOLD
 function commitCounts () { const m = {}; try { for (const i of inv()) m[i.name] = (m[i.name] || 0) + i.count; const o = bot.inventory.slots[45]; if (o) m[o.name] = (m[o.name] || 0) + o.count } catch {} return m }
 function commitDelta (before, after) { const parts = []; let gained = 0; for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) { const d = (after[k] || 0) - (before[k] || 0); if (d > 0) { gained += d; parts.push(k + '+' + d) } else if (d < 0) parts.push(k + d) } return { text: parts.slice(0, 6).join(' ') || 'no increment', gained } }
-function commitLabel (id) { const t = taskQueue.find(x => x.id === id); return (t && t.label) || (SKILLS[id] && SKILLS[id].provides) || id }
+// GOAL_HYSTERESIS_V2 (2026-12-16 user: why does the goal suddenly change?)
+// Causes found in live log: (a) nested sub-skills overwrote taskCommit, so
+// collectFood -> hunt/cook/chestStore each replaced the headline; (b) a
+// policy-deferred task became pending, interim filler tasks then replaced
+// the headline every few seconds, then pending resumed; (c) the same task
+// got a different label from queue/SKILLS/pending each time; (d) night
+// tradeoff sleep had no inertia, flipping sleep<->shelter in the queue;
+// (e) autopilot direct dispatch bypassed cooling, re-dispatching deferred
+// tasks. Fixes: canonical labels, nested commits keep the outer headline,
+// a soon-due pending task is the incumbent headline during interim work,
+// sleep inertia, queue-head hold, and a cooling guard in runSkillInner.
+// Switching still happens immediately on completion, urgent reflex, death/
+// state change, or when the incumbent is long-deferred -- hysteresis is a
+// switching cost, not a lock.
+const GOAL_LABELS = { collectFood: 'Collect food', huntFood: 'Hunt for food', cookFood: 'Cook food', chestStore: 'Store / restock supplies', organizeInventory: 'Organize backpack', discardJunk: 'Discard junk', gatherWood: 'Gather wood', craftChain: 'Craft tools and basics', mineStone: 'Mine stone', mineIron: 'Mine iron', mineCoal: 'Mine coal', staircaseMine: 'Mine underground for iron/coal', smeltIron: 'Smelt iron', craftIronGear: 'Craft iron gear', nightShelter: 'Shelter for the night', sleep: 'Sleep in bed', eat: 'Eat', fleeOrFight: 'Avoid / fight hostile', escapeWater: 'Escape water to shore', unstuck: 'Escape back to surface', escapeEnclosed: 'Exit enclosed space', sealShelter: 'Seal shelter', starterBase: 'Build starter base', getWoolBed: 'Make bed / set respawn', farmStart: 'Start farm', farmCycle: 'Farm harvest and replant', animalPen: 'Build animal pen', breedAnimals: 'Breed livestock', explore: 'Explore for resources', collectSeeds: 'Collect seeds', collectDrops: 'Pick up drops', respawnChest: 'Respawn supply chest', returnBase: 'Return to base', craftTorches: 'Craft torches', placeTorch: 'Place torches', scanVillage: 'Scan village', treehouse: 'Build treehouse' }
+function commitLabel (id) { return GOAL_LABELS[id] || (SKILLS[id] && SKILLS[id].provides) || id }
 function pendingCommits () { if (!Array.isArray(memory.taskCommitQueue)) memory.taskCommitQueue = memory.taskCommit && memory.taskCommit.pending ? [memory.taskCommit] : []; return memory.taskCommitQueue } // TASK_COMMIT_V11
 function firstPendingCommit () { return pendingCommits()[0] || null }
 function pendingReady (x) { // RAW_EAT_V1:缺前置的待恢復不立即重跑(無燃料cookFood每2s迴圈66次),前置補齊才恢復
@@ -131,11 +146,54 @@ function huntCooling (prefer = null) { const e = (globalThis.__huntNoAnimalMap |
 function pushPendingCommit (c) { const q = pendingCommits().filter(x => x.id !== c.id); q.push(c); memory.taskCommitQueue = q.slice(-4); memory.taskCommit = q[0] || null }
 function clearPendingCommit (id) { memory.taskCommitQueue = pendingCommits().filter(x => x.id !== id); memory.taskCommit = memory.taskCommitQueue[0] || null }
 function taskCommitState () { const pend = firstPendingCommit(); const cur = taskCommit ? { ...taskCommit, elapsedSecs: Math.round((Date.now() - taskCommit.startedAt) / 1000), minRemainSecs: Math.max(0, Math.round((taskCommit.minUntil - Date.now()) / 1000)), subtask: currentGoal } : null; return { current: cur, pendingResume: pend, pendingQueue: pendingCommits(), maxAttempts: COMMIT_MAX_ATTEMPTS } }
-// GOAL_DISPLAY_HYSTERESIS_V1: committed subgoal is the stable Current headline;
-// fast-changing setGoal() calls during it are only the Sub-goal step, so viewers
-// do not see the goal itself thrash between e.g. ascending and mining.
-function goalDisplayDecision (o) { const cur = (o && o.currentGoal) || 'Exploring'; if (o && o.commitLabel) return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }; if (o && o.pendingLabel) return { headline: o.pendingLabel, subGoal: 'Pending recovery' }; return { headline: cur, subGoal: '' } }
-function goalDisplay () { const pend = firstPendingCommit(); return goalDisplayDecision({ commitLabel: taskCommit && taskCommit.label, pendingLabel: pend && pend.label, currentGoal }) }
+// GOAL_DISPLAY_HYSTERESIS_V1 + GOAL_HYSTERESIS_V2: committed subgoal is the
+// stable Current headline; substeps/nested skills are only the Sub-goal.
+function goalDisplayDecision (o) {
+  const cur = (o && o.currentGoal) || 'Exploring'
+  if (o && o.urgent && o.commitLabel) return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }
+  if (o && o.nested && o.parentLabel) return { headline: o.parentLabel, subGoal: cur !== o.parentLabel ? cur : (o.commitLabel || '') }
+  const pendSoon = o && o.pendingLabel && o.pendingResumeInMs != null && o.pendingResumeInMs <= 120000
+  if (o && o.commitLabel) {
+    if (pendSoon && o.pendingId !== o.commitId) return { headline: o.pendingLabel, subGoal: cur !== o.pendingLabel ? cur : (o.commitLabel || '') }
+    return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }
+  }
+  if (o && o.pendingLabel) {
+    if (o.pendingResumeInMs != null && o.pendingResumeInMs > 120000) return { headline: cur, subGoal: 'Pending: ' + o.pendingLabel }
+    return { headline: o.pendingLabel, subGoal: 'Pending recovery' }
+  }
+  return { headline: cur, subGoal: '' }
+}
+const GOAL_URGENT_IDS = new Set(['fleeOrFight', 'escapeWater', 'sealShelter'])
+function goalDisplay () {
+  const pend = firstPendingCommit()
+  const d = goalDisplayDecision({ commitLabel: taskCommit && commitLabel(taskCommit.id), commitId: taskCommit && taskCommit.id,
+    nested: !!(taskCommit && taskCommit.nested), parentLabel: taskCommit && taskCommit.parentLabel,
+    urgent: !!(taskCommit && GOAL_URGENT_IDS.has(taskCommit.id)),
+    pendingLabel: pend && commitLabel(pend.id), pendingId: pend && pend.id,
+    pendingResumeInMs: pend ? Math.max(0, (pend.resumeAfter || 0) - Date.now()) : null, currentGoal })
+  if (globalThis.__goalHeadline !== d.headline) {
+    if (globalThis.__goalHeadline) log('[goal hysteresis] GOAL_HYSTERESIS_V2 headline', globalThis.__goalHeadline, '->', d.headline, 'commit=', taskCommit ? taskCommit.id : 'none', 'pending=', pend ? pend.id : 'none', 'sub=', d.subGoal || '-')
+    globalThis.__goalHeadline = d.headline; globalThis.__goalHeadlineAt = Date.now()
+  }
+  return d
+}
+// Queue-head hold: planQueue is re-scored every 1.5s from live state, so a
+// one-item score wobble (fragmentation, night tradeoff) used to flip the
+// next-up goal back and forth. Keep the incumbent head while it is still
+// in the queue, not cooling, and younger than the dwell; urgent survival
+// heads and a vanished/cooling incumbent switch immediately.
+function goalQueueHysteresisDecision (prevHeadId, queue, opts = {}) {
+  const q = queue || []
+  if (!prevHeadId || q.length < 2 || q[0].id === prevHeadId) return { ordered: q, held: false }
+  const urgent = new Set(['nightShelter', 'sleep', 'eat', 'returnBase', 'escapeWater', 'fleeOrFight', 'sealShelter'])
+  if (urgent.has(q[0].id)) return { ordered: q, held: false }
+  const idx = q.findIndex(t => t.id === prevHeadId)
+  if (idx < 0) return { ordered: q, held: false }
+  if ((opts.coolingIds || []).includes(prevHeadId)) return { ordered: q, held: false }
+  const ageMs = (opts.now || Date.now()) - (opts.headSince || 0)
+  if (opts.headSince && ageMs > 90000) return { ordered: q, held: false }
+  return { ordered: [q[idx], ...q.filter((_, i) => i !== idx)], held: true }
+}
 function displayGoalText () { return goalDisplay().headline }
 function commitGoalSuffix () { const d = goalDisplay(); return d.subGoal ? '｜小目標:' + d.subGoal : '' }
 
@@ -1362,6 +1420,39 @@ function foodGateLog (task, kind = 'mine') {
     'NO_THRESHOLD info for agent judgment, does not block mining')
   return r
 }
+// MINE_RESTOCK_V1 (danmaku arch 2026-12-16): hunger 2, zero carried cooked
+// food, chest cooked 7, overloaded pack, yet staircaseMine kept running and
+// the goal thrashed mining<->shelter. foodGateLog only logged (NO_THRESHOLD)
+// and nightRoutine dispatched mining without pricing satiety or the chest
+// restock path. Continuous tradeoff, not a gate: satiety urgency x restock
+// feasibility (chest distance/cooling, carried cooked, raw to cook) x pack
+// excess vs mining value discounted by urgency and empty hands. No feasible
+// restock path -> mining continues; the agent still judges via scores in log.
+function mineRestockDecision (i = {}) {
+  const urgency = Math.max(0, i.urgency ?? 0)
+  const urgencyNorm = Math.min(1, urgency / 12)
+  const chestDist = i.chestDist ?? 32
+  let path = 0; let pathKind = 'none'
+  if ((i.carryCooked || 0) > 0) { path = 0.95; pathKind = 'eat-carried' }
+  if ((i.chestCooked || 0) > 0) {
+    const chestPath = Math.exp(-Math.max(0, chestDist) / 120) * (i.chestCooling ? 0.2 : 1)
+    if (chestPath > path) { path = chestPath; pathKind = 'chest-restock' }
+  }
+  if (path === 0 && (i.carryRaw || 0) > 0) { path = 0.75; pathKind = 'cook-raw' }
+  const excessBoost = 1 + Math.min(0.3, Math.max(0, i.storageExcess || 0) / 400)
+  const restockScore = urgencyNorm * path * excessBoost + ((i.carryCooked || 0) === 0 && (i.chestCooked || 0) > 0 ? 0.15 * urgencyNorm * path : 0)
+  const mineScore = 0.65 * Math.exp(-urgency / 7) * ((i.carryCooked || 0) > 0 ? 1 : 0.55)
+  return { action: path > 0 && restockScore > mineScore ? 'restock' : 'mine', pathKind, restockScore: +restockScore.toFixed(3), mineScore: +mineScore.toFixed(3), urgency }
+}
+function mineRestockDecisionNow () {
+  const r = foodReserve()
+  let chestDist = 32
+  try { if (memory.chest && bot.entity) chestDist = bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) } catch {}
+  let chestCooling = false
+  try { chestCooling = taskCooling('chestStore') } catch {}
+  return { ...mineRestockDecision({ urgency: r.satietyUrgency, carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, storageExcess: storageExcess(), chestDist, chestCooling }), carryCooked: r.carryCooked, chestCooked: r.chestCooked, chestDist: Math.round(chestDist) }
+}
+const MINE_RESTOCK_TASKS = new Set(['staircaseMine', 'mineIron', 'mineCoal', 'mineStone'])
 function storageExcess () { // 身上多餘物資量:超過保留量就該存箱,死亡不全失;ORGANIZE_V2含重複裝備/工作站/種子/羊毛/生食/貴重
   let excess = Math.max(0, count('cobblestone') - 32) + Math.max(0, count('dirt') - 16) +
     Math.max(0, countAny(LOGS) - 12) + Math.max(0, countAny(PLANKS) - 24) +
@@ -1658,7 +1749,14 @@ function planQueue () { // FOOD_CORE_V1 planQueue
   } catch { return taskQueue }
 }
 function refreshQueue (reason) {
+  const _prevHead = taskQueue[0] && taskQueue[0].id // GOAL_HYSTERESIS_V2 incumbent next-up
   taskQueue = applyDbDecisionBias(planQueue()) // DB_DECISION_WIRING_V1
+  if (!taskCommit && _prevHead) {
+    const _cooling = taskQueue.filter(t => { try { return taskCooling(t.id) } catch { return false } }).map(t => t.id)
+    const _hold = goalQueueHysteresisDecision(_prevHead, taskQueue, { now: Date.now(), headSince: globalThis.__queueHeadSince || 0, coolingIds: _cooling })
+    if (_hold.held) { if (globalThis.__queueHoldLog !== _prevHead + '>' + taskQueue[0].id) { globalThis.__queueHoldLog = _prevHead + '>' + taskQueue[0].id; log('[goal hysteresis] GOAL_HYSTERESIS_V2 queue head held', _prevHead, 'over', taskQueue[0].id, '(switching cost, incumbent still viable)') } taskQueue = _hold.ordered }
+  }
+  if ((taskQueue[0] && taskQueue[0].id) !== _prevHead) globalThis.__queueHeadSince = Date.now()
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
@@ -2259,12 +2357,27 @@ async function runSkillInner (name, fn, verify) {
       }
     } catch {}
   }
+  if (MINE_RESTOCK_TASKS.has(name)) { // MINE_RESTOCK_V1: mining yields to a feasible restock/eat path when satiety pricing wins; pending kept 30s so the goal does not thrash back
+    try {
+      const _mr = mineRestockDecisionNow()
+      if (_mr.action === 'restock') { earlyPolicyDefer(name); log('[mine restock defer] MINE_RESTOCK_V1 resumeIn30s', name, 'urgency=', _mr.urgency, 'carryCooked=', _mr.carryCooked, 'chestCooked=', _mr.chestCooked, 'chestDist=', _mr.chestDist, 'path=', _mr.pathKind, 'restockScore=', _mr.restockScore, 'mineScore=', _mr.mineScore, 'shelter/restock/eat first, mining resumes after'); globalThis.__policyCancel = true; return false }
+    } catch {}
+  }
+  // GOAL_HYSTERESIS_V2: autopilot direct dispatch used to bypass cooling
+  // (only Mindcraft dispatch checked it), re-dispatching a just-deferred
+  // task every few seconds and flipping the headline each time. Defer
+  // without creating a commit; pending resumes when due.
+  if (dispatchCoolingDecision(name, taskCooling(name)) === 'defer') {
+    if (Date.now() - (globalThis.__goalCoolLogAt || 0) > 30000) { globalThis.__goalCoolLogAt = Date.now(); log('[goal hysteresis] GOAL_HYSTERESIS_V2 dispatch deferred, task cooling:', name, 'headline unchanged, pending resumes after cooldown') }
+    globalThis.__policyCancel = true; await sleep(300); return false
+  }
   citeKnowledge(name) // KB_RETRIEVAL_V1 技能開始引用相關攻略
   const t0 = Date.now()
   const gen = taskGeneration
   // TASK_COMMIT_V1:小目標承諾開始,最小執行時間內planner/佇列刷新不得覆蓋
   const _prevCommit = pendingCommits().find(x => x.id === name) || null
-  taskCommit = { id: name, label: (_prevCommit && _prevCommit.label) || commitLabel(name), startedAt: t0, minUntil: t0 + (COMMIT_MIN_MS[name] || 15000), attempt: (_prevCommit ? (_prevCommit.attempt || 1) : 1), beforeCounts: commitCounts(), progressText: (_prevCommit && _prevCommit.progressText) || 'start' }
+  const _outerCommit = (taskCommit && taskCommit.id !== name) ? taskCommit : null // GOAL_HYSTERESIS_V2 nested sub-skill keeps outer headline
+  taskCommit = { id: name, label: commitLabel(name), nested: !!_outerCommit, parentId: _outerCommit ? _outerCommit.id : null, parentLabel: _outerCommit ? commitLabel(_outerCommit.id) : null, startedAt: t0, minUntil: t0 + (COMMIT_MIN_MS[name] || 15000), attempt: (_prevCommit ? (_prevCommit.attempt || 1) : 1), beforeCounts: commitCounts(), progressText: (_prevCommit && _prevCommit.progressText) || 'start' }
   if (_prevCommit && _prevCommit.pending) { memory.taskFlow = memory.taskFlow || { unfinishedSwitches: 0, interrupts: 0, resumes: 0, falseSuccessBlocked: 0, failureClasses: {} }; memory.taskFlow.resumes = (memory.taskFlow.resumes || 0) + 1; log('[task flow] checkpoint recovery', name, '#' + taskCommit.attempt + ' times', 'Keep progress:', taskCommit.progressText) }
   log('[subgoal commitment] Start', name, taskCommit.label, '#' + taskCommit.attempt + '/' + COMMIT_MAX_ATTEMPTS + ' times', 'Minimal execution', Math.round((COMMIT_MIN_MS[name] || 15000) / 1000) + 's')
   { const _pf = preflightTask(name); taskCommit.preflight = _pf; if (!_pf.ok) log('[task flow] preflight missing prerequisite', name, _pf.missing.join(','), 'skill fills prerequisites/policy-cancelled, not running blind') }
@@ -2327,7 +2440,7 @@ async function runSkillInner (name, fn, verify) {
   if (verified) recordActionInfo(name, _delta.text, _delta.gained) // ACTION_INFO_CACHE_V1: completed action upserts its domain effect
   saveMemory()
   const breaker = breakerState() // audit1825:breaker未定義致成功/失敗記帳拋錯,跳過承諾清除,舊pending反覆插隊中斷新任務
-  if (!verified && globalThis.__policyCancel) { log('[policy cancelled]', name, 'proactively cancelled by dusk/night policy, not counted as failure, no circuit break'); globalThis.__policyCancel = false }
+  if (!verified && globalThis.__policyCancel) { globalThis.__policyDeferUntil = { ...(globalThis.__policyDeferUntil || {}), [name]: Date.now() + 30000 }; log('[policy cancelled]', name, 'proactively cancelled by dusk/night policy, not counted as failure, no circuit break'); globalThis.__policyCancel = false }
   else if (verified) { delete taskFailures[name]; delete breaker[name] } else {
     taskFailures[name] = (taskFailures[name] || 0) + 1
     const count = taskFailures[name]
@@ -8644,7 +8757,7 @@ function nightTradeoffDecision (s = {}) {
   const utilities = {
     continue: +(progressGain - pContinue * netDeathLoss - injuryCost + (s.enclosed ? 0 : switchingCost) + (s.previousChoice === 'continue' ? inertia : 0)).toFixed(2),
     shelter: +(shelterGain - pShelter * netDeathLoss - shelterSetupCost + (s.enclosed ? switchingCost : 0) + (s.previousChoice === 'shelter' ? inertia : 0)).toFixed(2),
-    sleep: s.bedReachable ? +(sleepGain - pSleep * netDeathLoss - sleepTravel * 1.5).toFixed(2) : -999
+    sleep: s.bedReachable ? +(sleepGain - pSleep * netDeathLoss - sleepTravel * 1.5 + (s.previousChoice === 'sleep' ? inertia : 0)).toFixed(2) : -999 // GOAL_HYSTERESIS_V2 sleep had no inertia, flipping sleep<->shelter
   }
   const choice = Object.entries(utilities).sort((a, b) => b[1] - a[1])[0][0]
   const sorted = Object.values(utilities).sort((a, b) => b - a)
@@ -8973,7 +9086,7 @@ async function nightRoutine () {
     if (memory.farm && nc.baseDist <= 24 && !taskCooling('farmCycle')) return await runSkill('farmCycle', () => farmCycle(), () => true)
     if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
-    if (needsStorage() && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
+    if ((needsStorage() || mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // MINE_RESTOCK_V1
     if (inv().some(i => i.name.endsWith('_pickaxe')) && !taskCooling('staircaseMine')) return await runSkill('staircaseMine', () => staircaseMine(), () => count('raw_iron') + count('iron_ingot') > 0)
     await shelterForNight({ explicit: true }); return true
   }
@@ -8983,7 +9096,7 @@ async function nightRoutine () {
     if (memory.farm && nc.baseDist <= 24 && !taskCooling('farmCycle')) return await runSkill('farmCycle', () => farmCycle(), () => true)
     if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
-    if (needsStorage() && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
+    if ((needsStorage() || mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // MINE_RESTOCK_V1
     if (!ironGearDone() && ['stone_pickaxe','iron_pickaxe','diamond_pickaxe'].some(n => has(n))) return await runSkill('mineIron', () => mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', count('raw_iron') + 6), () => count('raw_iron') + count('iron_ingot') > 0) // audit1855d:舊呼叫未定義mineIron()夜間連續熔斷18次;無鎬不排挖鐵
     if (isEnclosedNow() && nightTradeoff().choice !== 'continue') { await shelterForNight(); return true } // NIGHT_TRADEOFF_V1:agent選擇庇護才留在封閉處工作
     if (taskCooling('collectFood')) { await shelterForNight(); return true } // AUDIT0925
@@ -8994,7 +9107,7 @@ async function nightRoutine () {
     if (memory.farm && nc.baseDist <= 24 && !taskCooling('farmCycle')) return await runSkill('farmCycle', () => farmCycle(), () => true)
     if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
-    if (needsStorage() && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true)
+    if ((needsStorage() || mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // MINE_RESTOCK_V1
     if (taskCooling('staircaseMine')) { await shelterForNight(); return true } // AUDIT0925 cooling: shelter instead of re-dispatch churn
     return await runSkill('staircaseMine', () => staircaseMine(), () => count('raw_iron') + count('iron_ingot') > 0) // BOLD tier2夜間階梯挖礦,不整理乾等
   }
