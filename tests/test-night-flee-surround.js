@@ -10,6 +10,7 @@ function extract (name) {
 const surroundScore = extract('surroundScore')
 const MOB_STATS = { zombie: { hp: 20, dmg: 3, interval: 1 }, skeleton: { hp: 20, dmg: 3, interval: 1.6 }, creeper: { hp: 20, dmg: 20, interval: 1.5 }, enderman: { hp: 40, dmg: 7, interval: 1 } }
 const combatWinChance = eval('(' + bot.match(/function combatWinChance \(s, h\) \{[\s\S]*?\n\}/)[0].replace('function combatWinChance', 'function') + ')')
+const threatScoreDecision = extract('threatScoreDecision')
 const combatDecision = extract('combatDecision')
 const nightTradeoffDecision = extract('nightTradeoffDecision')
 

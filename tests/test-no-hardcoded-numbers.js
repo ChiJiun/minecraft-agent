@@ -56,3 +56,38 @@ assert(!bot.includes('8 - countAny(COOKED_FOODS)'), 'no chest want top-up quota'
 assert(!bot.includes('fieldReady = true'), 'no fake night tier');
 assert(bot.includes('capabilityScore'), 'night capability continuous score');
 console.log('test-no-hardcoded-numbers PASS');
+
+// batch3: mainline argmax, no local mining dispatch, priced sessions,
+// continuous threat + expected-utility combat
+assert(bot.includes('function mainlineArgmaxDecision'), 'mainline argmax table');
+assert(bot.includes('displayOnly: true'), 'stage is display label only');
+assert(!bot.includes("push('mineIron'") && !bot.includes("push('staircaseMine'") && !bot.includes("push('mineCoal'"), 'planQueue does not dispatch mining');
+assert(!bot.includes("count('raw_iron') + 6") && !bot.includes('ironB0 + 6'), 'no mineIron count+6 target');
+assert(!/mineIron: n => \{[^}]*n \|\| 6/.test(bot), 'no mineIron n||6 default target');
+assert(bot.includes('function miningInfoBriefLine'), 'mining facts in brief for planner');
+assert(bot.includes('Local code does not queue mining by itself'), 'brief states planner queues mining');
+assert(!bot.includes('const COMMIT_MIN_MS'), 'no fixed COMMIT_MIN table');
+assert(bot.includes('function sessionCommitDecision'), 'session priced by marginal value');
+assert(bot.includes('function threatScoreDecision'), 'continuous threat score');
+assert(bot.includes('expected utility argmax'), 'combat expected utility');
+assert(!bot.includes('if (s.hp <= 4) return'), 'no combat hp hard gate');
+assert(!bot.includes('wc.chance < 0.4'), 'no win-chance hard gate');
+function extractFn (name) { const mm = bot.match(new RegExp('function ' + name + ' \\([\\s\\S]*?\\n\\}')); assert.ok(mm, name); return eval('(' + mm[0].replace('function ' + name, 'function') + ')') }
+const mainlineArgmaxDecision = extractFn('mainlineArgmaxDecision');
+const ml1 = mainlineArgmaxDecision({ hasStonePick: true, baseReady: true, foodAcquireScore: 2, ironMissing: 3, diamondPick: false });
+assert.strictEqual(ml1.stage, 'iron', 'iron gap argmax when food value low');
+const ml2 = mainlineArgmaxDecision({ hasStonePick: true, baseReady: true, foodAcquireScore: 20, ironMissing: 3, diamondPick: false });
+assert.strictEqual(ml2.stage, 'food', 'food gap argmax when marginal value high (no ladder)');
+const ml3 = mainlineArgmaxDecision({ hasStonePick: true, baseReady: false, foodAcquireScore: 9, ironMissing: 0, diamondPick: true, incumbentStage: 'base' });
+assert.strictEqual(ml3.stage, 'base', 'switching cost keeps incumbent near-tie');
+const sessionCommitDecision = extractFn('sessionCommitDecision');
+assert.ok(sessionCommitDecision('collectFood', { marginalValue: 12 }).commitSecs > sessionCommitDecision('collectFood', { marginalValue: 1 }).commitSecs, 'session grows with marginal value');
+assert.ok(sessionCommitDecision('collectFood', { marginalValue: 12, danger: 1 }).commitSecs < sessionCommitDecision('collectFood', { marginalValue: 12 }).commitSecs, 'session shrinks with danger');
+const MOB_STATS2 = { zombie: { hp: 20, dmg: 3, interval: 1 }, skeleton: { hp: 20, dmg: 3, interval: 1.6 } };
+const threatScoreDecision = eval('(function (MOB_STATS) { return (' + bot.match(/function threatScoreDecision \(s = \{\}, h = \{\}\) \{[\s\S]*?\n\}/)[0].replace('function threatScoreDecision', 'function') + ') })')(MOB_STATS2);
+const tNear = threatScoreDecision({ hp: 20, food: 20, armor: 0 }, { name: 'zombie', d: 3 });
+const tFar = threatScoreDecision({ hp: 20, food: 20, armor: 0 }, { name: 'zombie', d: 14 });
+const tNoLos = threatScoreDecision({ hp: 20, food: 20, armor: 0 }, { name: 'zombie', d: 3, los: false });
+const tArmored = threatScoreDecision({ hp: 20, food: 20, armor: 4, shield: true }, { name: 'zombie', d: 3 });
+assert.ok(tNear.score > tFar.score && tNoLos.score < tNear.score && tArmored.score < tNear.score, 'threat continuous in distance/LOS/defence');
+console.log('test-no-hardcoded-numbers batch3 PASS');

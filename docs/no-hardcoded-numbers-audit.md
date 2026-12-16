@@ -104,12 +104,31 @@ NIGHT_OPPORTUNITY_INFO_V1 (iron>=6 night return).
 - Safety reflex triggers with mechanism basis (drowning oxygen budget,
   creeper fuse distance, fire/lava escape, fall-damage prediction).
 
+Third batch (mainline/mining/combat): main-line binary ladder ->
+`mainlineArgmaxDecision` single argmax table (per-item gap value +
+switching-cost incumbent bonus; stage is display label only, boldDecision
+no longer emits a nextTask dispatch). Mining guidance removed as local
+dispatch: planQueue no longer pushes mineIron/staircaseMine/mineCoal,
+nightRoutine/nightWork/mainLoop fallback no longer run mining or set
+count+6 / n||6 targets; iron/coal stock, marginal value, pick durability,
+night opportunity and the main-line gap table go to the planner brief
+(`miningInfoBriefLine`) and the planner queues mining with its own n
+(session effort priced by marginal value when n is absent, cap is C).
+Absolute score cutpoints in planQueue -> same-table relative ranking.
+Fixed sessions: COMMIT_MIN table -> `sessionCommitDecision` (marginal
+value x danger), collectFood deadline and explore distance priced by
+food/hp facts. Combat hard gates (hp<=4, winChance<0.4, surround>=1.15,
+approach utility cutpoint) -> `threatScoreDecision` continuous threat
+(distance/approach/damage/LOS/height/defence/vulnerability) plus
+expected-utility argmax over fight/approach/watch/flee/barrier/digIn/
+fleeEat. Safety reflexes (water, seal, flee execution) unchanged.
+
 ## Still to fix (next batches, in priority order)
 
-1. Main-line binary ladder (planQueue/mainLoop if-else stages, ironGearDone 01) -> single argmax table with per-item gap value and switching cost; stage as display label only. Absolute score cutpoints -> same-table relative comparison. Fixed session lengths (collectFood deadline, explore distance caps, COMMIT_MIN per task) -> marginal-return session pricing.
-2. Reflex/mode trigger distances that ignore line-of-sight, weapon,
-   armor and terrain (survival modes, offhand hysteresis) → continuous
-   threat score (distance x approach x damage x own defence).
+1. Remaining absolute cutpoints outside planQueue (food-core/storage/
+   bed-home score comparisons in mainLoop, envTaskScore consumers) ->
+   same-table relative comparison; reflex trigger distances in survival
+   modes/offhand hysteresis -> reuse threatScoreDecision.
 2. KB/docs worked examples that read as general rules (fixed keep
    amounts, stage reference counts, tier lists in strategy guides) →
    label as situation examples or extract the continuous principle;
