@@ -1447,10 +1447,52 @@ function mineRestockDecision (i = {}) {
 function mineRestockDecisionNow () {
   const r = foodReserve()
   let chestDist = 32
-  try { if (memory.chest && bot.entity) chestDist = bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) } catch {}
+  try { const _kc = knownCookedChestNow(); if (_kc) chestDist = _kc.dist; else if (memory.chest && bot.entity) chestDist = bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) } catch {} // HOME_FOOD_RETURN_V1 price the chest that actually holds cooked food
   let chestCooling = false
   try { chestCooling = taskCooling('chestStore') } catch {}
   return { ...mineRestockDecision({ urgency: r.satietyUrgency, carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, storageExcess: storageExcess(), chestDist, chestCooling }), carryCooked: r.carryCooked, chestCooked: r.chestCooked, chestDist: Math.round(chestDist) }
+}
+// HOME_FOOD_RETURN_V1 (2026-12-16 user: go home for food before starving):
+// hunger 1, zero carried food, cooked beef x4 in the known chest 113 blocks
+// away underground -- yet chestStore chopped trees/explored underground.
+// Root causes: chestFeasible() only counted a chest within 64 blocks (or
+// wood to craft one), so it gatherLogs() first; findBaseChest() only
+// travelled when switching to a *different* chest, and the memory.chest
+// branch fell through at >=64 blocks to crafting a new chest. A known
+// cooked-food chest is a home to return to at any sane distance: continuous
+// return-vs-stay score (urgency x food value x travel decay vs night/hostile
+// stay value), no hard hunger/distance gate.
+function homeFoodReturnDecision (i = {}) {
+  const urgency = Math.max(0, i.urgency ?? 0)
+  const need = Math.min(1, urgency / 12)
+  const carry = i.carryCooked || 0
+  const chestCooked = i.chestCooked || 0
+  const dist = i.chestDist ?? 999
+  if (chestCooked <= 0 || carry >= 4) return { action: 'none', returnScore: 0, stayScore: 0, urgency }
+  const travel = Math.exp(-Math.max(0, dist) / 160)
+  const foodValue = Math.min(1, chestCooked / 4)
+  const returnScore = need * (0.35 + 0.65 * travel) * foodValue * (1 - carry / 8) + (carry === 0 ? 0.18 * need : 0)
+  const hostile = i.hostileDist ?? 999
+  const stayScore = 0.32 * (i.mustShelter ? 1 : 0.25) + (hostile < 24 ? 0.35 * (1 - hostile / 24) : 0) + ((i.hp ?? 20) <= 6 ? 0.15 : 0)
+  return { action: returnScore > stayScore ? 'return' : 'defer', returnScore: +returnScore.toFixed(3), stayScore: +stayScore.toFixed(3), urgency }
+}
+function knownCookedChestNow () {
+  try {
+    const r = foodReserve()
+    let mustShelter = false; try { mustShelter = !!nightRisk().mustShelter } catch {}
+    let hostileDist = 999; try { const h = nearestHostile(32); if (h) hostileDist = bot.entity.position.distanceTo(h.position) } catch {}
+    let best = null
+    for (const c of chestEntriesMerged()) {
+      if (!c.contents) continue
+      const cooked = COOKED_FOODS.reduce((a, n) => a + (c.contents[n] || 0), 0)
+      if (cooked <= 0) continue
+      const dist = bot.entity.position.distanceTo(new Vec3(c.x, c.y, c.z))
+      const dec = homeFoodReturnDecision({ urgency: r.satietyUrgency, carryCooked: r.carryCooked, chestCooked: cooked, chestDist: dist, mustShelter, hp: bot.health, hostileDist })
+      const cand = { x: c.x, y: c.y, z: c.z, cooked, dist: Math.round(dist), ...dec }
+      if (!best || cand.returnScore > best.returnScore || (cand.returnScore === best.returnScore && cand.dist < best.dist)) best = cand
+    }
+    return best
+  } catch { return null }
 }
 const MINE_RESTOCK_TASKS = new Set(['staircaseMine', 'mineIron', 'mineCoal', 'mineStone'])
 function storageExcess () { // 身上多餘物資量:超過保留量就該存箱,死亡不全失;ORGANIZE_V2含重複裝備/工作站/種子/羊毛/生食/貴重
@@ -1563,6 +1605,7 @@ function reserveStock () {
 function chestFeasible () {
   try {
     if (has('chest') || countAny(PLANKS) >= 8 || countAny(LOGS) >= 2) return true
+    const _hf = knownCookedChestNow(); if (_hf && _hf.action === 'return') return true // HOME_FOOD_RETURN_V1 known cooked-food chest is reachable home, do not chop trees first
     if (memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 64) return true
     return findBlocks(['chest', 'trapped_chest'], 16, 4).length > 0
   } catch { return true }
@@ -2299,11 +2342,20 @@ function verticalMoveDecision (i = {}) {
 // easier to return through), and turning away from a hostile. Returns the
 // best feasible direction or null when every direction is vetoed.
 function stairDirDecision (dirs = [], i = {}) {
+  // STAIR_STRAIGHT_V1 (danmaku arch 2026-12-16): re-scoring every step let
+  // already-dug side/reverse cells win because air digs in 0ms, so the
+  // staircase kept turning back instead of one straight walkable stair.
+  // Continuous fix: heading inertia grows with the current straight run,
+  // turning/reversing costs grow with it, and already-open cells are
+  // penalised (no new stair there); fluid/guard vetoes can still turn it.
+  const run = Math.max(0, i.run ?? 0)
   const scored = dirs.map(d => {
     const r = []
     let s = 10 - Math.min(8, (d.digMs ?? 3000) / 2500)
-    if (i.pref && d.dx === i.pref[0] && d.dz === i.pref[1]) { s += 1.8; r.push('keep heading, return path stays straight') }
-    if (i.pref && d.dx === -i.pref[0] && d.dz === -i.pref[1]) { s -= 2.4; r.push('reverse undoes progress') }
+    if (d.openCells) { s -= d.openCells * 1.6; r.push('already dug, no new stair') }
+    if (i.pref && d.dx === i.pref[0] && d.dz === i.pref[1]) { s += 3.5 + Math.min(4, run * 0.35); r.push('keep heading, return path stays straight') }
+    else if (i.pref && d.dx === -i.pref[0] && d.dz === -i.pref[1]) { s -= 4 + Math.min(6, run * 0.5); r.push('reverse undoes progress') }
+    else if (i.pref) { s -= 2.5 + Math.min(3, run * 0.25); r.push('turn breaks straight stair') }
     if (i.hostileVec) { const dot = d.dx * i.hostileVec[0] + d.dz * i.hostileVec[1]; s -= dot * 1.6; if (dot < 0) r.push('away from hostile') }
     if (d.oreAhead) { s += 1.2; r.push('ore visible ahead') }
     return { dx: d.dx, dz: d.dz, score: Math.round(s * 100) / 100, reasons: r, veto: d.fluid ? 'fluid adjacent' : (d.guarded ? 'guarded: ' + d.guarded : null) }
@@ -4197,6 +4249,7 @@ const _circleSamples=[]; let _circleCooldown=0
 setInterval(()=>{
   if(!started||!bot.entity||bot.health<=0||Date.now()<_circleCooldown) return
   const skip=['nightShelter','sealShelter','craftChain','organizeInventory','scanSurroundings','escapeWater','sleep','eat','starterBase','staircaseMine','mineStone','mineIron','mineCoal','cookFood','smeltIron']
+  if(globalThis.__homeFoodReturn){_circleSamples.length=0;return} // HOME_FOOD_RETURN_V1 long dig-out/travel home is progress, not circling
   if(!currentSkill||skip.includes(currentSkill)||['unstuck','escapeEnclosed'].includes(currentSkill)||globalThis.__inUnstuck||globalThis.__inEscape||digInBusy||globalThis.__inCombatReflex||globalThis.__inWaterReflex){_circleSamples.length=0;return}
   const p=bot.entity.position; _circleSamples.push({t:Date.now(),x:p.x,y:p.y,z:p.z,yaw:bot.entity.yaw,skill:currentSkill})
   while(_circleSamples.length&&Date.now()-_circleSamples[0].t>20000)_circleSamples.shift()
@@ -6005,6 +6058,26 @@ async function craftLocalChest () {
   return has('chest')
 }
 async function findBaseChest () {
+  // HOME_FOOD_RETURN_V1: starving with cooked food in a known chest -> go
+  // home and get it, even if it is the memory.chest and >64 blocks away.
+  try {
+    const _hf = knownCookedChestNow()
+    if (_hf && _hf.action === 'return') {
+      const pos = new Vec3(_hf.x, _hf.y, _hf.z)
+      log('[home food return] HOME_FOOD_RETURN_V1 hunger=', bot.food, 'carryCooked=0 chestCooked=', _hf.cooked, 'chest=', _hf.x + ',' + _hf.y + ',' + _hf.z, 'dist=', _hf.dist, 'returnScore=', _hf.returnScore, 'stayScore=', _hf.stayScore, posStr())
+      setGoal('Return home to chest for cooked food')
+      globalThis.__homeFoodReturn = true
+      try {
+        if (!inv().some(i => i.name.endsWith('_pickaxe')) && countAny(['cobblestone', 'cobbled_deepslate']) >= 3 && (has('crafting_table') || Math.max(...PLANKS.map(n => count(n))) >= 4)) { log('[home food return] no pickaxe, craft basics before digging out'); try { await ensureBasics() } catch {} }
+        if (bot.entity.position.distanceTo(pos) > 4 && (isEnclosedNow() || (hasRoofAbove() && bot.entity.position.y <= 68))) { const _surf = await ensureSurfaceAccess('home food return'); log('[home food return] surface escape', _surf, posStr()) }
+        if (bot.entity.position.distanceTo(pos) > 4) await gotoNear(pos, 2, Math.min(240000, Math.max(60000, _hf.dist * 900)))
+      } finally { globalThis.__homeFoodReturn = false }
+      const b = bot.blockAt(pos)
+      if (b && ['chest', 'trapped_chest', 'barrel'].includes(b.name) && bot.entity.position.distanceTo(pos) <= 5) { memory.chest = { x: _hf.x, y: _hf.y, z: _hf.z }; saveMemory(); log('[home food return] arrived at food chest', posStr()); return b }
+      log('[home food return] not at food chest yet, dist=', Math.round(bot.entity.position.distanceTo(pos)), posStr())
+      return null
+    }
+  } catch (e) { globalThis.__homeFoodReturn = false; log('[home food return] failed', e.message) }
   // CHEST_MEMORY_RETRIEVE_V1:先依已知內容選箱——缺的熟食/煤/火把/工具在哪個箱就去哪個,不只去最近認領箱空轉
   try {
     const needs = {}
@@ -6265,6 +6338,7 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
     if (__cleanupTaken > 0) { const tossed = await discardJunk({ skipChest: true }); log('[chest cleanup] ORGANIZE_V2 junk taken from full chest', __cleanupTaken, 'discarded', tossed) }
     if (__withdrewGear) { try { await equipBestArmor(); await organizeHotbar() } catch {} }
   } catch (e) { __chestFail = { key: __chestKey, at: Date.now() }; log('[chest access failed]', e.message, 'AUDIT0225 defer same chest 90s') }
+  if (bot.food < 18 && countAny(COOKED_FOODS) > 0) { try { await eatIfNeeded(); log('[home food return] ate after restock, hunger=', bot.food) } catch {} } // HOME_FOOD_RETURN_V1 do not wait for the queue to eat
   const r = foodReserve()
   log('[food chest storage]', 'Cooked food on hand', reserve0.carryCooked, '->', r.carryCooked, '/', FOOD_TARGET.carry, 'Chest cooked food', reserve0.chestCooked, '->', r.chestCooked, '/', FOOD_TARGET.chest, 'Surplus supplies', excess0, '->', storageExcess(), 'acted=', acted, 'checked=', checked)
   return acted || (checked && excess0 === 0 && reserve0.deficitCarry === 0)
@@ -9651,6 +9725,7 @@ async function staircaseMine () {
   await scanAndMineOre()
   if (count('raw_iron') + count('iron_ingot') >= 6) return true
   let dir = { x: 1, z: 0 }
+  let stairRun = 0 // STAIR_STRAIGHT_V1 straight-run length feeding heading inertia
   let guard = 0
   while (bot.entity.position.y > 38 && guard++ < 80 && Date.now() < stairDeadline) { // NO_THRESHOLD
     if (nearestHostile(12)) { log('[mine tunnel abort] Hostile approaching, flee/fight first', posStr()); await fleeOrFight(); break }
@@ -9663,11 +9738,13 @@ async function staircaseMine () {
         const cells = [p.offset(dx, 1, dz), p.offset(dx, 0, dz), p.offset(dx, -1, dz)]
         const digMs = cells.reduce((a, c) => { const b = bot.blockAt(c); if (!b || b.boundingBox !== 'block') return a; try { return a + bot.digTime(b) } catch { return a + 3000 } }, 0)
         const oreAhead = cells.some(c => /_ore$/.test(bot.blockAt(c)?.name || ''))
-        return { dx, dz, digMs, oreAhead, fluid: !!stairDirFluid(p, dx, dz), guarded: miningGuard(p.offset(dx, 0, dz)) }
+        const openCells = cells.filter(c => { const b = bot.blockAt(c); return !b || b.boundingBox !== 'block' }).length
+        return { dx, dz, digMs, oreAhead, openCells, fluid: !!stairDirFluid(p, dx, dz), guarded: miningGuard(p.offset(dx, 0, dz)) }
       })
-      const _dec = stairDirDecision(_dirs, { pref: [dir.x, dir.z] })
+      const _dec = stairDirDecision(_dirs, { pref: [dir.x, dir.z], run: stairRun })
       if (!_dec.choice) { log('[mine tunnel] every staircase direction vetoed (fluid/guard), stop descending', posStr()); break }
       if (_dec.choice[0] !== dir.x || _dec.choice[1] !== dir.z) log('[vertical choice] staircase mine turns', dir.x, dir.z, '->', _dec.choice[0], _dec.choice[1], 'ranked=', _dec.ranked.map(x => x.dx + ',' + x.dz + ':' + (x.veto ? 'veto' : x.score)).join(' '), posStr())
+      stairRun = (_dec.choice[0] === dir.x && _dec.choice[1] === dir.z) ? stairRun + 1 : 0
       dir = { x: _dec.choice[0], z: _dec.choice[1] } }
     const guardReason = miningGuard(p.offset(dir.x, 0, dir.z))
     if (guardReason) { log('[skill-digging safety] Stop digging', guardReason, posStr()); break }

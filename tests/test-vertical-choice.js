@@ -87,7 +87,7 @@ assert.ok(down({ belowDrop: 8, belowFluid: 'water' }).ranked.find(x => x.method 
 assert(src.includes('runVerticalUp(6, { abortAtDusk: true'))
 assert(src.includes("log('[manual unstuck] VERTICAL_CHOICE_V1 ranked vertical escape'"))
 assert(src.includes('verticalChoiceNow(Math.round((goal.y ?? p.y) - p.y)'))
-assert(src.includes('stairDirDecision(_dirs, { pref: [dir.x, dir.z] })'))
+assert(src.includes('stairDirDecision(_dirs, { pref: [dir.x, dir.z], run: stairRun })'))
 assert(src.includes('async function digShaftUp'))
 assert(src.includes("log('[vertical choice] dy='"))
 
