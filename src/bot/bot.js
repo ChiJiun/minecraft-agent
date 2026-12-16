@@ -131,7 +131,13 @@ function huntCooling (prefer = null) { const e = (globalThis.__huntNoAnimalMap |
 function pushPendingCommit (c) { const q = pendingCommits().filter(x => x.id !== c.id); q.push(c); memory.taskCommitQueue = q.slice(-4); memory.taskCommit = q[0] || null }
 function clearPendingCommit (id) { memory.taskCommitQueue = pendingCommits().filter(x => x.id !== id); memory.taskCommit = memory.taskCommitQueue[0] || null }
 function taskCommitState () { const pend = firstPendingCommit(); const cur = taskCommit ? { ...taskCommit, elapsedSecs: Math.round((Date.now() - taskCommit.startedAt) / 1000), minRemainSecs: Math.max(0, Math.round((taskCommit.minUntil - Date.now()) / 1000)), subtask: currentGoal } : null; return { current: cur, pendingResume: pend, pendingQueue: pendingCommits(), maxAttempts: COMMIT_MAX_ATTEMPTS } }
-function commitGoalSuffix () { const c = taskCommit || firstPendingCommit(); if (!c) return ''; const el = taskCommit ? Math.round((Date.now() - taskCommit.startedAt) / 1000) + 's' : 'Pending recovery'; return '|small goal:' + c.label + ' ' + el + ' No.' + (c.attempt || 1) + '/' + COMMIT_MAX_ATTEMPTS + 'times ' + (c.progressText || '') }
+// GOAL_DISPLAY_HYSTERESIS_V1: committed subgoal is the stable Current headline;
+// fast-changing setGoal() calls during it are only the Sub-goal step, so viewers
+// do not see the goal itself thrash between e.g. ascending and mining.
+function goalDisplayDecision (o) { const cur = (o && o.currentGoal) || 'Exploring'; if (o && o.commitLabel) return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }; if (o && o.pendingLabel) return { headline: o.pendingLabel, subGoal: 'Pending recovery' }; return { headline: cur, subGoal: '' } }
+function goalDisplay () { const pend = firstPendingCommit(); return goalDisplayDecision({ commitLabel: taskCommit && taskCommit.label, pendingLabel: pend && pend.label, currentGoal }) }
+function displayGoalText () { return goalDisplay().headline }
+function commitGoalSuffix () { const d = goalDisplay(); return d.subGoal ? '｜小目標:' + d.subGoal : '' }
 
 // ===== SOURCE_PORT_V1 成熟agent源碼模式移植（無外部LLM API）=====
 // Voyager有限重試+獨立增量驗證 / Mindcraft單一執行槽+反射checkpoint /
@@ -1969,6 +1975,176 @@ function stairHeadroomCells (inp) {
   }
   return cells
 }
+// STAIR_RETURN_V1 (2026-12-16 danmaku arch: staircase mine, why dig back
+// up?): staircaseMine descent digs front +1/0/-1, a walkable 1:1 stair,
+// and its own return walks it via gotoNear(mineEntrance). But when the
+// descent is interrupted (creeper reflex at y48, restart) unstuckMove
+// never tried that existing stair: no sky column nearby -> it dug a brand
+// new staircase up through solid rock step by step (y44->61, each step
+// digging frontTop/+2/+1). Before digging any new vertical route, walk
+// the known mine entrance stair back up with canDig=false; only if that
+// fails (blocked/sealed/stale entrance) fall through to digging. A failed
+// attempt cools down 3min per entrance so repeated unstuck calls do not
+// burn 45s goto timeouts on a sealed tunnel.
+function stairReturnDecision (inp) {
+  const pos = inp && inp.pos; const ent = inp && inp.entrance
+  if (!pos || !ent || ![pos.x, pos.y, pos.z, ent.x, ent.y, ent.z].every(Number.isFinite)) return { tryWalk: false, reason: 'no-entrance' }
+  const dy = ent.y - pos.y
+  const horiz = Math.hypot(ent.x - pos.x, ent.z - pos.z)
+  if (dy < 3) return { tryWalk: false, reason: 'entrance-not-above', dy, horiz }
+  if (dy > 48 || horiz > 72) return { tryWalk: false, reason: 'entrance-too-far', dy, horiz }
+  const key = ent.x + ',' + ent.y + ',' + ent.z
+  if (inp.lastFailKey === key && inp.now - (inp.lastFailAt || 0) < 180000) return { tryWalk: false, reason: 'recent-fail-cooldown', dy, horiz, key }
+  return { tryWalk: true, reason: 'walk-existing-stair', dy, horiz, key }
+}
+// STAIR_RETURN_V1 false-success guard (live 2026-12-16 11:13 Taipei):
+// gotoNear returned ok=true in <1s with gainedY=0.0 and unstuck reported
+// escape success without moving. Only real progress counts: climbed >2
+// levels, or actually arrived near the entrance.
+function stairReturnWalkSucceeded (inp) {
+  if (!inp) return false
+  if ((inp.gainedY || 0) > 2) return true
+  return !!inp.ok && Number.isFinite(inp.distToEntrance) && inp.distToEntrance <= 3.5
+}
+// VERTICAL_CHOICE_V1 (2026-12-16 user: staircase / straight up-down digging /
+// pillaring - let the agent decide how): vertical movement was fixed-order
+// everywhere (stairUp first, pillar as backup; staircaseMine always +x and
+// gave up when that direction hit fluid). Humans weigh: how many levels,
+// whether horizontal progress also matters, ceiling/headroom, how hard the
+// rock in front is vs overhead, scaffold in the bag (and the reserve kept
+// for sealing), pickaxe presence/durability, fluid adjacency, fall damage
+// vs current hp, hostile exposure while pillaring in the open, oxygen
+// budget in water, and whether the route must stay reversible (mine return
+// path vs one-way escape). Score every feasible method continuously and
+// try them in ranked order; only physical impossibility / lethal outcomes
+// veto (no scaffold, undiggable ceiling for pillaring, digging into fluid,
+// straight-down into unverified ground, a drop that kills at current hp,
+// a dig longer than the oxygen budget). No binary skill thresholds: a
+// slow dig or scarce scaffold just lowers the score, urgency can still
+// outweigh it.
+function verticalMoveDecision (i = {}) {
+  const dy = i.dy ?? 1
+  const levels = Math.max(1, Math.abs(dy))
+  const horiz = Math.max(0, i.horizontal ?? 0)
+  const hp = i.hp ?? 20
+  const hostile = i.hostileDist ?? 999
+  const scaffold = i.scaffold ?? 0
+  const reserve = i.reserveScaffold ?? 8
+  const spare = scaffold - reserve
+  const urgency = Math.min(1, Math.max(0, i.urgency ?? 0.3, i.inWater ? 1.3 - (i.oxygen ?? 20) / 20 : 0)) // drowning is urgent by itself
+  const o2BudgetMs = i.inWater ? Math.max(0, ((i.oxygen ?? 20) - 3) * 750) : Infinity
+  const digCost = ms => ms == null ? 6 : Math.min(8, ms / 2500) // per level, soft
+  const scaffoldCost = per => {
+    if (scaffold < per * levels) return null // physically cannot
+    // spending into the sealing reserve hurts more the deeper it cuts
+    const intoReserve = Math.max(0, per * levels - Math.max(0, spare))
+    return per * 0.35 + intoReserve * 0.55
+  }
+  const exposure = i.enclosed || i.skyVisible === false ? 0 : Math.max(0, 1 - hostile / 24) * (hp < 10 ? 2.2 : 1.1)
+  const out = []
+  const add = (method, score, reasons, veto) => out.push({ method, score: veto ? -Infinity : Math.round(score * 100) / 100, reasons, veto: veto || null })
+  if (dy > 0) {
+    // staircase dig up: reversible, gains horizontal too, costs dig time
+    {
+      const r = []
+      let s = 10 + Math.min(3, horiz * 0.25) - digCost(i.frontDigMs) * (1 - urgency * 0.4)
+      if (i.returnNeeded) { s += 1.6; r.push('reversible return path') }
+      if (!i.hasPick && (i.frontDigMs ?? 0) > 4000) { s -= 2.5; r.push('no pickaxe, slow front rock') }
+      if ((i.pickDurabilityLeft ?? 99) < levels * 3) { s -= 1.2; r.push('pickaxe durability scarce') }
+      r.push('front dig ' + (i.frontDigMs == null ? 'unknown' : Math.round(i.frontDigMs) + 'ms/level'))
+      add('stairDig', s, r, i.frontFluid ? 'fluid in stair direction' : (i.inWater && (i.frontDigMs ?? 0) > o2BudgetMs ? 'dig exceeds oxygen budget' : null))
+    }
+    // straight pillar up (墊高): fast, no dig, eats scaffold, exposed, no horizontal
+    {
+      const c = scaffoldCost(1)
+      const r = ['scaffold ' + scaffold + ' reserve ' + reserve]
+      let s = 10.5 - (c ?? 0) - Math.min(2.5, horiz * 0.3) - exposure
+      if (levels >= 4) { s -= (levels - 3) * 0.25; r.push('tall pillar, descent owed later') }
+      if (i.returnNeeded) s -= 0.8
+      if (urgency > 0.6) { s += 1.2; r.push('urgent: fastest rise') }
+      add('pillar', s, r, c == null ? 'not enough scaffold' : (i.headroom != null && i.headroom < 2 ? 'ceiling blocks pillaring' : null))
+    }
+    // placed staircase up: scaffold + horizontal, walkable both ways
+    {
+      const c = scaffoldCost(1)
+      const r = []
+      let s = 9.6 - (c ?? 0) + Math.min(2.2, horiz * 0.3) - exposure * 0.6
+      if (i.returnNeeded) { s += 1.4; r.push('walkable both ways') }
+      if ((i.frontDigMs ?? 0) > 6000) { s += 1; r.push('front rock hard, placing beats digging') }
+      if (i.inWater) { s -= 1.6; r.push('placed stair is slow while swimming') }
+      add('stairPlace', s, r, c == null ? 'not enough scaffold' : (i.headroom != null && i.headroom < 2 ? 'ceiling blocks placed stair' : null))
+    }
+    // dig straight up shaft then pillar inside it: enclosed pockets where
+    // the ceiling is the only way out; gravel/fluid above is the danger
+    {
+      const r = []
+      let s = 8.6 - digCost(i.ceilingDigMs) - (scaffoldCost(1) ?? 2)
+      if (i.enclosed && (i.headroom ?? 9) < 2) { s += 2.4; r.push('enclosed pocket, ceiling is the exit') }
+      if (i.ceilingFalling) { s -= 2.2; r.push('sand/gravel above may bury') }
+      if (i.returnNeeded) s -= 0.6
+      add('digShaftUp', s, r, i.ceilingFluidAbove ? 'fluid above ceiling would flood in' : (i.ceilingDigMs == null && (i.headroom ?? 9) >= 2 ? 'no ceiling to dig, pillar instead' : (i.inWater && (i.ceilingDigMs ?? 0) > o2BudgetMs ? 'ceiling dig exceeds oxygen budget' : null)))
+    }
+  } else {
+    // staircase dig down: reversible, horizontal progress, dig cost
+    {
+      const r = []
+      let s = 10 + Math.min(3, horiz * 0.25) - digCost(i.frontDigMs) * (1 - urgency * 0.4)
+      if (i.returnNeeded) { s += 1.8; r.push('climb back out the same stairs') }
+      if (!i.hasPick && (i.frontDigMs ?? 0) > 4000) s -= 2.5
+      r.push('front dig ' + (i.frontDigMs == null ? 'unknown' : Math.round(i.frontDigMs) + 'ms/level'))
+      add('stairDigDown', s, r, i.frontFluid ? 'fluid in stair direction' : null)
+    }
+    // dig straight down: only on verified ground (own pillar / canopy /
+    // known solid below); unknown below is how humans die in lava/caves
+    {
+      const r = []
+      let s = 9.2 - digCost(i.belowDigMs) - Math.min(2.5, horiz * 0.3)
+      if (i.returnNeeded) { s -= 2; r.push('shaft is hard to climb back') }
+      if (i.ownPillar) { s += 1.6; r.push('digging own pillar down, known safe') }
+      add('digStraightDown', s, r, i.belowFluid ? 'fluid below' : (!i.belowVerifiedSolid ? 'ground below unverified, never dig straight down blind' : null))
+    }
+    // step/drop down: free and instant when the fall is survivable
+    {
+      const drop = i.belowDrop ?? levels
+      const dmg = Math.max(0, Math.ceil(drop - 3))
+      const r = ['drop ' + drop + ' dmg~' + dmg + ' hp ' + hp]
+      let s = 10.8 - dmg * 1.4 - Math.min(2, horiz * 0.2)
+      if (i.belowFluid === 'water') { s += 1.5; r.push('water landing') }
+      if (urgency > 0.6) s += 0.8
+      add('dropDown', s, r, dmg >= hp ? 'fall would kill at current hp' : (i.belowFluid === 'lava' ? 'lava below' : null))
+    }
+    // placed staircase down / scaffold descent: spend blocks, keep hp
+    {
+      const c = scaffoldCost(1)
+      const r = []
+      let s = 9.4 - (c ?? 0) + Math.min(2, horiz * 0.25)
+      if (hp < 8) { s += 1.4; r.push('low hp, blocks cheaper than fall damage') }
+      if (i.returnNeeded) s += 1
+      add('stairPlaceDown', s, r, c == null ? 'not enough scaffold' : null)
+    }
+  }
+  out.sort((a, b) => b.score - a.score)
+  const feasible = out.filter(x => !x.veto)
+  return { dy, levels, choice: feasible[0]?.method || null, ranked: out }
+}
+// Staircase direction choice (descent mining / stair escape): score the 4
+// horizontal directions continuously - dig hardness ahead, fluid veto,
+// guard blocks, continuity with the current heading (straight tunnels are
+// easier to return through), and turning away from a hostile. Returns the
+// best feasible direction or null when every direction is vetoed.
+function stairDirDecision (dirs = [], i = {}) {
+  const scored = dirs.map(d => {
+    const r = []
+    let s = 10 - Math.min(8, (d.digMs ?? 3000) / 2500)
+    if (i.pref && d.dx === i.pref[0] && d.dz === i.pref[1]) { s += 1.8; r.push('keep heading, return path stays straight') }
+    if (i.pref && d.dx === -i.pref[0] && d.dz === -i.pref[1]) { s -= 2.4; r.push('reverse undoes progress') }
+    if (i.hostileVec) { const dot = d.dx * i.hostileVec[0] + d.dz * i.hostileVec[1]; s -= dot * 1.6; if (dot < 0) r.push('away from hostile') }
+    if (d.oreAhead) { s += 1.2; r.push('ore visible ahead') }
+    return { dx: d.dx, dz: d.dz, score: Math.round(s * 100) / 100, reasons: r, veto: d.fluid ? 'fluid adjacent' : (d.guarded ? 'guarded: ' + d.guarded : null) }
+  }).sort((a, b) => (b.veto ? -Infinity : b.score) - (a.veto ? -Infinity : a.score))
+  const best = scored.find(x => !x.veto)
+  return { choice: best ? [best.dx, best.dz] : null, ranked: scored }
+}
 async function runSkillInner (name, fn, verify) {
   if (name === 'escapeWater' && !bot.vehicle && (!physicallyInWater() || shallowGrounded()) && (bot.oxygenLevel ?? 20) >= 18) { clearPendingCommit('escapeWater'); saveMemory(); log('[water self-rescue] Already steady on land/shallow shore, clearing residual pending recovery, not counted as failure audit0625/audit2025'); recordActionInfo('escapeWater', 'already ashore'); saveMemory(); return true } // ACTION_INFO_CACHE_V1 // audit0625:死亡中斷的escapeWater在陸地恢復3次; audit2025死亡#80:sustainedDry認淺岸站穩ok=true,verify/殘留檢查只認dry翻失敗重排,craftChain拖回水坑溺死
   if (name === 'nightShelter') {
@@ -2165,7 +2341,7 @@ function readAdvancements () {
   _advAt = Date.now(); bot.museAdvancements = bot.duetAdvancements = _advCache; return _advCache
 }
 
-function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[substep]' : '[goal switch]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `reason:${reason}` : '', posStr()); currentGoal = g; try { touchInfoMemory('goal', true) } catch {} const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${day}｜Advancements ${adv.doneCount}/${adv.total}｜${g}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
+function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[substep]' : '[goal switch]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `reason:${reason}` : '', posStr()); currentGoal = g; try { touchInfoMemory('goal', true) } catch {} const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${day}｜Advancements ${adv.doneCount}/${adv.total}｜${displayGoalText()}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
 
 
 
@@ -3258,7 +3434,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
     bot.museSheltered = !!(sheltered || isEnclosedNow())
-    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${_day}｜Advancements ${_adv.doneCount}/${_adv.total}｜${currentGoal}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
+    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${_day}｜Advancements ${_adv.doneCount}/${_adv.total}｜${displayGoalText()}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
     ++_stateTmpSeq; writeAtomic(STATE_FILE, () => JSON.stringify(snap)) // ATOMIC_WRITE_V1: one write in flight, latest wins (async fs.writeFile + renameSync could land out of order)
     const _snapMs = Date.now() - _snapT0; if (_snapMs > 200) log('[state snapshot slow]', _snapMs, 'ms lag=', globalThis.__loopLagMs || 0, 'skill=', currentSkill || 'none')
   } catch (e) { log('[state snapshot failed]', e.message) } finally { _snapshotBusy = false }
@@ -3569,8 +3745,20 @@ function digBlockSafety (name, adjNames = [], aboveName = null, hasPickaxe = fal
   // NO_THRESHOLD:慢挖門刪除,agent 判斷挖或繞
   return null
 }
-function digPathPlan (dist, dy) {
+function digPathPlan (dist, dy, ctx = null) {
   const plan = ['waypoint']
+  if (ctx && Math.abs(dy) >= 1) {
+    // VERTICAL_CHOICE_V1: pillaring vs digging the slope is scored, not
+    // fixed-order - hard rock + plenty scaffold pillars first, scarce
+    // scaffold / soft rock / return route digs the staircase first
+    const dec = verticalMoveDecision({ dy: Math.round(dy), horizontal: dist, ...ctx })
+    const pillarScore = Math.max(...dec.ranked.filter(x => ['pillar', 'stairPlace', 'stairPlaceDown'].includes(x.method)).map(x => x.score))
+    const digScore = Math.max(...dec.ranked.filter(x => ['stairDig', 'stairDigDown', 'digShaftUp', 'digStraightDown'].includes(x.method)).map(x => x.score))
+    if (pillarScore > digScore) plan.push('bridgePillar', 'dig')
+    else plan.push('dig', 'bridgePillar')
+    plan.push('detour')
+    return plan
+  }
   if (dy >= 2 || dist <= 24) plan.push('bridgePillar')
   plan.push('dig', 'detour')
   return plan
@@ -3722,7 +3910,8 @@ async function goto (goal, ms = 45000, label = 'move', toolNames = null) {
   log('[dig path] goto failed, starting traversal strategy', label, 'Target distance', dist.toFixed(1), posStr())
   __digPathBusy = true
   try {
-    for (const strat of digPathPlan(dist, (goal.y ?? p.y) - p.y)) {
+    const _vctx = Math.abs((goal.y ?? p.y) - p.y) >= 1 ? verticalChoiceNow(Math.round((goal.y ?? p.y) - p.y), { horizontal: dist, returnNeeded: true }).inp : null
+    for (const strat of digPathPlan(dist, (goal.y ?? p.y) - p.y, _vctx)) {
       if (!digPathSafeNow()) { log('[dig path] Safety gate aborted strategy', strat); break }
       memory.metrics.digPathAttempts = (memory.metrics.digPathAttempts || 0) + 1
       let progressed = false
@@ -5523,6 +5712,12 @@ async function placeCarriedChest (reason) { // ORGANIZE_V2:身上帶箱且超額
   }
   return null
 }
+function canCraftLocalChest () { return has('chest') || Math.max(...PLANKS.map(n => count(n))) >= 8 || countAny(LOGS) >= 2 } // ORGANIZE_NIGHT_CHEST_V1b:沒帶箱但有木料也能就地合箱
+async function craftLocalChest () {
+  if (!has('chest')) { try { await ensureBasics() } catch {} }
+  if (!has('chest')) { try { const tb = await ensureTable(); if (tb) await craft('chest', 1, tb) } catch {} }
+  return has('chest')
+}
 async function findBaseChest () {
   // CHEST_MEMORY_RETRIEVE_V1:先依已知內容選箱——缺的熟食/煤/火把/工具在哪個箱就去哪個,不只去最近認領箱空轉
   try {
@@ -5558,6 +5753,9 @@ async function findBaseChest () {
   if (memory.chest) {
     const pos = new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)
     if (bot.entity.position.distanceTo(pos) < 24) { // 生存硬化:回床後箱子約6-10格也要能取備份
+      if (bot.entity.position.distanceTo(pos) > 6 && nightRisk().mustShelter && canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 32)) { // ORGANIZE_NIGHT_CHEST_V1b:實證沒帶箱、舊箱19格、organize Chest access false,圓石/粗銅只增不減
+        if (await craftLocalChest()) { const placed = await placeCarriedChest('night shelter local chest (crafted), old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess()); if (placed) return placed }
+      }
       const b = bot.blockAt(pos)
       if (b && (b.name === 'chest' || b.name === 'trapped_chest')) return b
     }
@@ -5566,9 +5764,9 @@ async function findBaseChest () {
       // ORGANIZE_NIGHT_CHEST_V1:10:58彈幕實證帶chest、圓石328/粗銅100、舊箱45格,
       // mustShelter先return null使就地放箱永遠輪不到,整理只能丟了撿回。帶箱且超額/空格少
       // 先在庇護所就地放箱存(不外出),舊箱內容仍在places清單不遺失;放不了才依夜間權衡延後。
-      if (has('chest') && (freeSlots() <= 8 || storageExcess() >= 32)) {
-        const placed = await placeCarriedChest('old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess() + ', free ' + freeSlots() + (_r.mustShelter ? ', night shelter local chest' : ''))
-        if (placed) return placed
+      if (canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 32)) {
+        if (await craftLocalChest()) { const placed = await placeCarriedChest('old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess() + ', free ' + freeSlots() + (_r.mustShelter ? ', night shelter local chest' : ''))
+        if (placed) return placed }
       }
       if (_r.mustShelter) { log('[base chest] medium-distance old chest', Math.round(bot.entity.position.distanceTo(pos)), ' blocks; night tradeoff chooses shelter, do not go', _r.level, 'Seconds to mob spawning', _r.secondsToSpawn, _r.nightTradeoff.reason); return null } // NIGHT_TRADEOFF_V1
       log('[base chest] medium-distance old chest', Math.round(bot.entity.position.distanceTo(pos)), ' blocks; walk over to store supplies')
@@ -5803,7 +6001,7 @@ async function organizeInventoryInner () {
   const sorted = await sortBackpack() // ORGANIZE_V2:快捷欄交換後再分類,主背包順序不被交換打亂
   // ORGANIZE_V2:先存箱(超額/重複/貴重入箱)才丟垃圾,舊版先丟圓石等物資永遠進不了箱
   let chestActed = false
-  if ((needsStorage() || nearBase() || (memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && !(nightRisk().mustShelter && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) > 6 && !has('chest') /* ORGANIZE_NIGHT_CHEST_V1:帶箱可在庇護所就地放箱存,不必等天亮走遠箱 */)) { // IRON_STORAGE_V1; audit1625:刷怪期不走遠箱離開庇護
+  if ((needsStorage() || nearBase() || (memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) < 24)) && !(nightRisk().mustShelter && memory.chest && bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)) > 6 && !canCraftLocalChest() /* ORGANIZE_NIGHT_CHEST_V1b:帶箱或有木料合箱可在庇護所就地放箱存,不必等天亮走遠箱 */)) { // IRON_STORAGE_V1; audit1625:刷怪期不走遠箱離開庇護
     chestActed = await chestDepositWithdraw()
   }
   const tossed = await discardJunk({ skipChest: true })
@@ -6407,6 +6605,90 @@ async function pillarUp (levels = 6) {
   return bot.entity.position.y > startY + 2
 }
 
+// VERTICAL_CHOICE_V1 live inputs + executor: gather the continuous facts
+// verticalMoveDecision scores (front-rock hardness per direction, ceiling,
+// headroom, scaffold vs sealing reserve, hp/hostile/oxygen), log the
+// ranking so the choice is inspectable, then try methods in ranked order,
+// re-deciding after real progress instead of blindly repeating one method.
+function scaffoldCount () { try { return ['dirt', 'cobblestone', 'cobbled_deepslate', 'gravel', 'stone', 'andesite', 'diorite', 'granite', 'sandstone', 'netherrack', ...PLANKS, ...LOGS].reduce((a, n) => a + count(n), 0) } catch { return 0 } }
+function verticalChoiceNow (dy, opts = {}) {
+  const p = bot.entity.position.floored()
+  const digMsOf = pos => { const b = bot.blockAt(pos); if (!b || b.boundingBox !== 'block') return 0; try { return bot.digTime(b) } catch { return 3000 } }
+  let bestFront = null; let dryDirs = 0
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (stairDirFluid(p, dx, dz)) continue
+    dryDirs++
+    const cells = dy > 0 ? [p.offset(dx, 1, dz), p.offset(dx, 2, dz)] : [p.offset(dx, 1, dz), p.offset(dx, 0, dz), p.offset(dx, -1, dz)]
+    const ms = cells.reduce((a, c) => a + digMsOf(c), 0)
+    if (bestFront == null || ms < bestFront) bestFront = ms
+  }
+  let headroom = 0
+  for (let k = 2; k <= 5; k++) { const b = bot.blockAt(p.offset(0, k, 0)); if (b && b.boundingBox === 'block') break; headroom++ }
+  const ceil = bot.blockAt(p.offset(0, 2, 0)); const aboveCeil = bot.blockAt(p.offset(0, 3, 0))
+  const below = bot.blockAt(p.offset(0, -1, 0)); const below2 = bot.blockAt(p.offset(0, -2, 0))
+  let belowDrop = 0
+  for (let gy = p.y - 1; gy > p.y - 24; gy--) { const gb = bot.blockAt(p.offset(0, gy - p.y, 0)); if (gb && (gb.name === 'water' || gb.name === 'lava')) { belowDrop = p.y - (gy + 1); break } if (gb && gb.boundingBox === 'block') { belowDrop = p.y - (gy + 1); break } belowDrop = p.y - gy }
+  const pick = (() => { try { return inv().find(it => it.name.endsWith('_pickaxe')) } catch { return null } })()
+  const h = nearestHostile(24)
+  const inp = {
+    dy, horizontal: opts.horizontal ?? 0, hp: bot.health,
+    hostileDist: h ? bot.entity.position.distanceTo(h.position) : 999,
+    scaffold: scaffoldCount(), reserveScaffold: opts.reserveScaffold ?? 8,
+    frontDigMs: bestFront, frontFluid: dryDirs === 0,
+    headroom, ceilingDigMs: ceil && ceil.boundingBox === 'block' ? digMsOf(p.offset(0, 2, 0)) : null,
+    ceilingFluidAbove: !!(aboveCeil && (aboveCeil.name === 'water' || aboveCeil.name === 'lava')),
+    ceilingFalling: !!(aboveCeil && ['sand', 'gravel', 'red_sand'].includes(aboveCeil.name)),
+    hasPick: !!pick, pickDurabilityLeft: pick && pick.maxDurability ? pick.maxDurability - (pick.durabilityUsed || 0) : 99,
+    belowDigMs: digMsOf(p.offset(0, -1, 0)),
+    belowVerifiedSolid: !!(below2 && below2.boundingBox === 'block'),
+    belowFluid: below && below.name === 'lava' ? 'lava' : (below && below.name === 'water' ? 'water' : null),
+    belowDrop, ownPillar: !!(below && ['cobblestone', 'dirt'].includes(below.name)),
+    oxygen: bot.oxygenLevel ?? 20, inWater: physicallyInWater(),
+    enclosed: isEnclosedNow(), skyVisible: !hasRoofAbove(),
+    returnNeeded: !!opts.returnNeeded, urgency: opts.urgency ?? 0.3
+  }
+  const dec = verticalMoveDecision(inp); dec.inp = inp
+  log('[vertical choice] dy=', dy, 'choice=', dec.choice, 'ranked=', dec.ranked.map(x => x.method + ':' + (x.veto ? 'veto(' + x.veto + ')' : x.score)).join(' '), 'frontDigMs=', bestFront, 'scaffold=', inp.scaffold, 'headroom=', headroom, 'hp=', bot.health.toFixed(1), posStr())
+  return dec
+}
+async function digShaftUp (levels = 6) { // dig ceiling, pillar inside the shaft, repeat
+  const startY = bot.entity.position.y
+  for (let i = 0; i < levels && bot.health > 0; i++) {
+    const p = bot.entity.position.floored()
+    const ceil = bot.blockAt(p.offset(0, 2, 0))
+    if (ceil && ceil.boundingBox === 'block') {
+      const above = bot.blockAt(p.offset(0, 3, 0))
+      if (above && (above.name === 'water' || above.name === 'lava')) { log('[dig shaft up] fluid above ceiling, stop', posStr()); break }
+      if (!await digOverheadCell(p.offset(0, 2, 0))) { log('[dig shaft up] ceiling dig failed', ceil.name, posStr()); break }
+    }
+    if (!await pillarStep()) { log('[dig shaft up] pillar step failed in shaft', posStr()); break }
+  }
+  const gained = bot.entity.position.y - startY
+  log('[dig shaft up] gained', gained.toFixed(1), posStr())
+  return gained > 0.5
+}
+async function runVerticalUp (levels = 6, opts = {}) {
+  const startY = bot.entity.position.y
+  const dec = verticalChoiceNow(Math.max(1, levels), opts)
+  for (const cand of dec.ranked) {
+    if (cand.veto) continue
+    if (opts.abortAtDusk) { const tod = bot.time ? bot.time.timeOfDay : 6000; if (tod > 10000 && tod < 23500) { log('[vertical choice] dusk abort before', cand.method, 'tod=', tod); break } }
+    const beforeY = bot.entity.position.y
+    let ok = false
+    try {
+      if (cand.method === 'stairDig') ok = await stairUp(Math.max(4, levels * 2), !!opts.abortAtDusk)
+      else if (cand.method === 'pillar') ok = await pillarUp(levels)
+      else if (cand.method === 'stairPlace') ok = await stairPlaceUp(levels)
+      else if (cand.method === 'digShaftUp') ok = await digShaftUp(levels)
+    } catch (e) { if (/WATER_REFLEX_INTERRUPT|DEATH_INTERRUPT/.test(e.message)) throw e; log('[vertical choice]', cand.method, 'exception', e.message) }
+    const gained = bot.entity.position.y - beforeY
+    log('[vertical choice] tried', cand.method, 'score=', cand.score, 'ok=', ok, 'gainedY=', gained.toFixed(1), posStr())
+    if (gained > 0.5) return { method: cand.method, gainedY: bot.entity.position.y - startY }
+    // no progress: fall through to the next-ranked method with fresh eyes
+  }
+  return { method: null, gainedY: bot.entity.position.y - startY }
+}
+
 // STAIR_HEADROOM_V1: dig the cell directly overhead. Normal raycast dig
 // first; if it stays solid (eye too close / inside the cell, raycast gate
 // rejects), direct bottom-face dig like a human looking straight up.
@@ -6624,6 +6906,25 @@ async function unstuckMove () {
     }
   }
   const digStart = bot.entity.position.clone()
+  { // STAIR_RETURN_V1: walk the existing staircase back to the mine
+    // entrance before digging a new one (canDig=false: no new digging).
+    const _sr = stairReturnDecision({ pos: bot.entity.position, entrance: memory.mineEntrance, now: Date.now(), lastFailKey: globalThis.__stairReturnFailKey, lastFailAt: globalThis.__stairReturnFailAt })
+    if (_sr.tryWalk) {
+      const ent = memory.mineEntrance
+      log('[manual unstuck] STAIR_RETURN_V1 walk existing staircase to mine entrance', ent.x, ent.y, ent.z, 'dy=', _sr.dy.toFixed(0), 'horiz=', _sr.horiz.toFixed(0), posStr())
+      let _prevDig = null
+      try { _prevDig = bot.pathfinder.movements.canDig; bot.pathfinder.movements.canDig = false } catch {}
+      const _y0 = bot.entity.position.y
+      const _okWalk = await gotoNear(new Vec3(ent.x, ent.y, ent.z), 2, 45000).catch(() => false)
+      try { if (_prevDig !== null) bot.pathfinder.movements.canDig = _prevDig } catch {}
+      const _gained = bot.entity.position.y - _y0
+      log('[manual unstuck] STAIR_RETURN_V1 walk result ok=', _okWalk, 'gainedY=', _gained.toFixed(1), posStr())
+      const _distEnt = bot.entity.position.distanceTo(new Vec3(ent.x, ent.y, ent.z))
+      if (stairReturnWalkSucceeded({ ok: _okWalk, gainedY: _gained, distToEntrance: _distEnt })) { log('[manual escape success] STAIR_RETURN_V1 walked existing staircase up', posStr()); return true }
+      log('[manual unstuck] STAIR_RETURN_V1 walk made no real progress (ok=', _okWalk, 'gainedY=', _gained.toFixed(1), 'distEnt=', _distEnt.toFixed(1), '), cooldown + fall back to digging', posStr())
+      globalThis.__stairReturnFailKey = _sr.key; globalThis.__stairReturnFailAt = Date.now()
+    } else if (memory.mineEntrance) log('[manual unstuck] STAIR_RETURN_V1 skip walk-back', _sr.reason, posStr())
+  }
   log('[manual escape] pathfinder dig path back to surface', posStr())
   try {
     const mv = bot.pathfinder.movements
@@ -6652,12 +6953,15 @@ async function unstuckMove () {
     if (ok && bot.entity.position.distanceTo(digStart) > 3) return true
     if (ok) log('[manual escape] Digging path falsely succeeded (position unchanged), continue stairs/pillar up', posStr()) // 審計0055:平台上gotoNear 50ms回true位置不變,連環假成功
   } catch (e) { log('[manual unstuck dig-path failed]', e.message); try { bot.pathfinder.movements.canDig = false } catch {} }
-  log('[manual unstuck] dig stairs up first, then pillar up', posStr())
-  if (await stairUp(10)) { log('[manual escape success] staircase dig up', posStr()); return true }
+  log('[manual unstuck] VERTICAL_CHOICE_V1 ranked vertical escape', posStr())
+  let _vPillared = false
+  { const _v = await runVerticalUp(6, { urgency: 0.4, horizontal: 2 })
+    if (_v.gainedY > 0.5 && _v.method !== 'pillar') { log('[manual escape success] vertical', _v.method, 'gainedY=', _v.gainedY.toFixed(1), posStr()); return true }
+    _vPillared = _v.method === 'pillar' && _v.gainedY > 0.5 } // pillared: fall through to safe-descent handling, do not pillar again
   if (bot.health < 10) log('[manual escape] low HP hp=', bot.health.toFixed(1), 'After pillaring up, never jump straight down; descend via stairs/water/drop <=3')
   { const _rp = bot.entity.position.floored(); const _roof = bot.blockAt(_rp.offset(0, 2, 0)); const _roof3 = bot.blockAt(_rp.offset(0, 3, 0))
     if (_roof?.boundingBox !== 'block' && _roof3?.boundingBox !== 'block' && bot.entity.position.y >= 62) { log('[manual escape] Daylight visible; do not pillar up (prevent pillaring from y67 to y73 and being unable to get down)', posStr()); return bot.entity.position.distanceTo(digStart) > 3 } } // 審計1255
-  if (await pillarUp(6)) {
+  if (_vPillared || await pillarUp(6)) {
     const start = bot.entity.position.clone()
     // 審計0525:柱高後下降先找落差<=3或水面的鄰格階梯式下去,不朝空中目標goto摔落
     let descended = false
@@ -7552,11 +7856,12 @@ async function escapeIfEnclosed () {
     const _rE = nightRisk()
     if (duskShelterHold()) { log('[escape aborted] Mob-spawn risk/reserve time reached tod=', _rE.tod, _rE.level, 'Stay sealed overnight, do not dig out'); sheltered = isEnclosedNow(); return false }
     const beforeY = bot.entity.position.y
-    await stairUp(12, true)
+    // VERTICAL_CHOICE_V1: score stair-dig / pillar / placed-stair / dig-shaft
+    // from live facts each attempt instead of fixed stair-first order
+    await runVerticalUp(6, { abortAtDusk: true, urgency: 0.5, horizontal: 2 })
     if (skyClear()) break
     if (bot.entity.position.y <= beforeY + 0.5) { // audit1525:階梯瞄準天花板連環失敗+柱高1/32假成功困7分鐘;pathfinder挖路16秒成功,改優先備案
       if (attempt === 0 && await unstuckMove() && skyClear()) break
-      await pillarUp(8)
       if (!skyClear() && bot.entity.position.y <= beforeY + 0.5) break // 無進展不重跑多輪,交下個任務/天亮再試
     }
   }
@@ -9041,12 +9346,25 @@ async function staircaseMine () {
   { const p = bot.entity.position.floored(); if (!memory.mineEntrance || Math.hypot(memory.mineEntrance.x - p.x, memory.mineEntrance.z - p.z) > 80) { memory.mineEntrance = { x: p.x, y: p.y, z: p.z }; saveMemory() } }
   await scanAndMineOre()
   if (count('raw_iron') + count('iron_ingot') >= 6) return true
-  const dir = { x: 1, z: 0 }
+  let dir = { x: 1, z: 0 }
   let guard = 0
   while (bot.entity.position.y > 38 && guard++ < 80 && Date.now() < stairDeadline) { // NO_THRESHOLD
     if (nearestHostile(12)) { log('[mine tunnel abort] Hostile approaching, flee/fight first', posStr()); await fleeOrFight(); break }
     // NO_THRESHOLD:hp 下降不停挖
     const p = bot.entity.position.floored()
+    // VERTICAL_CHOICE_V1: staircase direction is scored each step (rock
+    // hardness, fluid/guard veto, heading continuity for the return path)
+    // instead of always +x and abandoning the mine when +x hits fluid
+    { const _dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => {
+        const cells = [p.offset(dx, 1, dz), p.offset(dx, 0, dz), p.offset(dx, -1, dz)]
+        const digMs = cells.reduce((a, c) => { const b = bot.blockAt(c); if (!b || b.boundingBox !== 'block') return a; try { return a + bot.digTime(b) } catch { return a + 3000 } }, 0)
+        const oreAhead = cells.some(c => /_ore$/.test(bot.blockAt(c)?.name || ''))
+        return { dx, dz, digMs, oreAhead, fluid: !!stairDirFluid(p, dx, dz), guarded: miningGuard(p.offset(dx, 0, dz)) }
+      })
+      const _dec = stairDirDecision(_dirs, { pref: [dir.x, dir.z] })
+      if (!_dec.choice) { log('[mine tunnel] every staircase direction vetoed (fluid/guard), stop descending', posStr()); break }
+      if (_dec.choice[0] !== dir.x || _dec.choice[1] !== dir.z) log('[vertical choice] staircase mine turns', dir.x, dir.z, '->', _dec.choice[0], _dec.choice[1], 'ranked=', _dec.ranked.map(x => x.dx + ',' + x.dz + ':' + (x.veto ? 'veto' : x.score)).join(' '), posStr())
+      dir = { x: _dec.choice[0], z: _dec.choice[1] } }
     const guardReason = miningGuard(p.offset(dir.x, 0, dir.z))
     if (guardReason) { log('[skill-digging safety] Stop digging', guardReason, posStr()); break }
     // 前方兩格高 + 前下方一格，形成下降階梯

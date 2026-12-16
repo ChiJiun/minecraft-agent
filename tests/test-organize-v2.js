@@ -2,6 +2,13 @@
 const fs = require('fs'); const path = require('path'); const assert = require('assert')
 const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
 assert(src.includes('ORGANIZE_V2'))
+// ORGANIZE_NIGHT_CHEST_V1 regression: carried chest placed locally before night-shelter deferral
+assert(src.includes('ORGANIZE_NIGHT_CHEST_V1'))
+assert(src.indexOf("placeCarriedChest('old chest '") < src.indexOf("night tradeoff chooses shelter, do not go"),
+  'carried-chest placement must precede mustShelter return null')
+assert(src.includes("count('raw_copper') - 16"), 'raw copper excess counts toward storage trigger')
+assert(src.includes("!canCraftLocalChest() /* ORGANIZE_NIGHT_CHEST_V1b"), 'organize may deposit locally at night when carrying or able to craft a chest')
+assert(src.includes('night shelter local chest (crafted)'), 'crafted local chest path exists for no-carried-chest night excess')
 for (const k of ['placeCarriedChest', 'keep bulk underground for chest storage', 'chest tidy', 'chest organize plan'])
   assert(src.includes(k), k)
 const a = src.indexOf('function itemCategory')
