@@ -155,34 +155,61 @@ function clearPendingCommit (id) { memory.taskCommitQueue = pendingCommits().fil
 function taskCommitState () { const pend = firstPendingCommit(); const cur = taskCommit ? { ...taskCommit, elapsedSecs: Math.round((Date.now() - taskCommit.startedAt) / 1000), minRemainSecs: Math.max(0, Math.round((taskCommit.minUntil - Date.now()) / 1000)), subtask: currentGoal } : null; return { current: cur, pendingResume: pend, pendingQueue: pendingCommits(), maxAttempts: COMMIT_MAX_ATTEMPTS } }
 // GOAL_DISPLAY_HYSTERESIS_V1 + GOAL_HYSTERESIS_V2: committed subgoal is the
 // stable Current headline; substeps/nested skills are only the Sub-goal.
+// HUD_PENDING_LABEL_V1 (2026-12-16 user: why is HUD wrong?): a deferred
+// pending task used to seize the headline whenever no commit existed and
+// its resume time was due (overdue clamps to 0), so water self-rescue
+// showed as headline 'Pick up drops' / sub-goal 'Pending recovery' --
+// neither named what was actually running. Truthful layers now: urgent
+// interim/reflex work is the headline, the running commit/current goal is
+// next, and a pending task only appears in the sub-goal, named
+// ('Pending: Pick up drops'), never as bare 'Pending recovery'.
 function goalDisplayDecision (o) {
   const cur = (o && o.currentGoal) || 'Exploring'
-  if (o && o.urgent && o.commitLabel) return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }
-  if (o && o.nested && o.parentLabel) return { headline: o.parentLabel, subGoal: cur !== o.parentLabel ? cur : (o.commitLabel || '') }
-  const pendSoon = o && o.pendingLabel && o.pendingResumeInMs != null && o.pendingResumeInMs <= 120000
-  if (o && o.commitLabel) {
-    if (pendSoon && o.pendingId !== o.commitId) return { headline: o.pendingLabel, subGoal: cur !== o.pendingLabel ? cur : (o.commitLabel || '') }
-    return { headline: o.commitLabel, subGoal: cur !== o.commitLabel ? cur : '' }
-  }
-  if (o && o.pendingLabel) {
-    if (o.pendingResumeInMs != null && o.pendingResumeInMs > 120000) return { headline: cur, subGoal: 'Pending: ' + o.pendingLabel }
-    return { headline: o.pendingLabel, subGoal: 'Pending recovery' }
-  }
-  return { headline: cur, subGoal: '' }
+  const pendingSub = (o && o.pendingLabel && o.pendingId !== o.commitId) ? 'Pending: ' + o.pendingLabel : ''
+  const withPending = (sub) => sub && pendingSub && sub !== pendingSub ? sub + ' · ' + pendingSub : (sub || pendingSub)
+  if (o && o.urgentLabel) return { headline: o.urgentLabel, subGoal: withPending(cur !== o.urgentLabel ? cur : '') }
+  if (o && o.urgent && o.commitLabel) return { headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') }
+  if (o && o.nested && o.parentLabel) return { headline: o.parentLabel, subGoal: withPending(cur !== o.parentLabel ? cur : (o.commitLabel || '')) }
+  if (o && o.commitLabel) return { headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') }
+  return { headline: cur, subGoal: pendingSub }
 }
-const GOAL_URGENT_IDS = new Set(['fleeOrFight', 'escapeWater', 'sealShelter'])
+const GOAL_URGENT_IDS = new Set(['fleeOrFight', 'escapeWater', 'sealShelter', 'digIn', 'unstuck', 'escapeEnclosed'])
 function goalDisplay () {
   const pend = firstPendingCommit()
+  let activeId = ''
+  try { activeId = (_skillRunning && _skillRunning.name) || currentSkill || '' } catch { activeId = currentSkill || '' }
+  // Reflexes can run outside a commit (water/combat/dig-in): name them from
+  // their live flags so the headline matches what is actually executing.
+  const urgentId = globalThis.__inWaterReflex ? 'escapeWater'
+    : globalThis.__combatReflex ? 'fleeOrFight'
+    : (globalThis.__digInBusy || globalThis.__reflexBusy) ? 'sealShelter'
+    : (GOAL_URGENT_IDS.has(activeId) ? activeId : '')
   const d = goalDisplayDecision({ commitLabel: taskCommit && commitLabel(taskCommit.id), commitId: taskCommit && taskCommit.id,
     nested: !!(taskCommit && taskCommit.nested), parentLabel: taskCommit && taskCommit.parentLabel,
     urgent: !!(taskCommit && GOAL_URGENT_IDS.has(taskCommit.id)),
+    urgentLabel: urgentId ? commitLabel(urgentId) : '',
     pendingLabel: pend && commitLabel(pend.id), pendingId: pend && pend.id,
     pendingResumeInMs: pend ? Math.max(0, (pend.resumeAfter || 0) - Date.now()) : null, currentGoal })
   if (globalThis.__goalHeadline !== d.headline) {
     if (globalThis.__goalHeadline) log('[goal hysteresis] GOAL_HYSTERESIS_V2 headline', globalThis.__goalHeadline, '->', d.headline, 'commit=', taskCommit ? taskCommit.id : 'none', 'pending=', pend ? pend.id : 'none', 'sub=', d.subGoal || '-')
     globalThis.__goalHeadline = d.headline; globalThis.__goalHeadlineAt = Date.now()
   }
-  return d
+  // HUD_GOAL_HIERARCHY_V1 (2026-12-16 user goal hierarchy): structured
+  // layers for the frontend card, top to bottom: mainGoal (total goal),
+  // stage (main-line sub-goal, argmax display label), current (most
+  // prominent, actually executing), step + pending (smallest). headline/
+  // subGoal kept for existing consumers.
+  let stage = ''
+  try {
+    if (!globalThis.__goalStageAt || Date.now() - globalThis.__goalStageAt > 10000) {
+      globalThis.__goalStage = humanOpeningDecision().mainline.label
+      globalThis.__goalStageAt = Date.now()
+    }
+    stage = globalThis.__goalStage || ''
+  } catch {}
+  const pendingLabel = (pend && (!taskCommit || pend.id !== taskCommit.id)) ? commitLabel(pend.id) : ''
+  const step = (d.subGoal || '').replace(/\s*·\s*Pending:.*$/, '').replace(/^Pending:.*$/, '')
+  return { ...d, mainGoal: 'Beat the dragon', stage, current: d.headline, step, pending: pendingLabel }
 }
 // SUBGOAL_STALE_SYNC_V1 (audit1325 P2): currentGoal is the sub-step text set
 // inside a skill (e.g. 'Retrieve known bed 47 blocks away'). Nothing cleared
@@ -233,6 +260,95 @@ function starvationQueueLockDecision (queue, opts = {}) {
   const head = headIds.map(id => q.find(t => t.id === id) || { id, label: labels[id], tool: [] })
   const rest = q.filter(t => !headIds.includes(t.id) && !escape.includes(t))
   return { ordered: [...escape, ...head, ...rest].slice(0, 4), locked: true, reason: 'urgency ' + urgency + ' carryCooked ' + carry + ' chestCooked ' + chest }
+}
+
+// PLANNER_AUTHORITY_V1 (2026-12-16 item 3, local dispatch downgrade):
+// general goals are chosen by the planner from information; local code
+// only supplies candidates/cost/risk/feasibility and lifesaving reflexes.
+// Baseline: planner wrote 52 plans/2h while mainLoop still started 190
+// local skills/2h at the same ActionManager priority (normal=30=plan),
+// so the local ladder competed with the plan it was supposed to serve.
+// Now: local general skills enqueue at autopilot priority (below plan and
+// adopted danmaku), and at a task boundary with a fresh/remaining plan --
+// or while waiting one planner roundtrip for a new plan -- mainLoop does
+// only safe low-risk work instead of dispatching its own general ladder.
+// Planner slow/failure fallback: after the wait window (engineering
+// parameter C, sized from measured planner roundtrip ~20-36s + 60s
+// harness cooldown) the local ladder resumes so the bot never stands
+// idle forever; every fallback dispatch is logged as such.
+const PLANNER_WAIT_MS = 90000 // C: one planner roundtrip + cooldown
+function plannerAuthorityDecision (o = {}) {
+  const planAgeMs = o.planAgeMs == null ? Infinity : o.planAgeMs
+  const planRemaining = o.planRemaining || 0
+  const adoptedRemaining = o.adoptedRemaining || 0
+  const waitMs = o.waitMs || PLANNER_WAIT_MS
+  if (o.danger) return { mode: 'reflex', localGeneral: false, reason: 'lifesaving reflex owns the slot' }
+  if (adoptedRemaining > 0) return { mode: 'adopted', localGeneral: false, reason: 'adopted danmaku command remaining ' + adoptedRemaining }
+  if (planRemaining > 0) return { mode: 'planner', localGeneral: false, reason: 'planner plan remaining ' + planRemaining + ' age ' + Math.round(planAgeMs / 1000) + 's' }
+  if (planAgeMs < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'waiting one planner roundtrip, plan age ' + Math.round(planAgeMs / 1000) + 's' }
+  if ((o.sincePlanExhaustedMs == null ? Infinity : o.sincePlanExhaustedMs) < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'plan exhausted ' + Math.round((o.sincePlanExhaustedMs || 0) / 1000) + 's ago, planner re-triggered' }
+  return { mode: 'local_fallback', localGeneral: true, reason: 'planner slow/failure fallback after wait window, plan age ' + (Number.isFinite(planAgeMs) ? Math.round(planAgeMs / 1000) + 's' : 'none') }
+}
+function _readQueueFile (file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
+function plannerAuthorityState () {
+  const now = Date.now()
+  const plan = _readQueueFile(path.join(__dirname, 'plan-queue.json'))
+  const adopted = _readQueueFile(path.join(__dirname, 'adopted-queue.json'))
+  const mc = _readQueueFile(path.join(__dirname, 'mindcraft-state.json')) || {}
+  const labels = [mc.currentAction || '', ...(mc.queue || [])]
+  const countPrefix = pre => labels.filter(l => String(l).startsWith(pre)).length
+  const planAgeMs = plan && plan.createdAt ? now - Date.parse(plan.createdAt) : Infinity
+  const adoptedAgeMs = adopted && adopted.createdAt ? now - Date.parse(adopted.createdAt) : Infinity
+  // Remaining = tasks the overlay still holds; a fresh plan not yet picked
+  // up also counts as remaining so local work does not race ahead of it.
+  let planRemaining = countPrefix('plan:')
+  if (!planRemaining && plan && Array.isArray(plan.tasks) && planAgeMs < 30000 && globalThis.__authorityPlanSeenId !== plan.id) planRemaining = plan.tasks.length
+  if (plan && plan.id && planAgeMs < 30000) globalThis.__authorityPlanSeenId = plan.id
+  if (plan && plan.id && planRemaining > 0) globalThis.__planExhaustedAt = 0
+  else if (plan && plan.id && globalThis.__authorityPlanSeenId === plan.id && !globalThis.__planExhaustedAt) globalThis.__planExhaustedAt = now
+  const adoptedRemaining = adoptedAgeMs < 600000 ? countPrefix('adopted:') : 0
+  const danger = !!(globalThis.__inWaterReflex || globalThis.__combatReflex || globalThis.__digInBusy || physicallyInWater())
+  const decision = plannerAuthorityDecision({ planAgeMs, planRemaining, adoptedRemaining, danger,
+    sincePlanExhaustedMs: globalThis.__planExhaustedAt ? now - globalThis.__planExhaustedAt : Infinity })
+  return { ...decision, planId: plan && plan.id, planAgeMs: Number.isFinite(planAgeMs) ? planAgeMs : null,
+    planTasks: plan && Array.isArray(plan.tasks) ? plan.tasks.map(t => t.id) : [], planRemaining, adoptedRemaining,
+    candidates: localCandidateFacts() }
+}
+function localCandidateFacts () {
+  if (globalThis.__localCandidatesAt && Date.now() - globalThis.__localCandidatesAt < 3000) return globalThis.__localCandidates || []
+  // Candidates are information for the planner (id + local score +
+  // feasibility/risk facts), never a local dispatch order.
+  try {
+    const scores = {}
+    try { for (const r of envTaskScores()) scores[r.id] = r.score } catch {}
+    const near = nearestHostile(24)
+    const out = (taskQueue || []).slice(0, 4).map(t => ({ id: t.id, label: t.label, score: scores[t.id] ?? null,
+      cooling: (() => { try { return !!taskCooling(t.id) } catch { return false } })(),
+      risk: near ? 'hostile ' + near.name + '@' + Math.round(near.d || 99) : (isNight() ? 'night' : 'day') }))
+    globalThis.__localCandidates = out; globalThis.__localCandidatesAt = Date.now(); return out
+  } catch { return [] }
+}
+function localCandidatesBriefLine () {
+  try {
+    const a = plannerAuthorityState()
+    const c = a.candidates.map(x => x.id + (x.score != null ? '(score ' + x.score + ')' : '') + (x.cooling ? '[cooling]' : '')).join(', ') || 'none'
+    return '- Local candidates (PLANNER_AUTHORITY_V1, information not dispatch): ' + c + '; authority mode=' + a.mode + ' (' + a.reason + '); plan remaining=' + a.planRemaining + '. General goals are yours to choose from all facts; local code only supplies candidates/cost/risk/feasibility and lifesaving reflexes, and falls back to safe low-risk work while waiting for your plan.\n'
+  } catch { return '' }
+}
+function requestPlannerRound (reason) {
+  // Ask the harness planner for a new plan when the old one is exhausted.
+  // Never overwrite an unacked high-priority trigger (death/danmaku urgent).
+  try {
+    const now = Date.now()
+    if (now - (globalThis.__plannerRequestAt || 0) < 45000) return false
+    const trigFile = path.join(__dirname, 'planner-trigger.json')
+    const cur = _readQueueFile(trigFile)
+    if (cur && !cur.acked && ['death', 'low_hp', 'damage', 'kicked', 'watchdog_restart', 'danmaku_urgent'].includes(cur.type)) return false
+    globalThis.__plannerRequestAt = now
+    fs.writeFileSync(trigFile, JSON.stringify({ at: new Date(now).toISOString(), type: 'queue_low', detail: { reason, candidates: localCandidateFacts().map(c => c.id) }, acked: false, source: 'bot_planner_authority' }, null, 2))
+    log('[planner authority] requested planner round:', reason)
+    return true
+  } catch { return false }
 }
 function displayGoalText () { return goalDisplay().headline }
 function commitGoalSuffix () { const d = goalDisplay(); return d.subGoal ? '｜小目標:' + d.subGoal : '' }
@@ -2900,8 +3016,8 @@ function refreshQueue (reason) {
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
-  if (pin && _starveLock.locked && !['chestStore', 'eat', 'escapeWater', 'fleeOrFight'].includes(pin.id)) { const _lockHead = taskQueue.filter(t => ['escapeWater', 'fleeOrFight', 'chestStore', 'eat'].includes(t.id)); taskQueue = [..._lockHead, { id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending recovery:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id && !_lockHead.includes(t))].slice(0, 4) } // STARVATION_QUEUE_LOCK_V1 pending resume waits until fed
-  else if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending recovery:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
+  if (pin && _starveLock.locked && !['chestStore', 'eat', 'escapeWater', 'fleeOrFight'].includes(pin.id)) { const _lockHead = taskQueue.filter(t => ['escapeWater', 'fleeOrFight', 'chestStore', 'eat'].includes(t.id)); taskQueue = [..._lockHead, { id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id && !_lockHead.includes(t))].slice(0, 4) } // STARVATION_QUEUE_LOCK_V1 pending resume waits until fed
+  else if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
   if (preview && preview !== queuePreview) {
     queuePreview = preview
@@ -3151,7 +3267,7 @@ async function _runSkillUnguarded (name, fn, verify, meta = {}) {
       innerRan = true
       innerResult = await _runSkillUnguarded(name, fn, verify) // depth>0 now: private queue serializes vs nested dispatch
       return innerResult
-    }, { priority: _REFLEX_SKILLS.has(name) ? 'reflex' : 'normal' })
+    }, { priority: _REFLEX_SKILLS.has(name) ? 'reflex' : 'autopilot' }) // PLANNER_AUTHORITY_V1 local general work below plan(30)/adopted(35)
     if (!innerRan) { meta.skipped = true; log('[single execution slot] ActionManager dedup/full, skipping', name, r?.message || ''); return false }
     return innerResult
   }
@@ -3678,7 +3794,7 @@ function readAdvancements () {
   _advAt = Date.now(); bot.museAdvancements = bot.duetAdvancements = _advCache; return _advCache
 }
 
-function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[substep]' : '[goal switch]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `reason:${reason}` : '', posStr()); currentGoal = g; try { touchInfoMemory('goal', true) } catch {} const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${day}｜Advancements ${adv.doneCount}/${adv.total}｜${displayGoalText()}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
+function setGoal (g, reason = '') { if (g !== currentGoal) { lastGoalChangeAt = Date.now(); log(taskCommit ? '[substep]' : '[goal switch]', taskCommit ? taskCommit.id + ':' : '', currentGoal, '→', g, reason ? `reason:${reason}` : '', posStr()); currentGoal = g; try { touchInfoMemory('goal', true) } catch {} const day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const adv = readAdvancements(); bot.museGoalDisplay = goalDisplay(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${day}｜Advancements ${adv.doneCount}/${adv.total}｜${displayGoalText()}` + commitGoalSuffix() } } // TASK_COMMIT_V1:承諾中小目標固定顯示,子步驟切換不算換目標
 
 
 
@@ -4940,7 +5056,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + (typeof localCandidatesBriefLine === 'function' ? localCandidatesBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -4955,7 +5071,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       minutesToDawn: tod == null ? null : +(((24000 - tod) % 24000) / 1000).toFixed(1),
       minutesToNight: +(nightRisk().secondsToSpawn / 60).toFixed(1), minutesToSpawn: +(nightRisk().secondsToSpawn / 60).toFixed(1),
       day: bot.time ? Math.floor(bot.time.age / 24000) + 1 : null, survival: (() => { const _sv = survivalInfo(); bot.museSurvival = _sv; return _sv })(), survivalDays: bot.museSurvival ? bot.museSurvival.survivalDays : 0, worldDay: bot.museSurvival ? bot.museSurvival.worldDay : null, playDays: bot.museSurvival ? bot.museSurvival.playDays : null, isNight: typeof isNight === 'function' ? isNight() : null,
-      goal: currentGoal, goalDisplay: (() => { try { return goalDisplay() } catch { return null } })(), sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState(), survivalSince: _fsmPrev ? _fsmPrev.since : null, survivalViolations: _fsmViolations.map(v => v.id) }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
+      plannerAuthority: (() => { try { return plannerAuthorityState() } catch { return null } })(), goal: currentGoal, goalDisplay: (() => { try { return goalDisplay() } catch { return null } })(), sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState(), survivalSince: _fsmPrev ? _fsmPrev.since : null, survivalViolations: _fsmViolations.map(v => v.id) }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
       threat: { hostiles, nearest: hostiles[0] || null, creeperClose: hostiles.some(e => e.name === 'creeper' && e.dist < 8),
         score: hostiles.reduce((a, e) => a + Math.max(0, 24 - e.dist), 0), level: hostiles.some(e => e.dist < 6) ? 'high' : hostiles.some(e => e.dist < 14) ? 'medium' : hostiles.length ? 'low' : 'none' },
       recentEvents: recentEvents.slice(-12), metrics: metricsSnapshot(), eventBus: eventBus.stats(),
@@ -4973,7 +5089,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
     bot.museSheltered = !!(sheltered || isEnclosedNow())
-    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${_day}｜Advancements ${_adv.doneCount}/${_adv.total}｜${displayGoalText()}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
+    try { const _day = bot.time ? Math.floor(bot.time.age / 24000) + 1 : 1; const _adv = readAdvancements(); bot.museGoalDisplay = goalDisplay(); bot.museGoal = bot.duetGoal = `Muse All Advancements Challenge Day ${_day}｜Advancements ${_adv.doneCount}/${_adv.total}｜${displayGoalText()}` + commitGoalSuffix() } catch {} // TASK_COMMIT_V1直播小目標進度每3s刷新
     ++_stateTmpSeq; writeAtomic(STATE_FILE, () => JSON.stringify(snap)) // ATOMIC_WRITE_V1: one write in flight, latest wins (async fs.writeFile + renameSync could land out of order)
     const _snapMs = Date.now() - _snapT0; if (_snapMs > 200) log('[state snapshot slow]', _snapMs, 'ms lag=', globalThis.__loopLagMs || 0, 'skill=', currentSkill || 'none')
   } catch (e) { log('[state snapshot failed]', e.message) } finally { _snapshotBusy = false }
@@ -12760,7 +12876,23 @@ async function mainLoop () {
           continue
         }
       }
-      // 規劃層：依開局關鍵路徑，一次做完一個主任務
+      // PLANNER_AUTHORITY_V1: general goals belong to the planner. With a
+      // fresh/remaining plan, or while waiting one planner roundtrip, do
+      // only safe low-risk work here; the local ladder below is fallback
+      // for planner slow/failure (and prerequisite survival chain when
+      // the wait window has passed), never a competing dispatch.
+      { const _auth = plannerAuthorityState()
+        if (!_auth.localGeneral) {
+          if (_auth.mode === 'safe_wait') requestPlannerRound(_auth.reason)
+          if (globalThis.__authorityLogMode !== _auth.mode) { globalThis.__authorityLogMode = _auth.mode; log('[planner authority]', _auth.mode, _auth.reason, 'plan=', (_auth.planTasks || []).join(',')) }
+          if (armorUpgradeAvailable()) await runSkill('equipArmor', () => equipBestArmor(), () => !armorUpgradeAvailable())
+          else if (organizeFragmentation(bot.inventory.slots).score >= 34) await runSkill('organizeInventory', () => organizeInventory(), () => hotbarOk())
+          else await productiveWait(8000, 'Planner authority: safe low-risk wait (' + _auth.mode + ')')
+          continue
+        }
+        if (globalThis.__authorityLogMode !== 'local_fallback') { globalThis.__authorityLogMode = 'local_fallback'; log('[planner authority] local_fallback', _auth.reason) }
+      }
+      // 規劃層：planner 慢/失敗 fallback，一次做完一個主任務
       const hasPick = inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 any tier counts
       if (!hasPick) {
         if (countAny(LOGS) + countAny(PLANKS) / 4 < 4) {

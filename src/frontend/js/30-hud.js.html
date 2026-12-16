@@ -406,6 +406,16 @@
         const smallGoal = (parts.find(t => /^(小目標|small goal|sub-goal)/i.test(t)) || '').replace(/^(小目標|small goal|sub-goal)[:：]\s*/i, '')
           .replace(/\s+\d+s\s+(第\d+\/\d+次|No\.\d+\/\d+\s*times).*$/i, '').replace(/\s+(待恢復|pending resume).*$/i, '').trim() || 'Planning'
         const goal = parts.filter((t, i) => i > 0 && !/^(成就|Advancements)/.test(t) && !/^(小目標|small goal|sub-goal)/i.test(t)).join(' | ').replace(/\b(?:Advancements|成就)\s*\d+\s*\/\s*\d+\b/gi, '').replace(/\s*\|\s*(?=\|)|^\s*\|\s*|\s*\|\s*$/g, '').trim() || 'Exploring' // ADV_NOT_IN_CURRENT_V1:Current內嵌的Advancements計數也剝除
+        // HUD_GOAL_HIERARCHY_V1 (2026-12-16 user goal hierarchy): card layers
+        // top->bottom Main goal / Stage (main-line sub-goal) / Current (most
+        // prominent, actually executing) / Step+Pending (smallest). Prefer
+        // structured s.goalDisplay from bot; string parsing is only fallback.
+        const gd = s.goalDisplay || {}
+        const stageGoal = gd.stage || (s.humanOpening && (s.humanOpening.stage || (s.humanOpening.mainline && s.humanOpening.mainline.label))) || (s.boldProgress && s.boldProgress.stageLabel) || 'Survival basics'
+        const currentGoal = gd.current || gd.headline || goal
+        const stepGoal = gd.step != null ? gd.step : smallGoal
+        const pendingGoal = gd.pending || ''
+        const stepText = [stepGoal, pendingGoal ? 'Pending: ' + pendingGoal : ''].filter(Boolean).join(' · ') || 'Planning'
         const cell = (k, v) => v ? '<span class="goal-cell"><small>' + k + '</small><b>' + esc(v) + '</b></span>' : ''
         // GAME_TIME_V1 遊戲時間/晝夜：tod 0=06:00、6000=正午、12000=18:00 日落、18000=午夜
         const tod = s.timeOfDay
@@ -434,9 +444,10 @@
         const survived = survivedDays != null ? '<span class="survived-pill" title="In-game days survived on the current life (resets on death)"><small>Survived</small><b>' + survivedDays + '</b><small>days</small></span>' : ''
         const playedDays = s.worldDay ?? (s.survival && s.survival.worldDay) ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
         const goalBarHtml =
-          '<div class="goal-head"><span class="goal-head-title">🎯 ' + esc(title) + '</span>' + survived + '</div>' +
-          '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(goal)) + '</b></div>' +
-          '<div class="goal-row goal-small"><small>Sub-goal</small><b>' + esc(window.__duetEn(smallGoal)) + '</b></div>' +
+          '<div class="goal-head"><span class="goal-head-title">🎯 Main goal: ' + esc(gd.mainGoal || title) + '</span>' + survived + '</div>' +
+          '<div class="goal-row goal-stage"><small>Stage</small><b>' + esc(window.__duetEn(stageGoal)) + '</b></div>' +
+          '<div class="goal-row goal-current"><small>Current</small><b>' + esc(window.__duetEn(currentGoal)) + '</b></div>' +
+          '<div class="goal-row goal-small"><small>Step</small><b>' + esc(window.__duetEn(stepText)) + '</b></div>' +
           '<span class="goal-cells goal-meta">' + cell('Game time', gameTime) +
           cell('Days played', playedDays != null ? '📅 Day ' + playedDays : '') +
           cell('Deaths', Math.max(s.deaths || 0, window.__deaths || 0) > 0 || s.deaths != null || window.__deaths != null ? '💀 ' + Math.max(s.deaths || 0, window.__deaths || 0) : '') +

@@ -12,10 +12,11 @@ assert.deepStrictEqual(
   { headline: 'Collect food', subGoal: 'Hunt pig for food' })
 // urgent reflex takes headline even when nested
 assert.strictEqual(goalDisplayDecision({ commitLabel: 'Avoid / fight hostile', commitId: 'fleeOrFight', nested: true, parentLabel: 'Collect food', urgent: true, currentGoal: 'Avoid danger creeper' }).headline, 'Avoid / fight hostile')
-// soon-due pending is incumbent during interim filler
+// HUD_PENDING_LABEL_V1: soon-due pending no longer seizes the headline
+// during interim work; running commit headlines, pending named in sub-goal
 assert.deepStrictEqual(
   goalDisplayDecision({ commitLabel: 'Organize backpack', commitId: 'organizeInventory', pendingLabel: 'Store / restock supplies', pendingId: 'chestStore', pendingResumeInMs: 30000, currentGoal: 'Organize inventory' }),
-  { headline: 'Store / restock supplies', subGoal: 'Organize inventory' })
+  { headline: 'Organize backpack', subGoal: 'Organize inventory · Pending: Store / restock supplies' })
 // long-deferred pending does not stick the headline
 assert.strictEqual(goalDisplayDecision({ commitLabel: 'Mine underground for iron/coal', commitId: 'staircaseMine', pendingLabel: 'Store / restock supplies', pendingId: 'chestStore', pendingResumeInMs: 3600000, currentGoal: 'Staircase mine' }).headline, 'Mine underground for iron/coal')
 assert.strictEqual(goalDisplayDecision({ pendingLabel: 'Store / restock supplies', pendingResumeInMs: 3600000, currentGoal: 'Mine iron' }).headline, 'Mine iron')
