@@ -195,6 +195,25 @@ function goalQueueHysteresisDecision (prevHeadId, queue, opts = {}) {
   if (opts.headSince && ageMs > 90000) return { ordered: q, held: false }
   return { ordered: [q[idx], ...q.filter((_, i) => i !== idx)], held: true }
 }
+// STARVATION_QUEUE_LOCK_V1 (danmaku arch: goal kept flipping while starving,
+// chest had 7 cooked food, carry 0): when satiety urgency is high and cooked
+// food is actually reachable (carried or in a known chest), chestStore->eat
+// is the stable queue head until fed. Queue-head hysteresis and due pending
+// resumes must not flip the head to collect/hunt/shelter/bed/mining first;
+// escape/flee reflex tasks still go ahead. Pure decision, testable.
+function starvationQueueLockDecision (queue, opts = {}) {
+  const q = (queue || []).slice()
+  const urgency = +opts.urgency || 0
+  const carry = +opts.carryCooked || 0
+  const chest = +opts.chestCooked || 0
+  if (urgency < 10 || (carry <= 0 && chest <= 0)) return { ordered: q, locked: false, reason: 'not starving or no reachable cooked food' }
+  const labels = { chestStore: 'Get cooked food from chest', eat: 'Eat until fed' }
+  const headIds = carry > 0 ? ['eat', ...(chest > 0 ? ['chestStore'] : [])] : ['chestStore', 'eat']
+  const escape = q.filter(t => ['escapeWater', 'fleeOrFight'].includes(t.id))
+  const head = headIds.map(id => q.find(t => t.id === id) || { id, label: labels[id], tool: [] })
+  const rest = q.filter(t => !headIds.includes(t.id) && !escape.includes(t))
+  return { ordered: [...escape, ...head, ...rest].slice(0, 4), locked: true, reason: 'urgency ' + urgency + ' carryCooked ' + carry + ' chestCooked ' + chest }
+}
 function displayGoalText () { return goalDisplay().headline }
 function commitGoalSuffix () { const d = goalDisplay(); return d.subGoal ? '｜小目標:' + d.subGoal : '' }
 
@@ -2501,7 +2520,9 @@ function planQueue () { // FOOD_CORE_V1 planQueue
 function refreshQueue (reason) {
   const _prevHead = taskQueue[0] && taskQueue[0].id // GOAL_HYSTERESIS_V2 incumbent next-up
   taskQueue = applyDbDecisionBias(planQueue()) // DB_DECISION_WIRING_V1
-  if (!taskCommit && _prevHead) {
+  let _starveLock = { locked: false }
+  try { const _r = foodReserve(); _starveLock = starvationQueueLockDecision(taskQueue, { urgency: _r.satietyUrgency, carryCooked: _r.carryCooked, chestCooked: _r.chestCooked }); if (_starveLock.locked) { taskQueue = _starveLock.ordered; if (Date.now() - (globalThis.__starveLockLogAt || 0) > 30000) { globalThis.__starveLockLogAt = Date.now(); log('[starvation queue lock] STARVATION_QUEUE_LOCK_V1 head', taskQueue.map(t => t.id).join('>'), _starveLock.reason) } } } catch {}
+  if (!_starveLock.locked && !taskCommit && _prevHead) {
     const _cooling = taskQueue.filter(t => { try { return taskCooling(t.id) } catch { return false } }).map(t => t.id)
     const _hold = goalQueueHysteresisDecision(_prevHead, taskQueue, { now: Date.now(), headSince: globalThis.__queueHeadSince || 0, coolingIds: _cooling })
     if (_hold.held) { if (globalThis.__queueHoldLog !== _prevHead + '>' + taskQueue[0].id) { globalThis.__queueHoldLog = _prevHead + '>' + taskQueue[0].id; log('[goal hysteresis] GOAL_HYSTERESIS_V2 queue head held', _prevHead, 'over', taskQueue[0].id, '(switching cost, incumbent still viable)') } taskQueue = _hold.ordered }
@@ -2510,7 +2531,8 @@ function refreshQueue (reason) {
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
-  if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending recovery:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
+  if (pin && _starveLock.locked && !['chestStore', 'eat', 'escapeWater', 'fleeOrFight'].includes(pin.id)) { const _lockHead = taskQueue.filter(t => ['escapeWater', 'fleeOrFight', 'chestStore', 'eat'].includes(t.id)); taskQueue = [..._lockHead, { id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending recovery:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id && !_lockHead.includes(t))].slice(0, 4) } // STARVATION_QUEUE_LOCK_V1 pending resume waits until fed
+  else if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending recovery:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
   if (preview && preview !== queuePreview) {
     queuePreview = preview
@@ -7177,6 +7199,32 @@ function chestAccessDecision (i = {}) {
   if (i.key && i.key === i.failKey && i.now - i.failAt < 90000) return 'defer_recent_failure'
   return 'open'
 }
+// AUDIT1255 CHEST_LID_CLEAR_V1:箱蓋機制資訊——上方一格被不透明實心方塊壓住就打不開,
+// 只延後會永遠打不開(實證:封閉庇護所內箱-45,68,879上方dirt,箱內熟食7、food0/hp8,
+// chestStore連續0秒失敗)。上方是可挖的普通方塊、上方再上一格無流體/落沙風險、
+// 不是功能/貴重方塊時,先挖掉淨空箱蓋再開箱;挖不掉才延後。這是機制資訊+原語,不是策略分支。
+function chestLidClearDecision (i = {}) {
+  const name = i.aboveName || ''
+  if (!name || name === 'air' || name === 'cave_air') return { action: 'open', reason: 'lid already clear' }
+  const never = /^(bedrock|water|lava|flowing_water|flowing_lava|tnt|spawner|chest|trapped_chest|ender_chest|barrel|furnace|blast_furnace|smoker|crafting_table|enchanting_table|anvil|chipped_anvil|damaged_anvil|brewing_stand|beacon|respawn_anchor|.*_shulker_box|.*_bed|.*_door|.*_sign)$/
+  if (never.test(name)) return { action: 'defer', reason: 'functional/undiggable above lid: ' + name }
+  const adj = i.adjNames || []
+  if (adj.some(n => ['water', 'flowing_water', 'lava', 'flowing_lava'].includes(n))) return { action: 'defer', reason: 'fluid adjacent to lid block, digging would flood' }
+  if (['sand', 'gravel', 'red_sand'].includes(i.aboveAboveName)) return { action: 'defer', reason: 'falling block above lid block would re-block/collapse' }
+  if (name === 'obsidian' && !i.hasPickaxe) return { action: 'defer', reason: 'obsidian lid block, no pickaxe' }
+  return { action: 'clear', reason: 'diggable lid block: ' + name }
+}
+// WITHDRAW_MAKE_ROOM_V1 (2026-12-16 stuck audit):實證箱蓋挖開、存入超額成功後,
+// withdraw cooked_beef 仍報 inventory full(存入釋放的格子未同步/格子仍被低價值堆疊佔),
+// chestStore 卻以存入增量報 success 離開,food0 繼續餓。資訊:背包格是稀缺資源,
+// 取高價值物資前先把低價值整堆存回同一箱騰格;這是格子成本定價,不是策略選項。
+function withdrawMakeRoomDecision (carry = {}, wantName = '') {
+  const bulk = ['cobblestone','cobbled_deepslate','dirt','andesite','diorite','granite','gravel','tuff','raw_copper','netherrack','sand','red_sand','stone','deepslate']
+  const cands = Object.keys(carry).filter(n => carry[n] > 0 && n !== wantName && bulk.includes(n))
+    .sort((a, b) => bulk.indexOf(a) - bulk.indexOf(b) || carry[b] - carry[a])
+  if (!cands.length) return null
+  return { name: cands[0], count: carry[cands[0]], reason: 'lowest-value bulk stack frees a slot for ' + wantName }
+}
 async function chestDepositWithdraw () { // audit0455:findBaseChest->ensureBasics->organizeInventory->chestDepositWithdraw無重入守衛遞迴,chestStore卡425s+洗版4010行,hp2.3被忽略
   if (__chestBusy) return false
   // NO_THRESHOLD:低血存箱門刪除
@@ -7195,8 +7243,20 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
     chestBlock = placed
   }
   const __chestKey = chestBlock.position.x + ',' + chestBlock.position.y + ',' + chestBlock.position.z
-  const __above = bot.blockAt(chestBlock.position.offset(0, 1, 0))
-  const __access = chestAccessDecision({ key: __chestKey, failKey: __chestFail.key, failAt: __chestFail.at, now: Date.now(), aboveBlocked: !!(__above && __above.boundingBox === 'block' && __above.transparent === false) })
+  let __above = bot.blockAt(chestBlock.position.offset(0, 1, 0))
+  let __access = chestAccessDecision({ key: __chestKey, failKey: __chestFail.key, failAt: __chestFail.at, now: Date.now(), aboveBlocked: !!(__above && __above.boundingBox === 'block' && __above.transparent === false) })
+  if (__access === 'defer_blocked_above' && __above) { // AUDIT1255 CHEST_LID_CLEAR_V1
+    const __lidPos = chestBlock.position.offset(0, 1, 0)
+    const __adj = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].map(o => { const b = bot.blockAt(__lidPos.offset(o[0], o[1], o[2])); return b ? b.name : 'air' })
+    const __lid = chestLidClearDecision({ aboveName: __above.name, aboveAboveName: __adj[2], adjNames: __adj, hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')) })
+    if (__lid.action === 'clear') {
+      log('[chest lid clear] AUDIT1255', __chestKey, __lid.reason, 'digging lid block before opening')
+      try { await digBlock(__above) } catch (e) { log('[chest lid clear failed]', e.message) }
+      __above = bot.blockAt(__lidPos)
+      __access = chestAccessDecision({ key: __chestKey, failKey: __chestFail.key, failAt: __chestFail.at, now: Date.now(), aboveBlocked: !!(__above && __above.boundingBox === 'block' && __above.transparent === false) })
+      log('[chest lid clear] AUDIT1255 result above=', __above ? __above.name : 'none', 'access=', __access)
+    } else log('[chest lid clear deferred] AUDIT1255', __chestKey, __lid.reason)
+  }
   if (__access !== 'open') { log('[chest access deferred] AUDIT0225', __access, __chestKey, 'above=', __above ? __above.name : 'none'); return false }
   let acted = false; let checked = false
   try {
@@ -7235,7 +7295,23 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
         const move = Math.min(remain, ci.count)
         const _beforeWd = count(name)
         try { await chest.withdraw(ci.type, null, move); acted = true; log('[take from chest]', name, 'x' + move) }
-        catch (e) { if (count(name) > _beforeWd) { acted = true; log('[take from chest] Incremental check succeeded', name, _beforeWd, '->', count(name), e.message) } else { log('[take from chest failed]', name, e.message, 'continue with next item'); break } }
+        catch (e) {
+          if (count(name) > _beforeWd) { acted = true; log('[take from chest] Incremental check succeeded', name, _beforeWd, '->', count(name), e.message) } else {
+            // WITHDRAW_MAKE_ROOM_V1:等存入同步後重試;仍滿則存回低價值整堆騰格再取,不直接放棄熟食
+            let __got = false
+            for (let __try = 0; __try < 3 && !__got; __try++) {
+              await sleep(600)
+              if (__try === 1) {
+                const __carryNow = {}; for (const it2 of inv()) __carryNow[it2.name] = (__carryNow[it2.name] || 0) + it2.count
+                const __room = withdrawMakeRoomDecision(__carryNow, name)
+                if (__room) { const __it = item(__room.name); if (__it) { try { await chest.deposit(__it.type, null, __room.count); log('[withdraw make room] WITHDRAW_MAKE_ROOM_V1 deposited', __room.name, 'x' + __room.count, __room.reason, 'freeSlots=', freeSlots()) } catch (e2) { log('[withdraw make room failed]', __room.name, e2.message) } } }
+              }
+              const ci2 = chest.containerItems().find(i => i.name === name); if (!ci2) break
+              try { await chest.withdraw(ci2.type, null, Math.min(move, ci2.count)); __got = true; acted = true; log('[take from chest] WITHDRAW_MAKE_ROOM_V1 retry ok', name, 'x' + move, 'try', __try) } catch (e2) { if (count(name) > _beforeWd) { __got = true; acted = true } }
+            }
+            if (!__got) { log('[take from chest failed]', name, e.message, 'continue with next item'); break }
+          }
+        }
         if (/(_sword|_pickaxe|_axe|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots)$/.test(name) || ['shield','bow','crossbow'].includes(name)) __withdrewGear = true
         if (['rotten_flesh','poisonous_potato'].includes(name)) __cleanupTaken += move
         remain -= move; await sleep(100)
@@ -7251,6 +7327,7 @@ async function chestDepositWithdrawInner () { // FOOD_CORE_V1 chest
   if (bot.food < 18 && countAny(COOKED_FOODS) > 0) { try { await eatIfNeeded(); log('[home food return] ate after restock, hunger=', bot.food) } catch {} } // HOME_FOOD_RETURN_V1 do not wait for the queue to eat
   const r = foodReserve()
   log('[food chest storage]', 'Cooked food on hand', reserve0.carryCooked, '->', r.carryCooked, '/', FOOD_TARGET.carry, 'Chest cooked food', reserve0.chestCooked, '->', r.chestCooked, '/', FOOD_TARGET.chest, 'Surplus supplies', excess0, '->', storageExcess(), 'acted=', acted, 'checked=', checked)
+  if (checked && r.carryCooked === 0 && r.chestCooked > 0 && bot.food < 18) { log('[food chest storage] WITHDRAW_MAKE_ROOM_V1 incomplete: cooked food still in chest, none carried, hunger=', bot.food); return false }
   return acted || (checked && excess0 === 0 && reserve0.deficitCarry === 0)
 }
 let __organizeBusy = false

@@ -38,4 +38,23 @@ assert(Math.abs((dSleep.utilities.sleep - dShelter.utilities.sleep) - 1.4) < 0.0
 assert(src.includes('nested: !!_outerCommit'))
 assert(src.includes("dispatchCoolingDecision(name, taskCooling(name)) === 'defer'"))
 assert(src.includes("collectFood: 'Collect food'"))
+
+// STARVATION_QUEUE_LOCK_V1: starving + chest cooked food locks chestStore->eat
+assert(src.includes('STARVATION_QUEUE_LOCK_V1'))
+assert.deepStrictEqual(
+  starvationQueueLockDecision([{ id: 'collectFood' }, { id: 'nightShelter' }, { id: 'eat' }, { id: 'chestStore' }], { urgency: 18.74, carryCooked: 0, chestCooked: 7 }).ordered.map(t => t.id),
+  ['chestStore', 'eat', 'collectFood', 'nightShelter'])
+assert.deepStrictEqual(
+  starvationQueueLockDecision([{ id: 'getWoolBed' }, { id: 'staircaseMine' }], { urgency: 18.74, carryCooked: 0, chestCooked: 7 }).ordered.map(t => t.id),
+  ['chestStore', 'eat', 'getWoolBed', 'staircaseMine'])
+assert.deepStrictEqual(
+  starvationQueueLockDecision([{ id: 'collectFood' }], { urgency: 12, carryCooked: 2, chestCooked: 7 }).ordered.map(t => t.id),
+  ['eat', 'chestStore', 'collectFood'])
+assert.strictEqual(starvationQueueLockDecision([{ id: 'collectFood' }], { urgency: 3, carryCooked: 0, chestCooked: 7 }).locked, false)
+assert.strictEqual(starvationQueueLockDecision([{ id: 'collectFood' }], { urgency: 18, carryCooked: 0, chestCooked: 0 }).locked, false)
+assert.deepStrictEqual(
+  starvationQueueLockDecision([{ id: 'collectFood' }, { id: 'escapeWater' }], { urgency: 18, carryCooked: 0, chestCooked: 7 }).ordered.map(t => t.id),
+  ['escapeWater', 'chestStore', 'eat', 'collectFood'])
+assert(src.includes('pending resume waits until fed'))
+
 console.log('test-goal-hysteresis PASS')
