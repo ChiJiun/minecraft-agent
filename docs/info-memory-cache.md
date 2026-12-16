@@ -142,3 +142,30 @@ ring, so respawn/planner decisions could not cite them from the cache.
 - Legacy deaths before this feature are backfilled from `memory.lastDeath` +
   `memory.deathReviews` with `source:'legacy-backfill'`, `nearby:null`
   (honest unknown) and lower confidence.
+
+## Bed facts (BED_INFO_CACHE_V1)
+
+Placed/known bed positions are in the cache, and whether a bed at a given
+spot should be retrieved is priced as information for the agent to judge —
+not a prescribed option.
+
+- Capture/dynamic updates: placing, sleeping, and daytime right-click
+  (respawn set) record `memory.bed` + `places.bed` with name/color, source
+  (anchor/beside/village/sleep/salvage), `placedAt`, `respawnSetAt`,
+  `lastSleptAt`; the 20 s scan and block-update mutation record discovered
+  beds in `places.beds` without overwriting a placed/village source;
+  breaking either half of a bed clears the respawn anchor and tombstones
+  the fact; retrieving a bed forgets both halves.
+- Anti-stacking: the two blocks of one bed merge into a single known bed,
+  preferring the recorded respawn coordinate.
+- Decision use: info-memory `bed` (`respawn` + `known` + carried beds /
+  wool / planks / canCraftBed / nearest sheep replacement facts), mirrored
+  in `state.infoMemory.bed` and a planner-brief "Bed information" line.
+  Each bed carries dist/dy from the bot, anchor kind + distance and
+  placement (at/near/away from anchor), source, age, nearby danger count,
+  light when loaded, and continuous `keepValue` / `retrieveValue` /
+  replacement / travel / risk values: respawn value decays away from base
+  anchors, replacement cost follows carried beds and same-color wool, and
+  travel/risk price retrieval. The agent judges retrieve, keep, sleep, or
+  relocate from those facts; the wake-up reclaim primitive only consumes
+  the same values locally.

@@ -252,5 +252,55 @@
     "phase": "day",
     "timeOfDay": 1000,
     "weather": "clear"
+  },
+  "bed": {
+    "respawn": {
+      "name": "white_bed",
+      "color": "white",
+      "x": 0,
+      "y": 64,
+      "z": 0,
+      "isRespawn": true,
+      "respawnConfirmed": true,
+      "source": "anchor:starterBase",
+      "placedAt": 0,
+      "respawnSetAt": 0,
+      "lastSleptAt": 0,
+      "seenAt": 0,
+      "ageSecs": 0,
+      "dist": 0,
+      "dy": 0,
+      "anchorKind": "starterBase",
+      "anchorDist": 0,
+      "placement": "at-anchor",
+      "nearbyDanger": {
+        "count32": 0,
+        "nearest": null
+      },
+      "light": 14,
+      "skyLight": 15,
+      "value": {
+        "keepValue": 90,
+        "retrieveValue": 30,
+        "valueDelta": -60,
+        "replacementValue": 62,
+        "travelCost": 0,
+        "riskCost": 0,
+        "anchorDist": 0,
+        "distFromBot": 0,
+        "reason": "facts"
+      }
+    },
+    "known": [
+      "<same shape as respawn, both bed halves merged>"
+    ],
+    "carriedBeds": 0,
+    "carriedNames": [],
+    "woolByColor": {},
+    "woolSameColor": 0,
+    "planks": 0,
+    "canCraftBed": false,
+    "nearestSheepDist": null,
+    "note": "BED_INFO_CACHE_V1 facts and continuous keep/retrieve values; agent judges retrieve/keep/sleep/relocate"
   }
 }
