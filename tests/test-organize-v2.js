@@ -18,7 +18,8 @@ const LOGS = ['oak_log','birch_log','spruce_log','jungle_log','acacia_log','dark
 const PLANKS = LOGS.map(l => l.replace('_log', '_planks'))
 const COOKED_FOODS = ['cooked_beef','cooked_porkchop','cooked_chicken','cooked_mutton','cooked_rabbit','cooked_cod','cooked_salmon','bread','baked_potato']
 const RAW_FOOD_ITEMS = ['beef','porkchop','chicken','mutton','rabbit','cod','salmon','potato']
-const FOOD_TARGET = { carry: 4, chest: 8 }
+const _fn = src.match(/const FOOD_NUTRITION = \{[^}]*\}/); assert(_fn); eval(_fn[0].replace('const FOOD_NUTRITION', 'globalThis.FOOD_NUTRITION'))
+const _fsd = src.slice(src.indexOf('function foodValueOfCounts'), src.indexOf('function foodReserve')); eval(_fsd) // FOOD_INFO_V1
 const sleep = async () => {}
 const log = () => {}
 // simulate mineflayer moveSlotItem merge/swap on a slots array
@@ -73,7 +74,7 @@ const plan = organizeTransferPlan(
 const dep = Object.fromEntries(plan.deposit); const wd = Object.fromEntries(plan.withdraw)
 assert.strictEqual(dep.diamond, 3)
 assert.strictEqual(dep.stone_pickaxe, 2); assert.strictEqual(dep.wooden_pickaxe, 1); assert(!dep.iron_pickaxe)
-assert.strictEqual(dep.cooked_beef, 6) // carry target 4
+assert(dep.cooked_beef >= 4 && dep.cooked_beef <= 9, 'FOOD_INFO_V1 deposit by slot/death-loss value, got ' + dep.cooked_beef)
 assert.strictEqual(dep.beef, 5) // raw keep 4
 assert.strictEqual(dep.crafting_table, 1); assert(!dep.furnace)
 assert.strictEqual((dep.oak_log || 0) + (dep.birch_log || 0), 12) // logs total keep 12
@@ -83,14 +84,14 @@ assert(!dep.rotten_flesh, 'junk never deposited')
 assert.strictEqual(dep.white_wool, 4); assert.strictEqual(dep.torch, 4); assert.strictEqual(dep.coal, 4)
 assert.strictEqual(wd.shield, 1); assert.strictEqual(wd.iron_sword, 1); assert(!wd.stone_sword, 'best sword only')
 assert.strictEqual(wd.white_bed, 1); assert.strictEqual(wd.oak_boat, 1)
-assert(!wd.cooked_porkchop, 'already carrying enough cooked food')
+assert(!wd.cooked_porkchop, 'carried food value already covers eating need')
 
 // withdraw food/gear when missing; cleanup junk only when chest nearly full
 const plan2 = organizeTransferPlan({ cobblestone: 10 },
   { cooked_beef: 6, bread: 4, stone_pickaxe: 1, torch: 20, rotten_flesh: 9 },
   { chestFreeSlots: 2, freeSlots: 10 })
 const wd2 = Object.fromEntries(plan2.withdraw)
-assert.strictEqual((wd2.cooked_beef || 0) + (wd2.bread || 0), 4)
+assert((wd2.cooked_beef || 0) + (wd2.bread || 0) >= 1, 'FOOD_INFO_V1 withdraw by hunger-value need, got ' + JSON.stringify(wd2))
 assert.strictEqual(wd2.stone_pickaxe, 1); assert.strictEqual(wd2.torch, 16)
 assert.deepStrictEqual(plan2.cleanupWithdraw, [['rotten_flesh', 9]])
 const plan3 = organizeTransferPlan({}, { rotten_flesh: 9 }, { chestFreeSlots: 20, freeSlots: 10 })

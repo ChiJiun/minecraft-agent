@@ -12,7 +12,7 @@ Self-built strengths are integrated into Mindcraft's native architecture (integr
 | Danmaku FIFO in-order replies (in each comment's language; Chinese comments get Chinese replies), dedupe, SLA, adoption allowlist | `src/danmaku/` + integration module adopted-queue interface | Kept |
 | Replay render-data saving / offline re-rendering | `src/replay/` | Kept |
 | Traffic protection (viewer cap / per-IP / rate) | `src/viewer/front.js` | Kept |
-| Food core (8 cooked food carried + 16 in chest) | Integration module `foodReserve` + existing bot skills | Kept |
+| Food stock information (counts/value/endurance/marginal, no quota) | Integration module `foodReserve` + existing bot skills | Kept |
 | Night mob-spawn risk (risk only if mobs can actually spawn) / capability tiers | Integration module `nightRiskCalc` + existing bot logic | Kept |
 | Task commitment / checkpoint / delta critic | Integration module `taskCommit` state + existing bot logic | Kept |
 | Proactive audit (30-minute screenshots/logs/repair deployment) | Muse host schedule + `scripts/deploy-guard.sh` | Kept |

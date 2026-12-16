@@ -341,7 +341,7 @@ export const queryList = [
     },
     {
         name: '!foodReserve',
-        description: 'Native food reserve: carried cooked vs target 8, chest target 16.',
+        description: 'Native food stock facts: carried cooked count, satiety value, endurance, marginal/acquire score. No stock quota.', // FOOD_INFO_V1
         perform: function (agent) { return pad(JSON.stringify(foodReserve(agent.bot))); }
     },
     {

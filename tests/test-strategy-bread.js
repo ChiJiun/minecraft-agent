@@ -17,11 +17,12 @@ assert.strictEqual(strategyDeathDecision({ ...base, sinceStrategyDeathMs: 60000 
 assert.strictEqual(strategyDeathDecision({ ...base, sinceRespawnMs: 60000 }).eligible, false, 'just respawned never')
 assert.strictEqual(strategyDeathDecision({ ...base, chestDist: 99 }).eligible, false, 'chest too far')
 assert.strictEqual(strategyDeathDecision({ ...base, hp: 10, food: 0 }).eligible, true, 'food0 hp10 eligible (live case, but night/no-bed blockers apply separately)')
-// bread: 3 wheat = 1 loaf, keep 4 wheat only after cooked>=4, cap at 24 deficit
-assert.deepStrictEqual(breadPlan(9, 0), { keepWheat: 0, loaves: 3, wheatUsed: 9 })
-assert.deepStrictEqual(breadPlan(10, 4), { keepWheat: 4, loaves: 2, wheatUsed: 6 })
-assert.deepStrictEqual(breadPlan(6, 23), { keepWheat: 4, loaves: 0, wheatUsed: 0 })
-assert.deepStrictEqual(breadPlan(90, 0).loaves, 24, 'cap 8+16')
+// FOOD_INFO_V1 bread: 3 wheat = 1 loaf, no stock quota caps baking;
+// wheat kept for breeding only as marginal bread value decays
+assert.strictEqual(breadPlan(9, 0).loaves, 3)
+assert.strictEqual(breadPlan(90, 0).loaves, 30, 'no 24-loaf quota cap')
+assert(breadPlan(30, 100, { breeding: true }).keepWheat > breadPlan(30, 0, { breeding: true }).keepWheat,
+  'high stock value -> keep more wheat for breeding')
 assert.deepStrictEqual(seedPlantPlan(12), { plant: 8, reserve: 4 })
 assert.deepStrictEqual(seedPlantPlan(4), { plant: 0, reserve: 4 }, 'seed reserve never planted')
 // wiring assertions

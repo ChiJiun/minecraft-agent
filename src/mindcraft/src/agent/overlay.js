@@ -18,9 +18,20 @@ export function nightRiskCalc(tod, weather = 'clear') {
     const secondsToSpawn = surfaceSpawn ? 0 : Math.max(0, Math.round(((start - tod + 24000) % 24000) / 20));
     return { level: surfaceSpawn ? 'spawn' : secondsToSpawn < 90 ? 'return' : secondsToSpawn < 300 ? 'dusk' : 'safe', surfaceSpawn, secondsToSpawn, mustShelter: surfaceSpawn || secondsToSpawn < 60 };
 }
+// FOOD_INFO_V1: no food-stock requirement number. Report carried stock
+// facts (count, satiety value, sprint-block endurance) and continuous
+// marginal/acquire value; chest stock lives in bot.js foodReserve().stock.
+const FOOD_NUTRITION = { cooked_beef: [8, 12.8], cooked_porkchop: [8, 12.8], cooked_chicken: [6, 7.2], cooked_mutton: [6, 9.6], cooked_rabbit: [5, 6], cooked_cod: [5, 6], cooked_salmon: [6, 9.6], bread: [5, 6], baked_potato: [5, 6] };
 export function foodReserve(bot) {
-    const carryCooked = bot.inventory.items().filter(i => COOKED.includes(i.name)).reduce((a, i) => a + i.count, 0);
-    return { carryCooked, targetCarry: 8, targetChest: 16, deficitCarry: Math.max(0, 8 - carryCooked) };
+    const items = bot.inventory.items().filter(i => COOKED.includes(i.name));
+    const carryCooked = items.reduce((a, i) => a + i.count, 0);
+    const carryValue = +items.reduce((a, i) => a + (FOOD_NUTRITION[i.name][0] + FOOD_NUTRITION[i.name][1]) * i.count, 0).toFixed(1);
+    const urgency = Math.max(0, (20 - (bot.food ?? 20)) * 0.45);
+    const marginalValue = +((1 + urgency / 5) * Math.exp(-carryValue / 42)).toFixed(3);
+    return { carryCooked, carryValue, carrySprintBlocks: Math.round(carryValue * 40),
+        marginalValue, acquireScore: +(18 * marginalValue + Math.min(8, urgency)).toFixed(2),
+        scarcityScore: +(16 * Math.exp(-carryValue / 36) + urgency).toFixed(2),
+        note: 'food stock facts only; no quota, judge more stock by marginal value vs time/risk/slots' };
 }
 export function offhandDecision(bot) {
     const items = bot.inventory.items();

@@ -12,7 +12,7 @@ const decM = src.match(/function reserveStockDecision[\s\S]*?\n\}/)
 assert.ok(targetsM && decM, 'reserve decision exists')
 const decide = eval(targetsM[0] + '; (' + decM[0].replace('function reserveStockDecision', 'function') + ')')
 const full = { wood: { carry: 12, chest: 12 }, stone: { carry: 32, chest: 32 }, coal: { carry: 16, chest: 16 },
-  iron: { carry: 6, chest: 18 }, torch: { carry: 16, chest: 16 }, food: { carry: 4, chest: 8 },
+  iron: { carry: 6, chest: 18 }, torch: { carry: 16, chest: 16 }, // FOOD_INFO_V1 food excluded, no quota
   blocks: { carry: 32, chest: 32 }, stick: { carry: 8, chest: 8 }, chestKnown: true }
 
 // full stock: no deficits, opportunistic need at floor, no deposit pressure
@@ -22,7 +22,7 @@ assert.strictEqual(d.need.wood, 0.15); assert.strictEqual(d.depositScore, 0)
 
 // empty: every category deficit, need near max, top task suggested
 d = decide({ chestKnown: false })
-assert.strictEqual(d.deficits.length, 8)
+assert.strictEqual(d.deficits.length, 7) // FOOD_INFO_V1 food not a material target
 assert.ok(d.need.wood >= 1.9 && d.need.iron >= 1.9, JSON.stringify(d.need))
 assert.ok(d.top && d.top.task, 'top deficit has task')
 

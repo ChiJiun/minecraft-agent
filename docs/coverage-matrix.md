@@ -27,7 +27,7 @@
 | Livestream danmaku FIFO | Comments replied in order (in each comment's language; Chinese comments get Chinese replies), adoption asynchronous, SLA catch-up, quality tiers |
 | Offhand use | Shield/torch/food/totem/block context switching, persistent HUD offhand slot |
 | Night risk | Judged by mob-spawn light/weather/return reserve, not a dusk cutoff; capability-tiered night travel |
-| Food core | 8 cooked food carried + 16 in chest at all times, breeding stock and seeds preserved |
+| Food stock info | Carry/chest cooked+raw counts, satiety value, endurance, marginal value; no quota; breeding stock and seeds preserved |
 | Task commitment | Subgoal minimum run, checkpoint resume, planner never overwrites |
 | Replay saving | Render data recorded for later re-rendering |
 | Traffic protection | Viewer cap, per-IP limits, 10TB/month budget |
@@ -45,7 +45,7 @@
 | Circuit breaker | Per-strategy 3 consecutive failures → exponential backoff (5s→120s) + strategy-rotation hint; survival intents are throttled, not blocked; log throttling, loops must sleep/yield | ✅ repo |
 | Hung close-out | Deadline abandon + grace + zombie tracking + non-survival isolation; the slot is released, never fake-dead | ✅ repo |
 | Lag localization | Drift sampler (250ms) + lag p50/p95/p99; SIGUSR2 always produces a CPU profile (directory fallback); lag>800ms auto-profiles | ✅ repo |
-| Food 8+16 | food_reserve mode (carry deficit) → collectFood intent (requeue, circuit-breaker rotation hunt/cook/farm); chest 16 handled by runtime chestStore | ⚠️ awaiting live verification |
+| Food marginal value | food_reserve mode (acquireScore) → collectFood intent; chest retrieve/deposit by value/slot pressure | ⚠️ awaiting live verification |
 | Night risk | nightRiskCalc (spawn time/weather) → night_shelter intent; no dusk cutoff | ✅ repo |
 | Offhand | Offhand mode equips through the queue (the old direct bot.equip bypass is fixed) | ✅ repo |
 | Task commitment | commitment minMs: intents below shelter tier do not preempt a committed subgoal; requeue and resume after preemption | ✅ repo |

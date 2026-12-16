@@ -40,7 +40,7 @@ assert.strictEqual(am.lagStats().max, 50);
 
 // Modes: food/night/offhand native triggers
 assert.ok(SURVIVAL_MODES.some(m => m.id === 'food_reserve'));
-assert.ok(evaluateSurvivalModes({ health: 20, food: 16, inventory: {}, foodDeficit: 8, nightMustShelter: false }).some(m => m.id === 'food_reserve'));
+assert.ok(evaluateSurvivalModes({ health: 20, food: 16, inventory: {}, foodAcquireScore: 18, nightMustShelter: false }).some(m => m.id === 'food_reserve'));
 assert.ok(evaluateSurvivalModes({ health: 20, food: 16, inventory: {}, nightMustShelter: true, flags: {} }).some(m => m.id === 'night_shelter'));
 assert.strictEqual(nightRiskCalc(6000).level, 'safe');
 assert.strictEqual(nightRiskCalc(14000).mustShelter, true);
@@ -62,7 +62,7 @@ assert.ok(fs.existsSync(path.join(tmp, 'mindcraft-state.json')), 'viewer/HUD sta
 const fw = JSON.parse(fs.readFileSync(path.join(tmp, 'mindcraft-state.json'), 'utf8'));
 assert.strictEqual(fw.framework, 'mindcraft-native');
 assert.ok(am.brainLog.some(e => e.event === 'plan_enqueued'));
-assert.strictEqual(foodReserve(fakeBot).deficitCarry, 8);
+assert.strictEqual(foodReserve(fakeBot).carryCooked, 0); assert(foodReserve(fakeBot).acquireScore > 10, 'FOOD_INFO_V1 empty stock marginal value high, no quota'); assert(!('deficitCarry' in foodReserve(fakeBot)));
 assert.strictEqual(offhandDecision(fakeBot).name, 'torch');
 // FOOD_FIRST_ORDER_V1: starving, no carried cooked food -> chest
 // retrieval and eating before hunting, all before wood/craft/mine.

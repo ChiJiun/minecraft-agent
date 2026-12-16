@@ -346,7 +346,7 @@ class Harness {
     const wantCritic = trigNew && (trig.type === 'death' || failures.length >= 2);
     const role = wantCritic ? 'critic' : 'planner';
     const system = [
-      'You are the Muse Minecraft planner/critic. Main line: survival base (food 8+16/bed/chest/base) -> iron shield and armor -> diamond and enchanting -> nether fortress -> eyes of ender -> kill the dragon, then all advancements. Survival first; night is risky only when mobs spawn.',
+      'You are the Muse Minecraft planner/critic. Main line: survival base (food stock facts + marginal value, no quota/bed/chest/base) -> iron shield and armor -> diamond and enchanting -> nether fortress -> eyes of ender -> kill the dragon, then all advancements. Survival first; night is risky only when mobs spawn.',
       'Return JSON only: {"tasks":[{"id":"whitelisted task","label":"short English label"}],"reason":"one-sentence prediction","lesson":"failure lesson or empty string"}; at most 6 tasks, chosen only from: ' + [...WHITELIST_TASKS].join(','),
       'Tasks may be empty when the queue is healthy and there is no new trigger. Do not override a committed subgoal; queue prerequisites first when they are missing.',
     ].join('\n');

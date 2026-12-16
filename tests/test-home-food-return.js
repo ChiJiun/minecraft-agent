@@ -18,8 +18,12 @@ assert.ok(replay.returnScore > replay.stayScore)
 assert.strictEqual(homeFoodReturnDecision({ urgency: 12.49, carryCooked: 0, chestCooked: 4, chestDist: 113, mustShelter: true, hp: 20, hostileDist: 28 }).action, 'return', 'night starvation still returns')
 // Hostile close + night: defer, do not walk into it.
 assert.strictEqual(homeFoodReturnDecision({ urgency: 6, carryCooked: 0, chestCooked: 4, chestDist: 113, mustShelter: true, hp: 20, hostileDist: 6 }).action, 'defer', 'close hostile defers')
-// Fed / carrying enough: no trip. No chest food: no trip.
-assert.strictEqual(homeFoodReturnDecision({ urgency: 1, carryCooked: 4, chestCooked: 4, chestDist: 20 }).action, 'none')
+// FOOD_INFO_V1: carried stock prices in continuously (no carry quota):
+// fed with food carried -> return score loses to staying (defer, not none).
+assert.strictEqual(homeFoodReturnDecision({ urgency: 1, carryCooked: 4, chestCooked: 4, chestDist: 20 }).action, 'defer')
+assert.ok(homeFoodReturnDecision({ urgency: 12, carryCooked: 8, chestCooked: 4, chestDist: 20 }).returnScore <
+  homeFoodReturnDecision({ urgency: 12, carryCooked: 0, chestCooked: 4, chestDist: 20 }).returnScore,
+  'more carried food continuously lowers return value')
 assert.strictEqual(homeFoodReturnDecision({ urgency: 12, carryCooked: 0, chestCooked: 0, chestDist: 20 }).action, 'none')
 // Continuous: nearer chest and higher urgency both raise return score.
 const near = homeFoodReturnDecision({ urgency: 9, carryCooked: 0, chestCooked: 4, chestDist: 20 }).returnScore

@@ -73,7 +73,10 @@ const P = {
     any: (id, label, items) => ({ id, label, anyOf: items }),
     min: (id, label, items, count) => ({ id, label, anyOf: items, minCount: count }),
     health: min => ({ id: 'health', label: `hp>=${min}`, minHealth: min }),
-    alive: () => ({ id: 'alive', label: 'alive (hp>0)', minHealth: 1 }),
+    // AUDIT0755: hp is fractional (regen/starve ticks); hp=0.967 is alive.
+    // minHealth:1 made every survival dispatch precondition_fail missing=alive
+    // at hp<1, deadlocking a 1HP bot that most needed flee/food/craft.
+    alive: () => ({ id: 'alive', label: 'alive (hp>0)', minHealth: Number.EPSILON }),
 };
 const N = (def, min, max) => ({ name: 'count', default: def, min, max }); // bot.js PLAN_TASKS clamps
 
@@ -156,7 +159,7 @@ export const SURVIVAL_SKILLS = Object.freeze([
     S('discardJunk', 'Discard excess junk', 'excess junk in inventory', 'inventory space freed',
         V.weak('bot.js runner verify is () => true; freed-slot delta not tracked')),
     S('chestStore', 'Chest: store valuables / retrieve backup', 'base chest reachable', 'store valuables / retrieve backup',
-        V.any(V.flag('chestKnown'), { kind: 'fieldDecrease', field: 'foodDeficitScore' },
+        V.any(V.flag('chestKnown'), { kind: 'fieldDecrease', field: 'foodScarcityScore' },
             { kind: 'fieldDecrease', field: 'storageExcess' })),
     S('escapeWater', 'Swim to surface / get ashore', 'in water', 'swim to surface / get ashore', V.flagFalse('inWater')),
     S('scanSurroundings', 'Scan surrounding entities/blocks', 'none', 'surrounding entity/block scan memory', V.flag('lastScan')),
@@ -179,7 +182,7 @@ export function getSurvivalSkill(id) { return SURVIVAL_SKILL_MAP[id] || null; }
 
 // ---- snapshots / delta verification (pure) ----
 // snapshot: { inventory:{name:count}, health, food, oxygen, pos:[x,y,z],
-//             flags:{...}, babyAnimals, foodDeficitScore, storageExcess, ... }
+//             flags:{...}, babyAnimals, foodScarcityScore, storageExcess, ... }
 function countMatching(inventory, patterns) {
     let total = 0;
     for (const [name, count] of Object.entries(inventory || {})) {
@@ -404,8 +407,8 @@ export const SURVIVAL_MODES = Object.freeze([
     mode('anti_circle', 70, 'Anti-circling', '20s net<2 but path>6 or yaw>2 turns (watchdog fields)', 'unstuck', ['all'],
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2
             && ((s.pathLength ?? 0) > 6 || (s.yawTurns ?? 0) > 2)),
-    mode('food_reserve', 60, 'Food reserve', 'cooked deficit and daytime safe', 'collectFood', [],
-        s => (s.foodDeficit ?? 0) > 0 && !s.nightMustShelter && s.health >= 12),
+    mode('food_reserve', 60, 'Food stock marginal value', 'food acquire score high and daytime safe (no stock quota)', 'collectFood', [],
+        s => (s.foodAcquireScore ?? 0) >= 10 && !s.nightMustShelter && s.health >= 12), // FOOD_INFO_V1
     mode('item_collecting', 50, 'Pick up drops', 'drops within 16', 'collectDrops', ['action:followPlayer'],
         s => !!s.dropsNear),
     mode('offhand', 40, 'Offhand context switch', 'offhand decision differs from equipped', 'equipArmor', [],
@@ -472,7 +475,8 @@ export function snapshotFromBot(bot, opts = {}) {
         hostileDist: nearest(HOSTILES), creeperDist: nearest(['creeper']),
         skeletonDist: nearest(['skeleton', 'stray']),
         dropsNear: (nearest(['item']) ?? Infinity) <= 16,
-        foodDeficit: Math.max(0, 8 - countMatching(inventory, COOKED)),
+        foodAcquireScore: +(18 * Math.exp(-countMatching(inventory, COOKED) * 14 / 42) + Math.min(8, Math.max(0, (20 - (bot.food ?? 20)) * 0.45))).toFixed(2), // FOOD_INFO_V1 marginal value, no quota
+        foodScarcityScore: +(16 * Math.exp(-countMatching(inventory, COOKED) * 14 / 36)).toFixed(2),
         offhandMismatch: !!opts.offhandMismatch,
         offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
         nightMustShelter,
