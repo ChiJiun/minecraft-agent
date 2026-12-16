@@ -41,4 +41,12 @@ assert.ok(nt.deathProbability.shelter < nt.deathProbability.continue * 0.6, 'she
 const safe = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 2, shield: true, weaponDps: 5, torches: 16, blocks: 32, hostileDist: 999, hostileCount: 0, surfaceSpawn: true, minsToDawn: 5, enclosed: false, opportunityScore: 10, missingPick: false, missingStonePick: false, missingSword: false, missingFurnace: false, ironDone: false, baseDone: false, chestKnown: true, deathCostScore: 20, respawnDist: 32, chestDist: 16 })
 assert.strictEqual(safe.choice, 'continue', 'safe equipped continue ' + JSON.stringify(safe.utilities))
 
+// ARCH_AUDIT_BATCH1 audit replay: high pDeath continue must not beat shelter,
+// and armor points (not piece count) must price vulnerability.
+const auditNight = nightTradeoffDecision({ hp: 14, food: 12, cooked: 0, armor: 1, armorPoints: 2, shield: false, weaponDps: 3, torches: 2, blocks: 8, hostileDist: 8, hostileCount: 3, dangerousCount: 1, surfaceSpawn: true, minsToDawn: 6, enclosed: false, opportunityScore: 12, missingPick: false, missingStonePick: false, missingSword: false, missingFurnace: false, ironDone: false, baseDone: false, chestKnown: true, deathCostScore: 8, respawnDist: 64, chestDist: 32, foodAcquireScore: 6 })
+assert.notStrictEqual(auditNight.choice, 'continue', 'audit high-pDeath not continue ' + JSON.stringify(auditNight))
+assert.ok(auditNight.continueRiskMargin > 2, 'continue margin priced by pDeath')
+const ironFull = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 4, armorPoints: 15, shield: false, weaponDps: 1, torches: 0, blocks: 0, hostileDist: 20, hostileCount: 1, surfaceSpawn: true, minsToDawn: 5, enclosed: false, opportunityScore: 8, ironDone: true, baseDone: true, chestKnown: true, deathCostScore: 20 })
+const leatherFull = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 4, armorPoints: 7, shield: false, weaponDps: 1, torches: 0, blocks: 0, hostileDist: 20, hostileCount: 1, surfaceSpawn: true, minsToDawn: 5, enclosed: false, opportunityScore: 8, ironDone: true, baseDone: true, chestKnown: true, deathCostScore: 20 })
+assert.ok(ironFull.deathProbability.continue < leatherFull.deathProbability.continue, 'armor points price risk')
 console.log('test-night-flee-surround PASS', { sameDir, surrounded, day: day.action, night: night.action, nt: nt.choice, ntUtil: nt.utilities, safe: safe.choice })

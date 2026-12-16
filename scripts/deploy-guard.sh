@@ -31,6 +31,17 @@ case "$mode" in
     emergency=""
     if [ "${2:-}" = "--emergency" ]; then emergency="${3:?緊急部署需要理由}"; fi
     node --check "${BOT_JS:-src/bot/bot.js}"
+    # ARCH_AUDIT_BATCH1 deploy test gate: targeted tests must pass before
+    # restart; MC_DEPLOY_SKIP_TESTS=1 is an explicit logged override.
+    if [ "${MC_DEPLOY_SKIP_TESTS:-}" = "1" ]; then
+      echo "warning: MC_DEPLOY_SKIP_TESTS=1 skipping deploy test gate"
+    else
+      pkg="$(cd "$(dirname "$0")/.." && pwd)"
+      if [ -d "$pkg/tests" ]; then
+        echo "deploy test gate: targeted tests"
+        (cd "$pkg" && node tests/test-comment-swallow.js && node tests/test-food-info.js && node tests/test-night-flee-surround.js && node tests/test-harness.js >/dev/null && node tests/test-no-hardcoded-numbers.js) || { echo "refusing deploy: deploy test gate failed"; exit 1; }
+      fi
+    fi
     last_start=$("${SSH[@]}" 'systemctl show mc-bot -p ActiveEnterTimestamp --value')
     last_epoch=$(date -d "$last_start" +%s); now_epoch=$(date +%s); age=$((now_epoch-last_epoch))
     starts=$("${SSH[@]}" 'journalctl -u mc-bot --since "2 hours ago" --no-pager | grep -c "Starting muse"')

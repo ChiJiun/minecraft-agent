@@ -36,4 +36,12 @@ const survival = fs.readFileSync(path.join(__dirname, '..', 'src/mindcraft/src/a
 assert(!/foodDeficit/.test(survival) && survival.includes('foodAcquireScore'))
 const harness = fs.readFileSync(path.join(__dirname, '..', 'src/harness/harness.js'), 'utf8')
 assert(!harness.includes('food 8+16'))
+// ARCH_AUDIT_BATCH1 audit scenario: hp20/food20, carry 0, chest 2 cooked
+// must NOT head every queue / trigger surv_food_reserve (>=10).
+const auditFull = foodStockDecision({ carryCounts: {}, chestCounts: { cooked_beef: 2 }, urgency: 1.44, hunger: 20, hp: 20, chestDist: 24 })
+assert(auditFull.acquireScore < 4, 'full+chest stock acquire low ' + auditFull.acquireScore)
+const auditStarving = foodStockDecision({ carryCounts: {}, chestCounts: {}, urgency: 14, hunger: 0, hp: 20 })
+assert(auditStarving.acquireScore >= 10, 'starving empty acquire high ' + auditStarving.acquireScore)
+const auditRetrieve = foodStockDecision({ carryCounts: {}, chestCounts: { cooked_beef: 4 }, hunger: 2, hp: 20, chestDist: 16 })
+assert(auditRetrieve.retrieveScore > auditRetrieve.acquireScore, 'chest retrieve beats acquire when hungry ' + JSON.stringify(auditRetrieve))
 console.log('test-food-info PASS emptyAcquire=' + empty.acquireScore + ' some=' + some.acquireScore + ' lots=' + lots.acquireScore)

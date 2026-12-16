@@ -475,8 +475,13 @@ export function snapshotFromBot(bot, opts = {}) {
         hostileDist: nearest(HOSTILES), creeperDist: nearest(['creeper']),
         skeletonDist: nearest(['skeleton', 'stray']),
         dropsNear: (nearest(['item']) ?? Infinity) <= 16,
-        foodAcquireScore: +(18 * Math.exp(-countMatching(inventory, COOKED) * 14 / 42) + Math.min(8, Math.max(0, (20 - (bot.food ?? 20)) * 0.45))).toFixed(2), // FOOD_INFO_V1 marginal value, no quota
-        foodScarcityScore: +(16 * Math.exp(-countMatching(inventory, COOKED) * 14 / 36)).toFixed(2),
+        // ARCH_AUDIT_BATCH1: same de-quota scale as bot foodStockDecision.
+        // The old 18*exp(-carry/42)+urgency baseline kept surv_food_reserve
+        // (>=10) permanently true at carry=0 even when full/stocked in chest.
+        // Chest stock is not visible here, so this is an upper bound; the
+        // bot's own foodReserve score (with chest access) overrides via opts.
+        foodAcquireScore: +((3 + 9 * Math.max(0, Math.min(1, (16 - (bot.food ?? 20)) / 16)) + Math.min(3, Math.max(0, 12 - (bot.health ?? 20)) * 0.25)) * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 55)).toFixed(2),
+        foodScarcityScore: +(10 * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 45) + Math.max(0, Math.min(1, (16 - (bot.food ?? 20)) / 16)) * 6).toFixed(2),
         offhandMismatch: !!opts.offhandMismatch,
         offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
         nightMustShelter,

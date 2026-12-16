@@ -7,10 +7,17 @@ process.env.LLM_QUEUE_DIR = path.join(tmp, 'harness/llm-queue');
 fs.mkdirSync(path.join(tmp, 'bot'), { recursive: true });
 fs.writeFileSync(path.join(tmp, 'bot/state.json'), JSON.stringify({ hp: 20, food: 18, phase: 'day', goal: '主線', queue: [], inventory: { cooked_porkchop: 2 } }));
 fs.writeFileSync(path.join(tmp, 'bot/danmaku.jsonl'), JSON.stringify({ ts: 1000, name: 'a', text: '舊留言' }) + '\n');
-const { Harness, validateTasks, isDuplicate, detectCommentLang, replyCharLimit } = require('../src/harness/harness.js');
+const { Harness, validateTasks, isDuplicate, detectCommentLang, replyCharLimit, plannerBriefExcerpt, slimState } = require('../src/harness/harness.js');
 
 (async () => {
   assert.deepStrictEqual(validateTasks([{ id: 'mineIron' }, { id: 'rmRf' }, 'collectFood']).map(t => t.id), ['mineIron', 'collectFood']);
+  // ARCH_AUDIT_BATCH1: planner brief excerpt keeps marginal-value lines, drops noise, bounded
+  const excerpt = plannerBriefExcerpt('- Decision information: food marginal 0.1\n- noise line\n- Mining information: coal marginal 0.13 stock 86\n' + 'x'.repeat(9000));
+  assert.ok(excerpt.includes('coal marginal 0.13') && !excerpt.includes('noise line') && excerpt.length <= 7000, 'brief excerpt');
+  const slim = slimState({ hp: 20, reserveStock: { summary: 'coal total 86', top: { task: 'mineIron' } }, nightTradeoff: { choice: 'shelter', utilities: { shelter: 2 } }, infoMemory: { counts: { chests: 3 }, bed: { respawn: true } } });
+  assert.strictEqual(slim.reserveStock.summary, 'coal total 86');
+  assert.strictEqual(slim.nightTradeoff.choice, 'shelter');
+  assert.strictEqual(slim.infoMemory.bed.respawn, true);
   assert.strictEqual(isDuplicate('去挖鐵！', [{ norm: '去挖鐵', at: Date.now() }]), true);
 
   const replies = [];

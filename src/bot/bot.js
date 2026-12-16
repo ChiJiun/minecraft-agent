@@ -545,7 +545,7 @@ function kbRetrieve (tags, skill, limit = 8) {
 }
 function kbLiveCtx (skill) {
   const p = bot.entity.position
-  return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), foodAcquireScore: (() => { try { return foodReserve().stock.acquireScore } catch { return null } })(), materialMarginal: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.marginalValue : null } catch { return null } })(), materialTopTask: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.task : null } catch { return null } })(), // MATERIAL_INFO_V1 inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // VITALS_INFO_V1 + FOOD_INFO_V1
+  return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), foodAcquireScore: (() => { try { return foodReserve().stock.acquireScore } catch { return null } })(), materialMarginal: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.marginalValue : null } catch { return null } })(), materialTopTask: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.task : null } catch { return null } })(), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // MATERIAL_INFO_V1 + VITALS_INFO_V1 + FOOD_INFO_V1 (ARCH_AUDIT_BATCH1: inWater/oxygen were swallowed by the line comment, so underwater KB tags/checks never fired)
     isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
     hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), toolAction: (() => { try { return liveToolActionDecision() } catch { return null } })(), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
     hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
@@ -2150,15 +2150,28 @@ function foodStockDecision (i = {}) {
   const rawPotentialValue = +(rawCarry.value + rawChest.value).toFixed(1)
   const totalValue = +(carryValue + chestValue + rawPotentialValue).toFixed(1)
   const accessibleValue = +(carryValue + chestValue * chestAccess + rawCarry.value * 0.7).toFixed(1)
-  // marginal value of the next unit of food, by where it would sit
-  const marginalCarry = +((1 + urgency / 5) * Math.exp(-carryValue / 42)).toFixed(5)
+  // ARCH_AUDIT_BATCH1 (P1-2 de-quota): the old scale was a disguised quota.
+  // marginalCarry had a baseline of 1 at carry=0 regardless of chest stock
+  // or satiety, and acquireScore=18*marginal+urgency sat at 18-22 even at
+  // hp20/food20 with cooked food in the chest, so collectFood headed every
+  // queue and surv_food_reserve (>=10) was permanently true at carry=0.
+  // Now the score prices accessible stock (carry + distance-discounted
+  // chest + raw potential) against actual hunger need: full and stocked is
+  // a small gap value comparable to other main-line gaps, starving with no
+  // accessible food is the only way to reach double digits. No required
+  // number anywhere; the value just decays as accessible stock grows.
+  const hunger = i.hunger == null ? null : Math.max(0, Math.min(20, i.hunger))
+  const hpIn = i.hp == null ? 20 : Math.max(0, Math.min(20, i.hp))
+  const hungerNeed = hunger == null ? Math.min(1, urgency / 14) : Math.max(0, Math.min(1, (16 - hunger) / 16))
+  const stockDecay = Math.exp(-accessibleValue / 55)
+  const marginalCarry = +((0.35 + 0.65 * hungerNeed) * Math.exp(-carryValue / 55)).toFixed(5)
   const marginalChest = +(0.62 * Math.exp(-chestValue / 84)).toFixed(5)
-  const marginalValue = +Math.max(marginalCarry, marginalChest).toFixed(5)
-  const acquireScore = +(18 * marginalValue + Math.min(8, urgency)).toFixed(2)
-  const retrieveScore = +(chestValue > 0 ? 14 * marginalCarry * chestAccess * Math.exp(-carryValue / 30) : 0).toFixed(2)
+  const marginalValue = +Math.max(0.000001, (0.35 + 0.65 * hungerNeed) * stockDecay).toFixed(6)
+  const acquireScore = +((3 + 9 * hungerNeed + Math.min(3, Math.max(0, 12 - hpIn) * 0.25)) * stockDecay).toFixed(2)
+  const retrieveScore = +(chestValue > 0 ? (2 + 10 * hungerNeed) * chestAccess * Math.exp(-carryValue / 35) * (1 - Math.exp(-chestValue / 40)) : 0).toFixed(2)
   const slotPressure = Math.exp(-freeSlots / 5)
   const depositScore = +(carryValue > 0 ? 12 * slotPressure * (1 - Math.exp(-carryValue / 90)) + 4 * (1 - Math.exp(-Math.max(0, carryValue - chestValue) / 120)) : 0).toFixed(2)
-  const scarcityScore = +(16 * Math.exp(-accessibleValue / 36) + urgency).toFixed(2)
+  const scarcityScore = +(10 * Math.exp(-accessibleValue / 45) + hungerNeed * 6).toFixed(2)
   const endurance = {
     carrySprintBlocks: Math.round(carryValue * 40),
     carrySprintJumpBlocks: Math.round(carryValue * 20),
@@ -2186,7 +2199,7 @@ function foodReserve () {
   let chestDist = null
   try { if (memory.chest && bot.entity) chestDist = Math.round(bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z))) } catch {}
   const stock = foodStockDecision({ carryCounts, chestCounts, carryRawCounts, chestRawCounts,
-    urgency: vitals.urgency, freeSlots: typeof freeSlots === 'function' ? freeSlots() : null,
+    urgency: vitals.urgency, hunger: vitals.hunger, hp: vitals.hp, freeSlots: typeof freeSlots === 'function' ? freeSlots() : null,
     chestKnown: !!memory.chest, chestDist })
   const localMineOk = true; const deepMineOk = true // NO_THRESHOLD
   let nextAction = 'food stock facts: ' + stock.summary + '; agent judges whether more is worth it'
@@ -2778,7 +2791,7 @@ function humanOpeningDecision () {
   const mainline = mainlineArgmaxDecision({ hasStonePick: has('stone_pickaxe'), baseReady, foodAcquireScore, ironMissing: ['shield','iron_pickaxe','iron_chestplate'].filter(n => !has(n)).length, diamondPick: has('diamond_pickaxe'), incumbentStage: globalThis.__mainlineStage }); globalThis.__mainlineStage = mainline.stage; const stage = mainline.label // NO_HARDCODED_NUMBERS_V1 batch3 argmax display label
   let next = 'Main-line gap table (information, planner judges; no local dispatch): ' + mainline.summary + '; top gap ' + mainline.candidates[0].fact + '; bed=' + bed + ' chest=' + chest + ' backupReady=' + backupReady + ' farm=' + !!memory.farm + '; ' + reserve.stock.summary
   if (risk.nightTradeoff && risk.nightTradeoff.choice !== 'continue' && anchor.pos) next = 'Night tradeoff choice' + risk.nightTradeoff.choice + '(' + risk.nightTradeoff.reason + '): anchor ' + anchor.kind + ' ' + anchor.dist + ' blocks; ' + next
-  return { bedOpportunity: bedOpportunity(), bedHome: bedHomeInfo(), homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), // HOME_BUILD_V1 exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), mainline, style: 'regular_playthrough_not_speedrun', // ENV_SCORE_V1 stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodAcquireScore, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
+  return { bedOpportunity: bedOpportunity(), bedHome: bedHomeInfo(), homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), exploreGate: exploreGateDecision(exploreGateSnapshot('filler', false)), envTaskScores: envTaskScores(), mainline, style: 'regular_playthrough_not_speedrun', stage, phase, tod, nightRisk: risk, near, bed, chest, food, foodReserve: reserve, openingGate, anchor, starterFails, baseReady, foodAcquireScore, armorPieces, backupReady, buildOk, exploreOk, deepMineOk, returnHome, nextDecision: next,
     routine: 'Gather/build/farm by day; at dusk while light prevents spawns, keep working and reserve time to return to shelter; in true spawn darkness sleep in bed or work in sealed base; before each expedition check HP/food/torches/gear/backups and return time' }
 }
 // 依當前狀態同步預排未來 4 步（純判斷、零等待）；執行中由定時器持續刷新
@@ -2953,7 +2966,8 @@ async function runFallback (name) {
     breedAnimals: ['collectSeeds restock feed seeds', () => collectSeeds(12)],
     collectSeeds: ['head to plains to find seeds', () => explore(32, null, 'relocate', true)],
     chestStore: ['gatherWood restock planks to craft chest', () => gatherLogs(4)],
-    getWoolBed: ['No handy sheep; collect food instead', () => collectFood()], // BED_OPPORTUNISTIC_V1:熔斷備案不遠征找羊    cookFood: ['huntFood switch to hunting for food', () => hunt()],
+    getWoolBed: ['No handy sheep; collect food instead', () => collectFood()], // BED_OPPORTUNISTIC_V1
+    cookFood: ['huntFood switch to hunting for food', () => hunt()],
     staircaseMine: ['unstuckMove return to surface first', () => unstuckMove()],
     smeltIron: ['craftChain replenish furnace/fuel', () => ensureBasics()],
     craftIronGear: ['gatherWood to replenish planks', () => gatherLogs(6)],
@@ -8899,7 +8913,7 @@ function bedOpportunitySnapshot () {
     hp: bot.health, food: bot.food, secondsToSpawn: r.secondsToSpawn, hostileDist: (() => { const h = nearestHostile(32); return h ? bot.entity.position.distanceTo(h.position) : 999 })(),
     inWater: physicallyInWater(), cooked: reserve.carryCooked, chestCooked: reserve.chestCooked, foodAcquireScore: reserve.stock.acquireScore, rawFood: reserve.carryRaw, farm: !!memory.farm, // FOOD_INFO_V1
     starterDone: !!(memory.starterBase && memory.starterBase.done), buildOk: bot.health >= 10 && r.canWork && r.secondsToSpawn > 60, // BOLD 基地施工hp15->10
-    needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), // HOME_BUILD_V1 respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // RESPAWN_CHEST_V1
+    needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // HOME_BUILD_V1 + RESPAWN_CHEST_V1
     ironDone: ironGearDone(), ironReady: typeof ironReady === 'function' && ironReady(), ironDist: 999,
     torches: count('torch'), planks: countAny(PLANKS), reserve: (typeof reserveStock === 'function' ? reserveStock() : null), // MATERIAL_INFO_V1
     hasPlacedBed: !!memory.bed, isNight: isNight(), villageBedPos: globalThis.__villageBedPos || null,
@@ -10019,7 +10033,8 @@ async function combatLoop (h) {
   const dec = combatDecision(combatSnapshot())
   if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[combat survival] Refusing to engage', h.name, 'Judgment=', dec.action, dec.reason); return false }
   await equipBestArmor()
-  await equipBest(weaponDecision(inv().map(i => i.name), { targetHp: 20, targetCount: hostilesWithin(8).length }).candidates.map(c => c.name)) // TOOL_KNOWLEDGE_V1 dps/sweep/shield-disable scored, not fixed sword-first; // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
+  await equipBest(weaponDecision(inv().map(i => i.name), { targetHp: 20, targetCount: hostilesWithin(8).length }).candidates.map(c => c.name)) // TOOL_KNOWLEDGE_V1 dps/sweep/shield-disable scored, not fixed sword-first
+  if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} } // COMBAT_TRY_V2 (ARCH_AUDIT_BATCH1: shield equip was swallowed by the line comment)
   const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; let _lastBoxedJumpAt = 0; const _hpStart = bot.health; let _lastReeval = Date.now() // INPLACE_JUMP_V1 boxed/wall-stuck jump cooldown // audit2125止損 // DEATH109_COMBAT_REEVAL_V1
   log('[skill-combat] Strafing cooldown, engage', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) {
@@ -10121,7 +10136,7 @@ async function dragonFight () {
   const crystals = Object.values(bot.entities).filter(e => e.name === 'end_crystal' && e.position)
   log('[technique-dragon fight] crystals first, target', crystals.length, ' crystals; shoot crystals first, then fight dragon; slash head from side when dragon perches')
   for (const c of crystals.slice(0, 10)) {
-    await equipBest(['bow']); // NO_THRESHOLD await lookAtSmooth(c.position.offset(0, 0.5, 0))
+    await equipBest(['bow']); await lookAtSmooth(c.position.offset(0, 0.5, 0)) // NO_THRESHOLD
     if (bot.hawkEye) { try { bot.hawkEye.autoAttack(c, 'bow'); await sleep(2500); bot.hawkEye.stop() } catch {} }
   }
   return true
@@ -10506,6 +10521,12 @@ function nightTradeoffDecision (s = {}) {
   const logistic = x => 1 / (1 + Math.exp(-x))
   const hp = clamp(s.hp ?? 20, 0, 20); const food = clamp(s.food ?? 20, 0, 20)
   const cooked = Math.max(0, s.cooked || 0); const armor = clamp(s.armor || 0, 0, 4)
+  // ARCH_AUDIT_BATCH1: armor was piece count, so iron boots (2 pts) priced
+  // like a chestplate (6) and full iron (15) like leather (7). Price the
+  // actual defense points + toughness (mechanism facts); piece count is
+  // only a fallback estimate for old callers/tests.
+  const armorPoints = clamp(s.armorPoints ?? armor * 3.5, 0, 20)
+  const armorToughness = clamp(s.armorToughness || 0, 0, 12)
   const hostileDist = s.hostileDist == null ? 999 : s.hostileDist
   const hostileCount = Math.max(0, s.hostileCount || 0)
   const dangerousCount = Math.max(0, s.dangerousCount || 0)
@@ -10513,7 +10534,7 @@ function nightTradeoffDecision (s = {}) {
   const horizonMin = clamp(s.horizonMin ?? Math.min(10, Math.max(2, minsToDawn || 10)), 1, 12)
   const spawnIntensity = s.surfaceSpawn || s.deepDark ? 1 : s.leadWindow ? clamp(1 - (s.secondsToSpawn || 0) / 600, 0.25, 0.9) : s.localDark ? 0.35 : 0.05
   const hostilePressure = hostileCount ? Math.exp(-Math.max(0, hostileDist) / 14) * (1 + Math.min(2, hostileCount - 1) * 0.55 + dangerousCount * 0.35) : 0
-  const vulnerability = clamp(1.25 - hp / 28 - food / 90 - armor * 0.09 - (s.shield ? 0.16 : 0) - Math.min(0.18, (s.weaponDps || 1) * 0.025) - Math.min(0.12, (s.torches || 0) * 0.015) - Math.min(0.1, (s.blocks || 0) * 0.004), 0.35, 1.45)
+  const vulnerability = clamp(1.25 - hp / 28 - food / 90 - armorPoints * 0.02 - armorToughness * 0.012 - (s.shield ? 0.16 : 0) - Math.min(0.18, (s.weaponDps || 1) * 0.025) - Math.min(0.12, (s.torches || 0) * 0.015) - Math.min(0.1, (s.blocks || 0) * 0.004), 0.12, 1.45)
   const enclosedFactor = s.enclosed ? 0.16 : 1
   const waterFactor = s.inWater ? 1.35 : 1
   const hazardContinue = (0.01 + spawnIntensity * 0.055 + hostilePressure * 0.45) * vulnerability * enclosedFactor * waterFactor
@@ -10532,22 +10553,35 @@ function nightTradeoffDecision (s = {}) {
   const injuryCost = clamp(hostilePressure * (24 - hp) * 0.35 + spawnIntensity * Math.max(0, 12 - hp) * 0.18, 0, 10)
 
   const opportunity = clamp(s.opportunityScore || 0, 0, 14)
+  // ARCH_AUDIT_BATCH1: need carried residual quotas (cooked<6, torches<8)
+  // that inflated progressGain at night regardless of accessible stock.
+  // Food/torch terms are now marginal values decaying with stock; enabling
+  // gaps (no pick) stay because they gate whole action classes.
+  const foodGap = s.foodAcquireScore != null ? clamp(s.foodAcquireScore, 0, 14) * 0.55 : 4.5 * Math.exp(-cooked / 3)
+  const torchGap = 1.8 * Math.exp(-Math.max(0, s.torches || 0) / 6)
   const need = clamp((s.missingPick ? 7 : 0) + (s.missingStonePick ? 4 : 0) + (s.missingSword ? 3 : 0) + (s.missingFurnace ? 2.5 : 0) +
-    Math.max(0, 6 - cooked) * 1.15 + (s.ironDone ? 0 : 4.5) + (s.baseDone ? 0 : 2.5) + (s.chestKnown ? 0 : 1.5) + Math.max(0, 8 - (s.torches || 0)) * 0.22, 0, 24)
+    foodGap + (s.ironDone ? 0 : 4.5) + (s.baseDone ? 0 : 2.5) + (s.chestKnown ? 0 : 1.5) + torchGap, 0, 24)
   // NIGHT_FLEE_SURROUND_V1 推進收益要乘實際做得成的比例:怪壓/刷怪/無武器甲食時夜間地表多半在逃跑遊蕩,
   // 缺料need再高也兌現不了。舊版空背包need+機會灌爆progressGain,死亡成本低就整夜外面遊蕩。
-  const progressEffectiveness = clamp(1 - hostilePressure * 0.62 - spawnIntensity * (0.34 - Math.min(0.2, (s.weaponDps || 1) * 0.028) - armor * 0.03 - (s.shield ? 0.05 : 0)) - Math.max(0, 10 - hp) * 0.02 - Math.max(0, 8 - food) * 0.015, 0.08, 1)
+  const progressEffectiveness = clamp(1 - hostilePressure * 0.62 - spawnIntensity * (0.34 - Math.min(0.2, (s.weaponDps || 1) * 0.028) - armorPoints * 0.008 - (s.shield ? 0.05 : 0)) - Math.max(0, 10 - hp) * 0.02 - Math.max(0, 8 - food) * 0.015, 0.08, 1)
   const progressGain = +((2.5 + need + opportunity) * horizonMin / 10 * (s.enclosed ? 0.55 : 1) * progressEffectiveness).toFixed(2)
   const shelterWork = clamp((s.enclosed ? 3 : 0) + (s.hasPick ? 3.5 : 0) + (s.rawFood > 0 ? 2.5 : 0) + (s.rawIron > 0 ? 3 : 0) +
     (s.farmNear ? 2 : 0) + (s.chestNear ? 1.5 : 0) + Math.min(2, (s.torches || 0) * 0.2), 0, 14)
-  const shelterBaseline = spawnIntensity * (3.2 + hostilePressure * 5 + vulnerability * 1.6) + Math.min(3, minsToDawn * 0.35) // NIGHT_FLEE_SURROUND_V1 庇護本身價值:避開刷怪夜+等天亮,無鎬無生食時shelterWork=0不代表庇護沒價值
+  const shelterBaseline = spawnIntensity * (3.2 + hostilePressure * 5 + vulnerability * 1.6) + Math.min(3, minsToDawn * 0.35) + pContinue * 6 // ARCH_AUDIT_BATCH1: avoiding a likely-death night is itself the gain // NIGHT_FLEE_SURROUND_V1 庇護本身價值:避開刷怪夜+等天亮,無鎬無生食時shelterWork=0不代表庇護沒價值
   const shelterGain = +((shelterWork + shelterBaseline) * horizonMin / 10).toFixed(2)
   const sleepGain = s.bedReachable ? +(2 + Math.min(9, minsToDawn * 0.85) + (s.hasRespawn ? 0 : 2.5)).toFixed(2) : -999
   const shelterSetupCost = s.enclosed ? 0.3 : clamp(1.2 + Math.min(4, (s.shelterDist || 0) / 28) + Math.max(0, 12 - (s.blocks || 0)) * 0.12, 0.5, 7)
   const switchingCost = clamp(s.switchingCost ?? 0.7, 0, 3)
   const inertia = 1.4 // NIGHT_FLEE_SURROUND_V1 選擇遲滯:效用接近時不每2秒翻轉continue/shelter目標亂跳;怪壓大時效用差自然蓋過
+  // ARCH_AUDIT_BATCH1 (P1-3): live calibration failure -- continue utility
+  // 0.55 at pDeath 0.737 beat shelter -7.21 at pDeath 0.16, and 'continue'
+  // disarms mustShelter/nightFieldDefer/reseal. Expected-loss pricing alone
+  // underprices death (gear, position, night, morale of the run), so
+  // continue must additionally clear a margin proportional to its death
+  // probability (lifesaving engineering price, not a strategy quota).
+  const continueRiskMargin = +(16 * Math.pow(pContinue, 1.5)).toFixed(2)
   const utilities = {
-    continue: +(progressGain - pContinue * netDeathLoss - injuryCost + (s.enclosed ? 0 : switchingCost) + (s.previousChoice === 'continue' ? inertia : 0)).toFixed(2),
+    continue: +(progressGain - pContinue * netDeathLoss - injuryCost - continueRiskMargin + (s.enclosed ? 0 : switchingCost) + (s.previousChoice === 'continue' ? inertia : 0)).toFixed(2),
     shelter: +(shelterGain - pShelter * netDeathLoss - shelterSetupCost + (s.enclosed ? switchingCost : 0) + (s.previousChoice === 'shelter' ? inertia : 0)).toFixed(2),
     sleep: s.bedReachable ? +(sleepGain - pSleep * netDeathLoss - sleepTravel * 1.5 + (s.previousChoice === 'sleep' ? inertia : 0)).toFixed(2) : -999 // GOAL_HYSTERESIS_V2 sleep had no inertia, flipping sleep<->shelter
   }
@@ -10564,7 +10598,7 @@ function nightTradeoffDecision (s = {}) {
     deathProbability: { continue: +pContinue.toFixed(3), shelter: +pShelter.toFixed(3), sleep: s.bedReachable ? +pSleep.toFixed(3) : null },
     deathCostScore, recoveryCost: +recoveryCost.toFixed(2), resetBenefit: +resetBenefit.toFixed(2), netDeathLoss: +netDeathLoss.toFixed(2),
     progressGain, shelterGain, sleepGain: s.bedReachable ? sleepGain : null, injuryCost: +injuryCost.toFixed(2),
-    horizonMin: +horizonMin.toFixed(1), spawnIntensity: +spawnIntensity.toFixed(2), hostilePressure: +hostilePressure.toFixed(2),
+    horizonMin: +horizonMin.toFixed(1), spawnIntensity: +spawnIntensity.toFixed(2), hostilePressure: +hostilePressure.toFixed(2), armorPoints, continueRiskMargin,
     factors, reason: 'agent tradeoff chose ' + choice + ': utility continue ' + utilities.continue + ' / shelter ' + utilities.shelter + ' / sleep ' + utilities.sleep + '; ' + factors.join(', ') }
 }
 function nightTradeoffSnapshot (risk) {
@@ -10586,8 +10620,12 @@ function nightTradeoffSnapshot (risk) {
   const opportunityScore = Math.max(0, 7 - animalsDist / 8) + Math.max(0, 4 - sheepDist / 12) +
     (nearby.iron_ore || nearby.deepslate_iron_ore ? 6 : 0) + (nearby.coal_ore || nearby.deepslate_coal_ore ? 3 : 0) +
     (reserve.carryRaw > 0 ? 2 : 0)
-  return { hp: bot.health, food: bot.food, cooked: reserve.carryCooked, rawFood: reserve.carryRaw, rawIron: count('raw_iron'),
-    armor: [5,6,7,8].filter(i => bot.inventory.slots[i]).length,
+  const _armorPts = { leather: [1, 3, 2, 1], golden: [2, 5, 3, 1], chainmail: [2, 5, 4, 1], iron: [2, 6, 5, 2], diamond: [3, 8, 6, 3], netherite: [3, 8, 6, 3], turtle: [2, 0, 0, 0] }
+  const _armorTough = { diamond: 2, netherite: 3 }
+  let _ap = 0; let _at = 0
+  ;[5, 6, 7, 8].forEach((slot, idx) => { const it = bot.inventory.slots[slot]; if (!it) return; const mat = it.name.split('_')[0]; _ap += (_armorPts[mat] || [0, 0, 0, 0])[idx] || 0; _at += _armorTough[mat] || 0 })
+  return { hp: bot.health, food: bot.food, cooked: reserve.carryCooked, rawFood: reserve.carryRaw, rawIron: count('raw_iron'), foodAcquireScore: reserve.stock.acquireScore,
+    armor: [5,6,7,8].filter(i => bot.inventory.slots[i]).length, armorPoints: _ap, armorToughness: _at,
     shield: bot.inventory.slots[45]?.name === 'shield' || has('shield'),
     weaponDps: has('diamond_sword') ? 7 : has('iron_sword') ? 6 : has('stone_sword') ? 5 : has('wooden_sword') ? 4 : inv().some(i => i.name.endsWith('_pickaxe')) ? 3 : 1,
     torches: count('torch'), blocks: countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]),
@@ -10847,7 +10885,17 @@ function shelterExitDecision (i = {}) {
   const contactSeconds = Math.max(0, (effDist - (weaponRange ? 0 : 1.8)) / (speedTable[i.hostileName] || 2.3))
   const proximity = Math.exp(-effDist / 8)
   const lethality = (1 / hitsToDie) * Math.exp(-Math.max(0, hitsToDie - 2) * 0.35)
-  const risk = lethality * (0.08 + 0.92 * proximity) * (i.enclosed ? 1 : 0.85) * (1 + 0.25 * Math.max(0, (i.hostileCount || 1) - 1))
+  // AUDIT1355_CREEPER_DEFER_DEADLOCK_V1: the 0.08 risk floor priced a
+  // creeper's point-blank blast (dmg 20, hitsToDie=1 even at hp20) as
+  // lethal at any distance, so at hp20/food20 a creeper 19 blocks away in
+  // daylight held risk 0.17 > benefit 0.11 forever: every field task
+  // deferred, the >16-block reflex request no-oped, and the bot stood
+  // exposed and idle for minutes after respawn (goal cycling, deferrals
+  // counted as failures opening circuit breakers). Blast/melee lethality
+  // only materialises on contact, which proximity/contactSeconds already
+  // price continuously; risk must decay to zero with distance instead of
+  // flooring. Death107/108 replays (hp~1, hostile 12-17) still hold.
+  const risk = lethality * proximity * (i.enclosed ? 1 : 0.85) * (1 + 0.25 * Math.max(0, (i.hostileCount || 1) - 1))
   const foodUrgency = (i.cooked || 0) > 0 ? 0.15 : (i.food ?? 20) <= 0 ? 0.55 : (i.food ?? 20) < 8 ? 0.45 : 0.25
   const forageFeasibility = Math.min(1, hp / 12)
   const benefit = foodUrgency * (0.35 + 0.65 * forageFeasibility) * (0.2 + 0.8 * Math.min(1, contactSeconds / 25))
