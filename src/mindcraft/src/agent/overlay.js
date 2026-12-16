@@ -33,6 +33,21 @@ export function offhandDecision(bot) {
     return null;
 }
 
+// FOOD_FIRST_ORDER_V1 (danmaku arch 2026-12-16): with no cooked food
+// carried, the old food-first sort only knew collect/hunt/cook, so a
+// plan [chestStore, eat, collectFood] was reordered to hunt first while
+// starving with cooked food already in the chest, and wood/craft/mine
+// tasks could sit ahead of retrieval. Rank the whole recovery chain:
+// shore -> chest retrieval -> eat -> cook -> gather, all before
+// non-food work; original order is preserved within each rank.
+const FOOD_RECOVERY_RANK = { escapeWater: 0, chestStore: 1, eat: 2, cookFood: 3, collectFood: 4, huntFood: 5, farmCycle: 6, fish: 7 };
+export function orderPlanTasks(tasks, { carryCooked = 0, hunger = 20 } = {}) {
+    if (carryCooked > 0 && hunger > 6) return tasks;
+    return tasks.map((t, i) => [t, i])
+        .sort((a, b) => ((FOOD_RECOVERY_RANK[a[0].id] ?? 99) - (FOOD_RECOVERY_RANK[b[0].id] ?? 99)) || (a[1] - b[1]))
+        .map(([t]) => t);
+}
+
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
 
 export function attachOverlay(agent) {
@@ -110,8 +125,7 @@ export function attachOverlay(agent) {
                     && !plan.tasks.every(t => nightSafe.includes(t.id))) continue; // defer to dawn, not dropped
                 this.seenPlans.add(plan.id);
                 if (this.seenPlans.size > 200) this.seenPlans = new Set([...this.seenPlans].slice(-100)); // bounded
-                const _foodFirst = ['collectFood','huntFood','cookFood','farmCycle','fish'];
-                const _tasks = foodReserve(bot).carryCooked === 0 ? [...plan.tasks].sort((a,b)=>(_foodFirst.includes(b.id)?1:0)-(_foodFirst.includes(a.id)?1:0)) : plan.tasks;
+                const _tasks = orderPlanTasks(plan.tasks, { carryCooked: foodReserve(bot).carryCooked, hunger: bot.food ?? 20 }); // FOOD_FIRST_ORDER_V1
                 for (const t of _tasks.slice(0, 6)) {
                     if (!getSurvivalSkill(t.id)) continue;
                     // INTENT_V1: planner/adopted intents go through

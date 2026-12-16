@@ -411,7 +411,16 @@ class Harness {
       const parsed = parseJsonLoose(text) || {};
       const tasks = validateTasks(parsed.tasks, 6);
       if (tasks.length) {
-        writeJsonAtomic(PLAN_QUEUE_FILE, { id: 'plan-harness-' + Date.now(), createdAt: nowIso(), priority: 'normal', source: 'vm_harness_' + pend.role, reason: parsed.reason || '', tasks });
+        // FOOD_FIRST_ORDER_V1 (danmaku arch 2026-12-16): an urgent
+        // trigger (e.g. danmaku "food first, stop mining" while
+        // starving) used to be written as priority 'normal', so the
+        // plan queued behind running wood/craft work at plan priority
+        // and could not preempt it. Propagate urgency; overlay maps
+        // 'urgent' to a priority that preempts normal work but never
+        // protected lifesaving work.
+        const urgentKinds = ['death', 'low_hp', 'damage', 'kicked', 'watchdog_restart', 'danmaku_urgent'];
+        const priority = urgentKinds.includes(pend.meta && pend.meta.kind) ? 'urgent' : 'normal';
+        writeJsonAtomic(PLAN_QUEUE_FILE, { id: 'plan-harness-' + Date.now(), createdAt: nowIso(), priority, source: 'vm_harness_' + pend.role, reason: parsed.reason || '', tasks });
         log('plan-queue written', tasks.map(t => t.id).join(','));
       }
       if (parsed.lesson) {

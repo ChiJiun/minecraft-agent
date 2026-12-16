@@ -55,6 +55,18 @@ const { Harness, validateTasks, isDuplicate, detectCommentLang, replyCharLimit }
   assert.deepStrictEqual(plan.tasks.map(t => t.id), ['collectFood', 'huntFood']);
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'bot/planner-trigger.json'), 'utf8')).acked, true);
   assert.ok(fs.readFileSync(path.join(tmp, 'harness/lessons.jsonl'), 'utf8').includes('無動物時先換區'));
+  assert.strictEqual(plan.priority, 'normal', 'non-urgent trigger stays normal');
+  // FOOD_FIRST_ORDER_V1: danmaku_urgent planner plan must carry urgent
+  // priority so it can preempt running wood/craft work.
+  fs.writeFileSync(path.join(tmp, 'bot/planner-trigger.json'), JSON.stringify({ at: new Date(Date.now() + 1000).toISOString(), type: 'danmaku_urgent', acked: false, detail: { summary: 'food first', tasks: ['chestStore', 'eat'] } }));
+  h.pollPlanner();
+  assert.ok(h.plannerInFlight, 'urgent trigger plans immediately');
+  const req3File = fs.readdirSync(qdir).find(f => f.startsWith('request-'));
+  const req3 = JSON.parse(fs.readFileSync(path.join(qdir, req3File), 'utf8'));
+  fs.writeFileSync(path.join(qdir, `response-${req3.id}.json`), JSON.stringify({ id: req3.id, text: JSON.stringify({ tasks: [{ id: 'chestStore' }, { id: 'eat' }], reason: '先取食', lesson: '' }) }));
+  h.pollResponses();
+  const urgentPlan = JSON.parse(fs.readFileSync(path.join(tmp, 'bot/plan-queue.json'), 'utf8'));
+  assert.strictEqual(urgentPlan.priority, 'urgent', 'danmaku_urgent plan is urgent');
   // DANMAKU_ARCH_V2: reply first (FIFO), async repair after; completion
   // reports to user only, never a follow-up danmaku reply.
   const archBefore = fs.readdirSync(qdir).filter(f => f.startsWith('request-')).length;

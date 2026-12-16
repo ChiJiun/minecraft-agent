@@ -7,8 +7,7 @@ import path from 'path';
 import { ActionManager } from '../src/mindcraft/src/agent/action_manager.js';
 import { MemoryBank } from '../src/mindcraft/src/agent/memory_bank.js';
 import { SURVIVAL_MODES, evaluateSurvivalModes } from '../src/mindcraft/src/agent/commands/survival.js';
-import { nightRiskCalc, foodReserve, offhandDecision, attachOverlay } from '../src/mindcraft/src/agent/overlay.js';
-import { drain as atomicDrain } from '../src/bot/runtime/atomic-write.js';
+import { nightRiskCalc, foodReserve, offhandDecision, attachOverlay, orderPlanTasks } from '../src/mindcraft/src/agent/overlay.js';
 
 // MemoryBank native survival
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-native-'));
@@ -19,7 +18,6 @@ mb.syncSurvival({ bed: { x: 3, y: 64, z: 4 }, lessons: [{ goal: 'x' }], metrics:
 assert.deepStrictEqual(mb.recallPlace('base'), [1, 64, 2]);
 assert.strictEqual(mb.survival.bed.x, 3);
 assert.strictEqual(mb.survival.audit.deaths, 46);
-await atomicDrain(); // saves are async + atomic now (flushed on exit)
 const mb2 = new MemoryBank(path.join(tmp, 'memory-bank.json'));
 assert.strictEqual(mb2.survival.base.x, 1, 'persisted');
 
@@ -66,4 +64,15 @@ assert.strictEqual(fw.framework, 'mindcraft-native');
 assert.ok(am.brainLog.some(e => e.event === 'plan_enqueued'));
 assert.strictEqual(foodReserve(fakeBot).deficitCarry, 8);
 assert.strictEqual(offhandDecision(fakeBot).name, 'torch');
+// FOOD_FIRST_ORDER_V1: starving, no carried cooked food -> chest
+// retrieval and eating before hunting, all before wood/craft/mine.
+assert.deepStrictEqual(
+    orderPlanTasks([{ id: 'gatherWood' }, { id: 'collectFood' }, { id: 'eat' }, { id: 'chestStore' }, { id: 'craftChain' }], { carryCooked: 0, hunger: 0 }).map(t => t.id),
+    ['chestStore', 'eat', 'collectFood', 'gatherWood', 'craftChain']);
+assert.deepStrictEqual(
+    orderPlanTasks([{ id: 'mineIron' }, { id: 'eat' }], { carryCooked: 2, hunger: 0 }).map(t => t.id),
+    ['eat', 'mineIron'], 'low hunger eats first even with food carried');
+assert.deepStrictEqual(
+    orderPlanTasks([{ id: 'mineIron' }, { id: 'collectFood' }], { carryCooked: 4, hunger: 18 }).map(t => t.id),
+    ['mineIron', 'collectFood'], 'fed with reserves: planner order untouched');
 console.log('test-native PASS');
