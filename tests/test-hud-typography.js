@@ -53,8 +53,7 @@ console.log('test-hud-typography-system PASS')
 // Chinese, English mode all English; only Muse/Minecraft/GPU/WebGL may
 // survive in Chinese mode). Evaluate the real translators, not strings.
 assert(build.includes('HUD_I18N_V4'),'build guard v4')
-assert(hudJs.includes('HUD_I18N_V4')&&hudJs.includes("'🌐 英文'")&&hudJs.includes("'🌐 Chinese'"),'lang button written in current language')
-assert(!hudJs.includes("'🌐 EN'")&&!hudJs.includes("'🌐 繁中'"),'lang button never shows other language script')
+assert(hudJs.includes('HUD_I18N_V4'),'v4 marker')
 const bodyUi=read('/20-body-ui.html')
 assert(!bodyUi.includes('繁中')&&bodyUi.includes('HUD_I18N_V4 early paint'),'initial DOM single-language + early zh paint')
 const enFn='const duetEnCache=new Map()\n'+hudJs.slice(hudJs.indexOf('window.__duetEn ='),hudJs.indexOf('// HUD_I18N_V1'))
@@ -74,3 +73,31 @@ for(const src of ['挖鐵取得鵝卵石：附近有掠奪者','夜晚封閉等�
   assert(!/[\u4e00-\u9fff：，。（）「」｜；、]/.test(win.__duetEn(src)),'en no CJK/fullwidth leak: '+src+' -> '+win.__duetEn(src))
 assert(!/[\u4e00-\u9fff]/.test(win.__duetItemName('iron_pickaxe','鐵鎬')),'en item never Chinese displayName')
 console.log('test-hud-i18n-v4 PASS')
+
+// HUD_LANG_LOGIC_V5: button names CURRENT language (not target), priority
+// URL > saved > browser > en, auto-detect not persisted, toggle persists
+// + reflects ?lang=, cross-tab storage sync, early paint resolves same.
+assert(build.includes('HUD_LANG_LOGIC_V5'),'build guard v5')
+assert(hudJs.includes("'🌐 中文 ⇄'")&&hudJs.includes("'🌐 English ⇄'"),'button shows current language')
+assert(!hudJs.includes("'🌐 英文'")&&!hudJs.includes("'🌐 Chinese'"),'button never names target language')
+assert(hudJs.includes('__duetResolveHudLang')&&hudJs.includes("source: 'url'")&&hudJs.includes("source: 'saved'")&&hudJs.includes("source: 'browser'"),'resolution priority')
+assert(hudJs.includes("{ persist: true, url: true }")&&hudJs.includes("persist: init.source === 'url'"),'persist only explicit choice')
+assert(hudJs.includes("addEventListener('storage'"),'cross-tab sync')
+assert(hudJs.includes("searchParams.set('lang'")&&hudJs.includes('history.replaceState'),'toggle reflects in URL without history spam')
+assert(bodyUi.includes('HUD_LANG_LOGIC_V5')&&bodyUi.includes('__duetHudLangEarly')&&bodyUi.includes('navigator.languages'),'early paint same resolution, no flash')
+assert(bodyUi.includes('🌐 English ⇄')&&bodyUi.includes('Current language: English'),'initial button current-language label')
+const viewLoading=read('/js/10-view-loading.js.html')
+assert(viewLoading.includes('__duetHudLangEarly'),'view label uses resolved language before HUD module loads')
+console.log('test-hud-lang-logic-v5 PASS')
+// Evaluate the real resolver with stubbed URL/storage/browser language.
+const resolveSeg=hudJs.slice(hudJs.indexOf('window.__duetNormHudLang'),hudJs.indexOf('window.__duetHudLang ='))
+function resolveWith({search='',saved=null,langs=['en-US']}){
+  const win={};const location={search};const localStorage={getItem:()=>saved};const navigator={languages:langs,language:langs[0]}
+  new Function('window','location','localStorage','navigator',resolveSeg)(win,location,localStorage,navigator)
+  return win.__duetResolveHudLang()
+}
+assert.deepStrictEqual(resolveWith({search:'?lang=zh-TW',saved:'en',langs:['en']}),{lang:'zh',source:'url'},'URL wins')
+assert.deepStrictEqual(resolveWith({saved:'zh',langs:['en']}),{lang:'zh',source:'saved'},'saved beats browser')
+assert.deepStrictEqual(resolveWith({langs:['fr-FR','zh-Hant-TW']}),{lang:'zh',source:'browser'},'browser zh detected')
+assert.deepStrictEqual(resolveWith({langs:['fr-FR']}),{lang:'en',source:'default'},'fallback en')
+console.log('test-hud-lang-resolve PASS')

@@ -271,10 +271,22 @@
         return out
       }
 
-      // HUD_I18N_V1: viewer-local EN/繁中 HUD language, remembered in
-      // localStorage. Labels/meta are fully translated; task names use a
-      // phrase dictionary and preserve proper names/item ids when unknown.
-      window.__duetHudLang = (() => { try { return localStorage.getItem('muse-hud-lang') === 'zh' ? 'zh' : 'en' } catch { return 'en' } })()
+      // HUD_I18N_V1 + HUD_LANG_LOGIC_V5 (2026-12-16 user: language
+      // switch/display logic): resolution priority is URL ?lang= >
+      // saved choice > browser language > English, resolved identically
+      // by the early-paint script so refresh never flashes the other
+      // language. Auto-detected language is NOT saved (only an explicit
+      // toggle or ?lang= persists), so changing browser language still
+      // works until the viewer chooses. The button names the CURRENT
+      // language with a switch glyph; title/aria state the action.
+      window.__duetNormHudLang = v => { v = String(v || '').toLowerCase(); return v.startsWith('zh') ? 'zh' : v.startsWith('en') ? 'en' : null }
+      window.__duetResolveHudLang = () => {
+        let url = null; try { url = window.__duetNormHudLang(new URLSearchParams(location.search).get('lang')) } catch {}
+        let saved = null; try { saved = window.__duetNormHudLang(localStorage.getItem('muse-hud-lang')) } catch {}
+        let nav = null; try { for (const l of (navigator.languages?.length ? navigator.languages : [navigator.language])) { nav = window.__duetNormHudLang(l); if (nav) break } } catch {}
+        return url ? { lang: url, source: 'url' } : saved ? { lang: saved, source: 'saved' } : nav ? { lang: nav, source: 'browser' } : { lang: 'en', source: 'default' }
+      }
+      window.__duetHudLang = window.__duetHudLangEarly || window.__duetResolveHudLang().lang
       // HUD_I18N_V2: one dictionary for every viewer-facing string (goal
       // card, meta, buttons, inventory, advancements, danmaku, hints,
       // loading, errors). Modules read __duetHudLabel at render time and
@@ -299,7 +311,7 @@
           biome:'Biome', goal:'Goal', viewers:'Viewers', readOnly:'Read-only view', unknown:'unknown', tick:'tick',
           quotaExhausted:'🚨 Free quota exhausted: Muse planning paused, reflex skills only', quotaUsed:'⚠️ Free quota {pct}% used: protection on, Muse planning paused, reflex skills only', quotaResets:'Quota resets',
           thirdDistance:'Third-person distance', clear:'clear', blocked:'blocked', thirdReset:'Third-person view reset', orbitHint:'Drag to orbit · Scroll to zoom · Double-click to reset',
-          health:'Health', hunger:'Hunger', experience:'Experience level', level:'Lv', seconds:'s', language:'Switch interface language', viewersTitle:'Viewers online', hotbar:'Hotbar', comments:'Comments', sendComment:'Send comment', nicknameLabel:'Comment nickname', commentLabel:'Comment text', goalCard:'Current goals and status', loadingProgress:'Loading progress', advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
+          health:'Health', hunger:'Hunger', experience:'Experience level', level:'Lv', seconds:'s', language:'Current language: English. Activate to switch to Chinese', viewersTitle:'Viewers online', hotbar:'Hotbar', comments:'Comments', sendComment:'Send comment', nicknameLabel:'Comment nickname', commentLabel:'Comment text', goalCard:'Current goals and status', loadingProgress:'Loading progress', advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
         zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'執行目前任務', inventory:'背包', advancements:'成就',
           docTitle:'Muse Minecraft 直播', view:'視角', switchView:'切換視角 (F5)', firstPerson:'第一人稱', thirdPerson:'第三人稱', firstFollow:'第一人稱跟隨', loading:'載入中…',
           loadingTitle:'⛏️ 載入 Muse Minecraft 直播…', loadingSub:'接收世界區塊中 — 首次載入需要幾秒', loadingSkip:'先看畫面（地形可能還在載入）',
@@ -319,7 +331,7 @@
           biome:'生態域', goal:'目標', viewers:'觀眾', readOnly:'唯讀觀看', unknown:'未知', tick:'刻',
           quotaExhausted:'🚨 免費額度已用完：Muse 規劃暫停，僅保命技能', quotaUsed:'⚠️ 免費額度已用 {pct}%：保護開啟，Muse 規劃暫停，僅保命技能', quotaResets:'額度重置',
           thirdDistance:'第三人稱距離', clear:'淨空', blocked:'受遮擋', thirdReset:'第三人稱視角已重置', orbitHint:'拖曳旋轉 · 滾輪縮放 · 雙擊重置',
-          health:'生命', hunger:'飢餓', experience:'經驗等級', level:'等級', seconds:'秒', language:'切換介面語言', viewersTitle:'目前觀看人數', hotbar:'快捷欄', comments:'留言', sendComment:'送出留言', nicknameLabel:'留言暱稱', commentLabel:'留言內容', goalCard:'目前目標與狀態', loadingProgress:'載入進度', advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
+          health:'生命', hunger:'飢餓', experience:'經驗等級', level:'等級', seconds:'秒', language:'目前語言：中文。點按切換為英文', viewersTitle:'目前觀看人數', hotbar:'快捷欄', comments:'留言', sendComment:'送出留言', nicknameLabel:'留言暱稱', commentLabel:'留言內容', goalCard:'目前目標與狀態', loadingProgress:'載入進度', advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
       }
       window.__duetHudLabel = (k, vars) => { let t = (HUD_LABELS[window.__duetHudLang] || HUD_LABELS.en)[k] || HUD_LABELS.en[k] || k; if (vars) for (const [a,b] of Object.entries(vars)) t = t.split('{'+a+'}').join(b); return t }
       const HUD_ZH_MAP = [
@@ -469,18 +481,33 @@
           for (const [sel,key,val] of rows) { const r = document.querySelector(sel); if (r) { const sm = r.querySelector('small'); if (sm) sm.textContent = L(key); const b = r.querySelector('b'); if (b) b.textContent = window.__duetHudText(val) } }
         }
       }
-      window.__duetSetHudLang = function (lang) {
+      window.__duetSetHudLang = function (lang, opts = {}) {
         window.__duetHudLang = lang === 'zh' ? 'zh' : 'en'
-        try { localStorage.setItem('muse-hud-lang', window.__duetHudLang) } catch {}
+        // HUD_LANG_LOGIC_V5: persist only explicit choices; reflect the
+        // choice in ?lang= so refresh/share keep it, without history spam.
+        if (opts.persist) { try { localStorage.setItem('muse-hud-lang', window.__duetHudLang) } catch {} }
+        if (opts.url) { try { const u = new URL(location.href); u.searchParams.set('lang', window.__duetHudLang); history.replaceState(null, '', u) } catch {} }
         document.documentElement.lang = window.__duetHudLang === 'zh' ? 'zh-Hant' : 'en'
         document.documentElement.dataset.hudLang = window.__duetHudLang
+        document.title = window.__duetHudLabel('docTitle')
         const btn = document.getElementById('lang-btn')
-        if (btn) { btn.textContent = window.__duetHudLang === 'zh' ? '🌐 英文' : '🌐 Chinese'; btn.setAttribute('aria-pressed', window.__duetHudLang === 'zh') }
+        if (btn) { btn.textContent = window.__duetHudLang === 'zh' ? '🌐 中文 ⇄' : '🌐 English ⇄'; btn.removeAttribute('aria-pressed') }
         window.__duetApplyHudLangStatic()
         if (window.__duetHudRefresh) window.__duetHudRefresh()
         window.dispatchEvent(new CustomEvent('duet-hud-lang', { detail: window.__duetHudLang }))
       }
-      ;(() => { const btn = document.getElementById('lang-btn'); if (btn) btn.addEventListener('click', () => window.__duetSetHudLang(window.__duetHudLang === 'zh' ? 'en' : 'zh')); window.__duetSetHudLang(window.__duetHudLang) })()
+      ;(() => {
+        const btn = document.getElementById('lang-btn')
+        if (btn) btn.addEventListener('click', () => window.__duetSetHudLang(window.__duetHudLang === 'zh' ? 'en' : 'zh', { persist: true, url: true }))
+        const init = window.__duetResolveHudLang()
+        window.__duetSetHudLang(init.lang, { persist: init.source === 'url' })
+        // Another tab's explicit choice syncs this tab live.
+        window.addEventListener('storage', e => {
+          if (e.key !== 'muse-hud-lang') return
+          const next = window.__duetNormHudLang(e.newValue)
+          if (next && next !== window.__duetHudLang) window.__duetSetHudLang(next, { url: true })
+        })
+      })()
       let lastHotbarKey = ''
       function hudSlotEl (it, full, selected) {
         const d = document.createElement('div')

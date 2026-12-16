@@ -25,7 +25,7 @@ for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-
                # THIRD_SURROUND_V2 第三人稱察看周遭回歸守衛
                "THIRD_SURROUND_V2", "__duetThirdSurround", "thirdCamScore", "__duetThirdFov", "third-inspecting",
                # HUD_GOAL_HIERARCHY_V1 goal card layers Main/Stage/Current/Step
-               "HUD_GOAL_HIERARCHY_V1", "HUD_TYPOGRAPHY_V1", "HUD_I18N_V1", "HUD_I18N_V2", "HUD_TYPOGRAPHY_SYSTEM_V2", "HUD_I18N_V3", "HUD_I18N_V4", "__duetLocalizeDateText", "__duetBiomeName", "--fw-display", "__duetApplyHudLangStatic", "duet-hud-lang", "ADV_ZH", "lang-btn", "muse-hud-lang", "goal-stage", "goal-pending", "goal-step", "Main goal:"]:
+               "HUD_GOAL_HIERARCHY_V1", "HUD_TYPOGRAPHY_V1", "HUD_I18N_V1", "HUD_I18N_V2", "HUD_TYPOGRAPHY_SYSTEM_V2", "HUD_I18N_V3", "HUD_I18N_V4", "HUD_LANG_LOGIC_V5", "__duetResolveHudLang", "__duetLocalizeDateText", "__duetBiomeName", "--fw-display", "__duetApplyHudLangStatic", "duet-hud-lang", "ADV_ZH", "lang-btn", "muse-hud-lang", "goal-stage", "goal-pending", "goal-step", "Main goal:"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
 

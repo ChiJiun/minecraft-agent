@@ -5,7 +5,7 @@
         return m ? m[1] : null
       }
       function showLabel (first) {
-        document.getElementById('view-mode-label').textContent = window.__duetHudLabel ? window.__duetHudLabel(first ? 'firstPerson' : 'thirdPerson') : ((() => { try { return localStorage.getItem('muse-hud-lang') === 'zh' } catch { return false } })() ? (first ? '第一人稱' : '第三人稱') : (first ? 'First person' : 'Third person'))
+        document.getElementById('view-mode-label').textContent = window.__duetHudLabel ? window.__duetHudLabel(first ? 'firstPerson' : 'thirdPerson') : ((() => { try { return window.__duetHudLangEarly === 'zh' } catch { return false } })() ? (first ? '第一人稱' : '第三人稱') : (first ? 'First person' : 'Third person'))
       }
       const cv = currentView()
       if (cv) showLabel(cv === 'first')

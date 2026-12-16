@@ -11,12 +11,12 @@
       <button id="retry-now-btn" onclick="location.reload()" style="padding:10px 22px;font-size:16px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;">Retry now</button>
     </div>
     <div class="hud" id="view-switch">
-      <button id="toggle-view-btn" title="Switch view (F5)">🔄 View</button><button id="lang-btn" type="button" title="Switch interface language" aria-label="Switch interface language">🌐 Chinese</button>
+      <button id="toggle-view-btn" title="Switch view (F5)">🔄 View</button><button id="lang-btn" type="button" title="Current language: English. Activate to switch to Chinese" aria-label="Current language: English. Activate to switch to Chinese">🌐 English ⇄</button>
       <span id="view-mode-label">Loading…</span>
     </div>
     <div class="hud" id="info-panel"></div>
     <div class="hud" id="goal-title-top">🎯 Main goal: Beat the dragon</div>
-    <div class="hud" id="goal-bar"><div class="goal-head"><span class="goal-head-title">🎯 Main goal: Beat the dragon</span></div><div class="goal-row goal-stage"><small>Stage</small><b>Survival basics</b></div><div class="goal-row goal-current"><small>Current</small><b>Muse is getting ready…</b></div><div class="goal-row goal-small"><small>Step</small><b>Planning</b></div></div>
+    <div class="hud" id="goal-bar"><div class="goal-head"><span class="goal-head-title">🎯 Main goal: Beat the dragon</span></div><div class="goal-row goal-stage"><small>Stage</small><b>Survival basics</b></div><div class="goal-row goal-current"><small>Current</small><b>Muse is getting ready…</b></div><div class="goal-row goal-small goal-step"><small>Step</small><b>Planning</b></div></div>
     <div class="hud" id="conn-banner" style="display:none;top:56px;left:50%;transform:translateX(-50%);background:rgba(140,95,10,.88);padding:7px 16px;border-radius:8px;font-size:15px;white-space:nowrap;">🔄 Updating — reconnecting…</div>
     <div class="hud" id="crosshair"></div>
     <div id="vignette"></div><div id="hurt-flash"></div><div id="crack-overlay"></div>
@@ -46,7 +46,19 @@
       </div>
     </div>
     <div id="inv-tip"></div>
-    <script>/* HUD_I18N_V4 early paint: saved language applies to the first frame, no mixed-language flash */
-    try{if(localStorage.getItem('muse-hud-lang')==='zh'){document.documentElement.lang='zh-Hant';document.documentElement.dataset.hudLang='zh';var T={'⛏️ Loading Muse Minecraft livestream…':'⛏️ 載入 Muse Minecraft 直播…','Receiving world chunks — first load takes a few seconds':'接收世界區塊中 — 首次載入需要幾秒','Watch now (terrain may still be loading)':'先看畫面（地形可能還在載入）','👥 Viewer limit reached':'👥 已達觀看人數上限','Retry now':'立即重試','🔄 View':'🔄 視角','🌐 Chinese':'🌐 英文','Loading…':'載入中…','🎯 Main goal: Beat the dragon':'🎯 總目標：打倒終界龍','Stage':'階段','Survival basics':'生存基礎','Current':'目前','Muse is getting ready…':'Muse 準備中…','Step':'步驟','Planning':'規劃中','🔄 Updating — reconnecting…':'🔄 更新中 — 重新連線…','🎒 Inventory':'🎒 背包','Inventory':'背包','Crafting':'合成','Offhand':'副手'};document.querySelectorAll('div,button,span,small,b').forEach(function(e){if(e.children.length===0&&T[e.textContent.trim()])e.textContent=T[e.textContent.trim()]});var fo=document.getElementById('full-overlay-sub');if(fo)fo.innerHTML='同時觀看人數受限以控制流量。將於 <span id="retry-count">30</span> 秒後重試…';var lb=document.getElementById('lang-btn');if(lb){lb.title='切換介面語言';lb.setAttribute('aria-label','切換介面語言')}var tv=document.getElementById('toggle-view-btn');if(tv)tv.title='切換視角 (F5)';var ib=document.getElementById('inv-btn');if(ib)ib.title='背包 (E)';var ic=document.getElementById('inv-close');if(ic)ic.title='關閉';var air=document.getElementById('air');if(air)air.title='氧氣';var off=document.getElementById('offhand-slot');if(off){off.dataset.label='副手';off.title='副手（空）'}document.title='Muse Minecraft 直播'}}catch(e){}
+    <script>/* HUD_I18N_V4 early paint + HUD_LANG_LOGIC_V5: resolve language
+    before first paint. Priority: URL ?lang= > saved choice > browser
+    language > English. The button always names the CURRENT language. */
+    try{
+      var normLang=function(v){v=String(v||'').toLowerCase();return v.indexOf('zh')===0?'zh':v.indexOf('en')===0?'en':null};
+      var urlLang=null;try{urlLang=normLang(new URLSearchParams(location.search).get('lang'))}catch(e){}
+      var savedLang=null;try{savedLang=normLang(localStorage.getItem('muse-hud-lang'))}catch(e){}
+      var navLang=null,navList=(navigator.languages&&navigator.languages.length)?navigator.languages:[navigator.language];
+      for(var i=0;i<navList.length&&!navLang;i++)navLang=normLang(navList[i]);
+      var hudLang=urlLang||savedLang||navLang||'en';
+      window.__duetHudLangEarly=hudLang;window.__duetHudLangSource=urlLang?'url':savedLang?'saved':navLang?'browser':'default';
+      document.documentElement.lang=hudLang==='zh'?'zh-Hant':'en';document.documentElement.dataset.hudLang=hudLang;
+      if(hudLang==='zh'){var T={'⛏️ Loading Muse Minecraft livestream…':'⛏️ 載入 Muse Minecraft 直播…','Receiving world chunks — first load takes a few seconds':'接收世界區塊中 — 首次載入需要幾秒','Watch now (terrain may still be loading)':'先看畫面（地形可能還在載入）','👥 Viewer limit reached':'👥 已達觀看人數上限','Retry now':'立即重試','🔄 View':'🔄 視角','🌐 English ⇄':'🌐 中文 ⇄','Loading…':'載入中…','🎯 Main goal: Beat the dragon':'🎯 總目標：打倒終界龍','Stage':'階段','Survival basics':'生存基礎','Current':'目前','Muse is getting ready…':'Muse 準備中…','Step':'步驟','Planning':'規劃中','🔄 Updating — reconnecting…':'🔄 更新中 — 重新連線…','🎒 Inventory':'🎒 背包','Inventory':'背包','Crafting':'合成','Offhand':'副手'};document.querySelectorAll('div,button,span,small,b').forEach(function(e){if(e.children.length===0&&T[e.textContent.trim()])e.textContent=T[e.textContent.trim()]});var fo=document.getElementById('full-overlay-sub');if(fo)fo.innerHTML='同時觀看人數受限以控制流量。將於 <span id="retry-count">30</span> 秒後重試…';var lb=document.getElementById('lang-btn');if(lb){lb.title='目前語言：中文。點按切換為英文';lb.setAttribute('aria-label','目前語言：中文。點按切換為英文')}var tv=document.getElementById('toggle-view-btn');if(tv)tv.title='切換視角 (F5)';var ib=document.getElementById('inv-btn');if(ib)ib.title='背包 (E)';var ic=document.getElementById('inv-close');if(ic)ic.title='關閉';var air=document.getElementById('air');if(air)air.title='氧氣';var off=document.getElementById('offhand-slot');if(off){off.dataset.label='副手';off.title='副手（空）'}document.title='Muse Minecraft 直播'}
+    }catch(e){}
     </script>
     <script src="/socket.io/socket.io.js"></script>
