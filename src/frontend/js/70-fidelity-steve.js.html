@@ -910,7 +910,8 @@
     if (diggingActive) {
       crackTarget = { x: sd.x, y: sd.y, z: sd.z }
       crackHit = new THREE.Vector3(sd.x + 0.5, sd.y + 0.5, sd.z + 0.5)
-      if (botExact) { const toBot = botExact.clone(); toBot.y += 1.2; toBot.sub(crackHit); if (toBot.lengthSq() > 0.01) crackHit.addScaledVector(toBot.normalize(), 0.51) } // 粒子出生在朝 bot 的表面,不是方塊中心
+      const botRef = botExact || (status && status.pos ? new THREE.Vector3(status.pos.x, status.pos.y, status.pos.z) : null)
+      if (botRef) { const toBot = botRef.clone(); toBot.y += 1.2; toBot.sub(crackHit); if (toBot.lengthSq() > 0.01) crackHit.addScaledVector(toBot.normalize(), 0.51) } // CRACK_PARTICLES_V2 粒子出生在朝 bot 的表面(botExact 缺失時用 status 座標),不是方塊中心被遮住
       // 輪詢間隔內用估計總時長推進,stage 連續漸進不跳格；未收到完成狀態前不假裝已破壞
       const dur = /dirt|sand|gravel|snow|leaves|grass/.test(sd.name || '') ? 600 : /log|planks|wood/.test(sd.name || '') ? 1800 : 1500
       const shown = Math.min(0.99, sd.progress + Math.max(0, now - statusAt) / dur)
