@@ -184,6 +184,20 @@ function goalDisplay () {
   }
   return d
 }
+// SUBGOAL_STALE_SYNC_V1 (audit1325 P2): currentGoal is the sub-step text set
+// inside a skill (e.g. 'Retrieve known bed 47 blocks away'). Nothing cleared
+// it when that skill ended, and the next skill (chestStore) sets no sub-step
+// of its own, so the HUD showed the finished bed sub-goal for the whole 95s
+// chestStore run. Sync at both boundaries: skill start resets the sub-step
+// to the skill's canonical label (specific sub-steps overwrite it as they
+// happen), skill end restores the outer skill's sub-step (nested) or moves
+// to the next queued task / Planning. Pure decision, testable.
+function subgoalSyncDecision (o = {}) {
+  if (o.phase === 'start') return { goal: o.skillLabel || 'Planning next step', reason: 'skill start sync' }
+  if (o.outerLabel) return { goal: (o.prevGoal && o.prevGoal !== o.endedGoal) ? o.prevGoal : o.outerLabel, reason: 'nested skill end, restore outer sub-goal' }
+  if (o.nextLabel) return { goal: o.nextLabel, reason: 'skill end sync to next task' }
+  return { goal: 'Planning next step', reason: 'skill end sync, queue empty' }
+}
 // Queue-head hold: planQueue is re-scored every 1.5s from live state, so a
 // one-item score wobble (fragmentation, night tradeoff) used to flip the
 // next-up goal back and forth. Keep the incumbent head while it is still
@@ -3262,8 +3276,10 @@ async function runSkillInner (name, fn, verify) {
   // TASK_COMMIT_V1:小目標承諾開始,最小執行時間內planner/佇列刷新不得覆蓋
   const _prevCommit = pendingCommits().find(x => x.id === name) || null
   const _outerCommit = (taskCommit && taskCommit.id !== name) ? taskCommit : null // GOAL_HYSTERESIS_V2 nested sub-skill keeps outer headline
+  const _prevGoalBeforeSkill = currentGoal // SUBGOAL_STALE_SYNC_V1 restore point for nested end
   taskCommit = { id: name, label: commitLabel(name), nested: !!_outerCommit, parentId: _outerCommit ? _outerCommit.id : null, parentLabel: _outerCommit ? commitLabel(_outerCommit.id) : null, startedAt: t0, minUntil: t0 + (COMMIT_MIN_MS[name] || 15000), attempt: (_prevCommit ? (_prevCommit.attempt || 1) : 1), beforeCounts: commitCounts(), progressText: (_prevCommit && _prevCommit.progressText) || 'start' }
   if (_prevCommit && _prevCommit.pending) { memory.taskFlow = memory.taskFlow || { unfinishedSwitches: 0, interrupts: 0, resumes: 0, falseSuccessBlocked: 0, failureClasses: {} }; memory.taskFlow.resumes = (memory.taskFlow.resumes || 0) + 1; log('[task flow] checkpoint recovery', name, '#' + taskCommit.attempt + ' times', 'Keep progress:', taskCommit.progressText) }
+  { const _ss = subgoalSyncDecision({ phase: 'start', skillLabel: commitLabel(name) }); setGoal(_ss.goal, 'SUBGOAL_STALE_SYNC_V1 ' + _ss.reason + ': ' + name) } // SUBGOAL_STALE_SYNC_V1 clear previous skill's sub-step before this skill runs
   log('[subgoal commitment] Start', name, taskCommit.label, '#' + taskCommit.attempt + '/' + COMMIT_MAX_ATTEMPTS + ' times', 'Minimal execution', Math.round((COMMIT_MIN_MS[name] || 15000) / 1000) + 's')
   { const _pf = preflightTask(name); taskCommit.preflight = _pf; if (!_pf.ok) log('[task flow] preflight missing prerequisite', name, _pf.missing.join(','), 'skill fills prerequisites/policy-cancelled, not running blind') }
   const beforePos = bot.entity.position.clone()
@@ -3348,7 +3364,10 @@ async function runSkillInner (name, fn, verify) {
       clearPendingCommit(name); saveMemory()
       log('[subgoal commitment] abandoned', name, 'Retry limit reached' + COMMIT_MAX_ATTEMPTS + 'times or no progress', 'Reason:', lastFailureReason || 'Unfinished')
     }
-    taskCommit = null
+    taskCommit = _outerCommit || null // SUBGOAL_STALE_SYNC_V1 nested end restores outer commitment (was nulled, flipping headline)
+    { const _nextSync = taskQueue.find(t => t.id !== name) || taskQueue[0]
+      const _ss = subgoalSyncDecision({ phase: 'end', outerLabel: _outerCommit ? commitLabel(_outerCommit.id) : null, prevGoal: _prevGoalBeforeSkill, endedGoal: currentGoal, nextLabel: _nextSync ? commitLabel(_nextSync.id) : null })
+      setGoal(_ss.goal, 'SUBGOAL_STALE_SYNC_V1 ' + _ss.reason + ': ' + name + (verified ? ' complete' : policyCancelled ? ' deferred' : ' unfinished')) }
   }
   lastTaskEndAt = Date.now(); lastTaskId = name
   // TABLE_CARRY_V1:技能結束順手回收隨身工作台(封閉/水中/敵近由 reclaim 內部延後,基地台不拆)
@@ -4513,7 +4532,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       minutesToDawn: tod == null ? null : +(((24000 - tod) % 24000) / 1000).toFixed(1),
       minutesToNight: +(nightRisk().secondsToSpawn / 60).toFixed(1), minutesToSpawn: +(nightRisk().secondsToSpawn / 60).toFixed(1),
       day: bot.time ? Math.floor(bot.time.age / 24000) + 1 : null, survival: (() => { const _sv = survivalInfo(); bot.museSurvival = _sv; return _sv })(), survivalDays: bot.museSurvival ? bot.museSurvival.survivalDays : 0, worldDay: bot.museSurvival ? bot.museSurvival.worldDay : null, playDays: bot.museSurvival ? bot.museSurvival.playDays : null, isNight: typeof isNight === 'function' ? isNight() : null,
-      goal: currentGoal, sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState(), survivalSince: _fsmPrev ? _fsmPrev.since : null, survivalViolations: _fsmViolations.map(v => v.id) }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
+      goal: currentGoal, goalDisplay: (() => { try { return goalDisplay() } catch { return null } })(), sheltered: !!(sheltered || isEnclosedNow()), enclosed: isEnclosedNow(), arbiter: { owner: _execOwner, skillRunning: _skillRunning ? _skillRunning.name : null, queueLen: _skillQueue.length, loopLagMs: globalThis.__loopLagMs || 0, survivalState: survivalState(), survivalSince: _fsmPrev ? _fsmPrev.since : null, survivalViolations: _fsmViolations.map(v => v.id) }, taskCommit: taskCommitState(), taskFlow: taskFlowState(), integration: integrationState(), taskExperience: (memory.taskExperience || []).slice(-8), currentSkill, currentSkillSecs: currentSkillAt ? Math.round((Date.now() - currentSkillAt) / 1000) : null, lastAdoptedAction, queue: taskQueue.map(t => t.id), queueDetail: taskQueue, inventory: invMap, slots,
       threat: { hostiles, nearest: hostiles[0] || null, creeperClose: hostiles.some(e => e.name === 'creeper' && e.dist < 8),
         score: hostiles.reduce((a, e) => a + Math.max(0, 24 - e.dist), 0), level: hostiles.some(e => e.dist < 6) ? 'high' : hostiles.some(e => e.dist < 14) ? 'medium' : hostiles.length ? 'low' : 'none' },
       recentEvents: recentEvents.slice(-12), metrics: metricsSnapshot(), eventBus: eventBus.stats(),
