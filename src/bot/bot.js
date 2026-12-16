@@ -282,17 +282,33 @@ function starvationQueueLockDecision (queue, opts = {}) {
 // parameter C, sized from measured planner roundtrip ~20-36s + 60s
 // harness cooldown) the local ladder resumes so the bot never stands
 // idle forever; every fallback dispatch is logged as such.
+// SAFE_WAIT_IDLE_ANCHOR_V1 (2026-12-16 danmaku-arch: bot frozen in
+// safe_wait while plans kept arriving): the wait window is anchored to
+// when the slot first had no executable plan task, NOT to the newest
+// plan's age. A plan whose tasks all circuit-open/policy-defer within
+// seconds drains planRemaining to 0; previously each such plan reset
+// planAge (and the exhausted timer), so safe_wait renewed forever and
+// local_fallback was unreachable while the planner kept answering.
+// Arrival of a plan is information, not proof of executable work: only
+// sustained plan execution (or a fallback dispatch after the planner
+// did respond) ends an idle episode. This is an anti-deadlock bound
+// (parameter C), not a strategy choice.
 const PLANNER_WAIT_MS = 90000 // C: one planner roundtrip + cooldown
+const PLANNER_SUSTAINED_BUSY_MS = 30000 // C: plan execution proof, > instant defer/circuit drain
 function plannerAuthorityDecision (o = {}) {
   const planAgeMs = o.planAgeMs == null ? Infinity : o.planAgeMs
   const planRemaining = o.planRemaining || 0
   const adoptedRemaining = o.adoptedRemaining || 0
   const waitMs = o.waitMs || PLANNER_WAIT_MS
+  const sinceIdleMs = o.sincePlanExhaustedMs == null ? Infinity : o.sincePlanExhaustedMs
   if (o.danger) return { mode: 'reflex', localGeneral: false, reason: 'lifesaving reflex owns the slot' }
   if (adoptedRemaining > 0) return { mode: 'adopted', localGeneral: false, reason: 'adopted danmaku command remaining ' + adoptedRemaining }
   if (planRemaining > 0) return { mode: 'planner', localGeneral: false, reason: 'planner plan remaining ' + planRemaining + ' age ' + Math.round(planAgeMs / 1000) + 's' }
-  if (planAgeMs < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'waiting one planner roundtrip, plan age ' + Math.round(planAgeMs / 1000) + 's' }
-  if ((o.sincePlanExhaustedMs == null ? Infinity : o.sincePlanExhaustedMs) < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'plan exhausted ' + Math.round((o.sincePlanExhaustedMs || 0) / 1000) + 's ago, planner re-triggered' }
+  // Idle anchor wins over plan age: a fresh but non-executable plan must
+  // not renew the wait (SAFE_WAIT_IDLE_ANCHOR_V1).
+  if (sinceIdleMs >= waitMs && Number.isFinite(sinceIdleMs)) return { mode: 'local_fallback', localGeneral: true, reason: 'no executable plan for ' + Math.round(sinceIdleMs / 1000) + 's (plan age ' + (Number.isFinite(planAgeMs) ? Math.round(planAgeMs / 1000) + 's' : 'none') + '), local fallback instead of renewing safe_wait' }
+  if (planAgeMs < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'waiting one planner roundtrip, plan age ' + Math.round(planAgeMs / 1000) + 's, no executable plan for ' + (Number.isFinite(sinceIdleMs) ? Math.round(sinceIdleMs / 1000) + 's' : '0s') }
+  if (sinceIdleMs < waitMs) return { mode: 'safe_wait', localGeneral: false, reason: 'plan exhausted ' + Math.round(sinceIdleMs / 1000) + 's ago, planner re-triggered' }
   return { mode: 'local_fallback', localGeneral: true, reason: 'planner slow/failure fallback after wait window, plan age ' + (Number.isFinite(planAgeMs) ? Math.round(planAgeMs / 1000) + 's' : 'none') }
 }
 function _readQueueFile (file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
@@ -305,19 +321,36 @@ function plannerAuthorityState () {
   const countPrefix = pre => labels.filter(l => String(l).startsWith(pre)).length
   const planAgeMs = plan && plan.createdAt ? now - Date.parse(plan.createdAt) : Infinity
   const adoptedAgeMs = adopted && adopted.createdAt ? now - Date.parse(adopted.createdAt) : Infinity
-  // Remaining = tasks the overlay still holds; a fresh plan not yet picked
-  // up also counts as remaining so local work does not race ahead of it.
-  let planRemaining = countPrefix('plan:')
-  if (!planRemaining && plan && Array.isArray(plan.tasks) && planAgeMs < 30000 && globalThis.__authorityPlanSeenId !== plan.id) planRemaining = plan.tasks.length
-  if (plan && plan.id && planAgeMs < 30000) globalThis.__authorityPlanSeenId = plan.id
-  if (plan && plan.id && planRemaining > 0) globalThis.__planExhaustedAt = 0
-  else if (plan && plan.id && globalThis.__authorityPlanSeenId === plan.id && !globalThis.__planExhaustedAt) globalThis.__planExhaustedAt = now
+  // Remaining = executable plan tasks the overlay actually holds.
+  // SAFE_WAIT_IDLE_ANCHOR_V1: a fresh plan not yet picked up (or already
+  // drained by instant circuit-open/policy-defer) is reported as
+  // planPickupPending information only; it neither counts as remaining
+  // nor resets the idle anchor. The anchor starts when the slot first
+  // has no executable plan task and ends only on sustained plan
+  // execution (PLANNER_SUSTAINED_BUSY_MS) or authorityFallbackDispatched.
+  const planRemaining = countPrefix('plan:')
+  const planPickupPending = !planRemaining && !!(plan && Array.isArray(plan.tasks) && plan.tasks.length && planAgeMs < 30000)
+  if (planRemaining > 0) {
+    if (!globalThis.__planBusySince) globalThis.__planBusySince = now
+    if (now - globalThis.__planBusySince >= PLANNER_SUSTAINED_BUSY_MS) {
+      globalThis.__authorityIdleSince = 0; globalThis.__authorityIdlePlanId = null
+    }
+  } else {
+    globalThis.__planBusySince = 0
+    if (!globalThis.__authorityIdleSince) {
+      globalThis.__authorityIdleSince = now
+      globalThis.__authorityIdlePlanId = (plan && plan.id) || null
+    }
+  }
   const adoptedRemaining = adoptedAgeMs < 600000 ? countPrefix('adopted:') : 0
   const danger = !!(globalThis.__inWaterReflex || globalThis.__combatReflex || globalThis.__digInBusy || physicallyInWater())
+  const sinceIdleMs = globalThis.__authorityIdleSince ? now - globalThis.__authorityIdleSince : Infinity
   const decision = plannerAuthorityDecision({ planAgeMs, planRemaining, adoptedRemaining, danger,
-    sincePlanExhaustedMs: globalThis.__planExhaustedAt ? now - globalThis.__planExhaustedAt : Infinity })
+    sincePlanExhaustedMs: sinceIdleMs })
   return { ...decision, planId: plan && plan.id, planAgeMs: Number.isFinite(planAgeMs) ? planAgeMs : null,
-    planTasks: plan && Array.isArray(plan.tasks) ? plan.tasks.map(t => t.id) : [], planRemaining, adoptedRemaining,
+    planTasks: plan && Array.isArray(plan.tasks) ? plan.tasks.map(t => t.id) : [], planRemaining, planPickupPending,
+    sinceIdleMs: Number.isFinite(sinceIdleMs) ? sinceIdleMs : null,
+    idleSince: globalThis.__authorityIdleSince || null, adoptedRemaining,
     candidates: localCandidateFacts() }
 }
 function localCandidateFacts () {
@@ -341,16 +374,34 @@ function localCandidatesBriefLine () {
     return '- Local candidates (PLANNER_AUTHORITY_V1, information not dispatch): ' + c + '; authority mode=' + a.mode + ' (' + a.reason + '); plan remaining=' + a.planRemaining + '. General goals are yours to choose from all facts; local code only supplies candidates/cost/risk/feasibility and lifesaving reflexes, and falls back to safe low-risk work while waiting for your plan.\n'
   } catch { return '' }
 }
-function requestPlannerRound (reason) {
+function authorityFallbackDispatched (auth) {
+  // SAFE_WAIT_IDLE_ANCHOR_V1: local fallback is about to dispatch. If the
+  // planner did respond during this idle episode (plan id changed) but
+  // its tasks were non-executable, end the episode so the next boundary
+  // waits one roundtrip again. If the planner never responded, keep the
+  // anchor so local work continues instead of re-entering safe_wait.
+  try {
+    if (globalThis.__authorityIdleSince && auth && auth.planId &&
+        auth.planId !== globalThis.__authorityIdlePlanId) {
+      globalThis.__authorityIdleSince = 0; globalThis.__authorityIdlePlanId = null
+      globalThis.__authorityRequestIdleSince = 0
+    }
+  } catch {}
+}
+function requestPlannerRound (reason, idleSince) {
   // Ask the harness planner for a new plan when the old one is exhausted.
   // Never overwrite an unacked high-priority trigger (death/danmaku urgent).
+  // SAFE_WAIT_IDLE_ANCHOR_V1: once per idle episode; re-requesting while
+  // already waiting only manufactures fresh non-executable plans.
   try {
     const now = Date.now()
+    if (idleSince && globalThis.__authorityRequestIdleSince === idleSince) return false
     if (now - (globalThis.__plannerRequestAt || 0) < 45000) return false
     const trigFile = path.join(__dirname, 'planner-trigger.json')
     const cur = _readQueueFile(trigFile)
     if (cur && !cur.acked && ['death', 'low_hp', 'damage', 'kicked', 'watchdog_restart', 'danmaku_urgent'].includes(cur.type)) return false
     globalThis.__plannerRequestAt = now
+    if (idleSince) globalThis.__authorityRequestIdleSince = idleSince
     fs.writeFileSync(trigFile, JSON.stringify({ at: new Date(now).toISOString(), type: 'queue_low', detail: { reason, candidates: localCandidateFacts().map(c => c.id) }, acked: false, source: 'bot_planner_authority' }, null, 2))
     log('[planner authority] requested planner round:', reason)
     return true
@@ -3299,8 +3350,9 @@ async function _runSkillUnguarded (name, fn, verify, meta = {}) {
 }
 async function runSkillLegacy (name, fn, verify) {
   const prevSkill = currentSkill; currentSkill = name; currentSkillAt = Date.now()
+  if (['eat','cookFood','collectFood','huntFood'].includes(name)) globalThis.__foodChainBusy = name // HUNGER_REFLEX_MUTEX_V1
   const prevCommit = taskCommit; const prevGen = taskGeneration // STATE_CHANGE_RESET_V1:狀態變化後不復活舊承諾
-  try { return await runSkillInner(name, fn, verify) } finally { if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
+  try { return await runSkillInner(name, fn, verify) } finally { if (globalThis.__foodChainBusy === name) globalThis.__foodChainBusy = ['eat','cookFood','collectFood','huntFood'].includes(prevSkill) ? prevSkill : ''; if (currentSkill === name) currentSkill = prevSkill; if (prevGen === taskGeneration && prevCommit && taskCommit !== prevCommit && prevSkill) taskCommit = prevCommit }
 }
 // AUDIT0255: pending恢復原resumeAfter=now,完全無視circuit breaker冷卻,0秒失敗任務(farmCycle/placeTorch/fleeOrFight)
 // 被pending立即重派連環洗版(30分breaker啟動63次)。pending延後到冷卻到期;真反射直派不經pending,不受影響。
@@ -6890,12 +6942,62 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
   return false
 }
 
+// DEATH121_DROP_SHORE_RISK_V1 (2026-12-16 death #121): bot had escaped a
+// drowned inland to y65, then collectDrops (no hostile/water/shore-blacklist
+// pricing at all) pathed back down to a shoreline drop, fell in at y61 and
+// escapeWater was pinned against the shore step by the drowned 2 blocks
+// away until oxygen ran out. Price every drop continuously: item value vs
+// travel, water entry from dry land, hostile distance to the drop (a
+// drowned owns its water body well beyond melee range), recent-shore
+// blacklist proximity, hp and armor. Deferral is a score outcome, not a
+// gate: a diamond in the shallows can still win, an unknown drop cannot
+// drag a dry, hurt bot back into drowned water.
+function dropPickupDecision (i = {}) { // pure, unit-tested
+  const value = i.value ?? 25
+  const dropDist = i.dropDist ?? 999
+  const hostileDropDist = i.hostileDropDist ?? 999
+  const hp = i.hp ?? 20
+  const armorPoints = i.armorPoints ?? 0
+  const vulnerability = (1.6 - Math.max(0, Math.min(20, hp)) / 20 * 0.6) / (1 + armorPoints / 10)
+  let risk = 26 * Math.exp(-hostileDropDist / 6) // land hostile closing on the drop
+  if (i.dropInWater && !i.botInWater) risk += 14 + 30 * Math.exp(-hostileDropDist / 14) // entering water: drowning terrain, drowned swims faster than the bot climbs out
+  else if (i.dropInWater && i.botInWater) risk += 18 * Math.exp(-hostileDropDist / 10)
+  if (i.shoreBlacklistDist != null) risk += 16 * Math.exp(-i.shoreBlacklistDist / 8) // just escaped this shore; do not re-enter for a drop
+  risk *= vulnerability
+  const score = value * 0.35 - dropDist * 0.8 - risk
+  return { score: +score.toFixed(2), risk: +risk.toFixed(2), take: score > 0,
+    reason: `drop value ${value} dist ${dropDist.toFixed ? dropDist.toFixed(1) : dropDist} hostileDropDist ${hostileDropDist >= 900 ? 'none' : hostileDropDist.toFixed(1)} dropInWater=${!!i.dropInWater} shoreBlacklistDist=${i.shoreBlacklistDist == null ? 'none' : i.shoreBlacklistDist.toFixed(1)} hp=${hp} armor=${armorPoints} risk=${risk.toFixed(1)} score=${score.toFixed(1)}` }
+}
+function dropPickupScore (e) { // DEATH121_DROP_SHORE_RISK_V1 live wiring
+  try {
+    const pos = e.position
+    const at = bot.blockAt(pos.floored()); const below = bot.blockAt(pos.floored().offset(0, -1, 0))
+    const dropInWater = WATER_BLOCKS.includes(at?.name) || WATER_BLOCKS.includes(below?.name)
+    let hostileDropDist = 999
+    for (const h of Object.values(bot.entities || {})) {
+      if (!h || !h.position || h === bot.entity || !isHostileEntity(h)) continue
+      hostileDropDist = Math.min(hostileDropDist, h.position.distanceTo(pos))
+    }
+    const sb = memory.shoreBlacklist
+    const shoreBlacklistDist = (sb && sb.until > Date.now()) ? Math.hypot(pos.x - sb.x, pos.z - sb.z) : null
+    let armorPoints = 0; try { for (const idx of [5, 6, 7, 8]) { const it = bot.inventory.slots[idx]; if (it) armorPoints += ({leather:1,golden:2,chainmail:2,iron:2,diamond:3,netherite:3}[String(it.name).split('_')[0]] || 0) + (/_chestplate$/.test(it.name) ? 3 : /_leggings$/.test(it.name) ? 2 : 0) } } catch {}
+    const name = (typeof droppedItemName === 'function' && droppedItemName(e)) || ''
+    return dropPickupDecision({ value: name ? infoFactValue(name) : 25, dropDist: bot.entity.position.distanceTo(pos),
+      hostileDropDist, dropInWater, botInWater: physicallyInWater(), shoreBlacklistDist,
+      hp: bot.health ?? 20, armorPoints })
+  } catch { return { score: 0, risk: 0, take: false, reason: 'drop risk scoring failed, deferring pickup' } }
+}
 async function collectDrops (radius = 14) {
   for (let i = 0; i < 6; i++) {
     const drops = Object.values(bot.entities)
       .filter(e => e.name === 'item' && e.position && bot.entity.position.distanceTo(e.position) < radius && !isDiscardedDrop(e)) // DISCARD_ROADSIDE_V1:路邊丟棄的確定不要物品不撿回
       .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))
     if (!drops.length) return true
+    // DEATH121_DROP_SHORE_RISK_V1: reprice every iteration (hostile closes
+    // while walking); only pursue drops whose value beats the risk.
+    const scored = drops.map(e => ({ e, d: dropPickupScore(e) })).sort((a, b) => b.d.score - a.d.score)
+    if (!scored[0].d.take) { log('[pickup deferred] DEATH121 drop risk outweighs value:', scored[0].d.reason, posStr()); globalThis.__policyCancel = true; return false }
+    drops.length = 0; drops.push(scored[0].e)
     if (isEnclosedNow() && bot.entity.position.distanceTo(drops[0].position) > 2.5) { log('[pickup deferred] Drops inside sealed shelter are outside the wall', bot.entity.position.distanceTo(drops[0].position).toFixed(1), 'blocks, policy deferral, no goto/digging into wall'); globalThis.__policyCancel = true; return false } // audit1925:夜間坑內對牆外掉落連環goto 26-61s反射中斷輪轉
     const d = drops[0]
     const dist = bot.entity.position.distanceTo(d.position)
@@ -9187,25 +9289,45 @@ function rawReserveDecision (i = {}) { // FOOD_CHAIN_V2:可烹飪生食保留煮
   if ((i.cookOpp || 0) < 0.55) return false
   if ((i.hp ?? 20) < 8) return false
   if (i.hostileClose) return false
-  return true
+  // AUDIT1655_RAW_RESERVE_STARVE_V1 (2026-12-16 audit 16:55 Taipei): the
+  // reserve priced hp only, so at food 0 / hp 13 it kept reserving 3 raw
+  // porkchops for the furnace while starvation drained hp 13->10 during
+  // the cook wait (mechanism: food 0 = starvation damage, sprint lost
+  // at food <=6, one furnace item takes ~10s). Price the wait against
+  // the cooked gain continuously: reserve only while the gain beats
+  // the hunger/starvation cost of waiting; eating one raw now and
+  // cooking the rest wins when starving.
+  const food = i.food ?? 20
+  const gainDiff = RAW_COOKED_GAIN[i.name] - (FOOD_VALUE[i.name] ? FOOD_VALUE[i.name][0] : 0)
+  const reserveBenefit = gainDiff * (i.cookOpp || 0)
+  const waitCost = Math.max(0, 6 - food) * 0.35 + (food <= 0 ? 2 + Math.max(0, 20 - (i.hp ?? 20)) * 0.25 : 0)
+  return reserveBenefit > waitCost
 }
 function chooseFoodToEat () {
   const ctx = { food: bot.food, hp: bot.health, saturation: bot.foodSaturation ?? 0, cookOpp: cookOpportunity() } // VITALS_INFO_V1
   const ranked = FOODS.filter(n => item(n)).map(n => eatDecisionFor(n, ctx)).filter(Boolean).sort((a, b) => b.score - a.score)
   const _cookedAvail = ranked.some(r => !RAW_COOKED_GAIN[r.name] && r.score > 0)
-  if (!_cookedAvail && ranked.length && rawReserveDecision({ name: ranked[0].name, cookOpp: ctx.cookOpp, hp: bot.health, hostileClose: !!nearestHostile(8) })) { log('[raw food reserved for cooking]', ranked[0].name, 'cookOpp', ctx.cookOpp, 'hp', bot.health.toFixed(1), 'food', bot.food, 'cook first FOOD_CHAIN_V2'); return null }
+  if (!_cookedAvail && ranked.length && rawReserveDecision({ name: ranked[0].name, cookOpp: ctx.cookOpp, hp: bot.health, food: bot.food, hostileClose: !!nearestHostile(8) })) { log('[raw food reserved for cooking]', ranked[0].name, 'cookOpp', ctx.cookOpp, 'hp', bot.health.toFixed(1), 'food', bot.food, 'cook first FOOD_CHAIN_V2'); return null }
   if (!ranked.length) return null
   const best = ranked[0]
   if (Date.now() - (globalThis.__rawEatLogAt || 0) > 30000) { globalThis.__rawEatLogAt = Date.now(); log('[raw-food judgment]', ranked.slice(0, 4).map(r => r.name + ':' + r.score + '(poisoned-' + r.poisonCost + ' cooking opportunity-' + r.cookCost + ')').join(' '), 'food=', bot.food, 'hp=', bot.health.toFixed(1), 'cookOpp=', ctx.cookOpp) }
   return best.score > 0 ? item(best.name) : null // 效用為負(不餓+留著煮/中毒不划算)就不吃,等烹飪或更餓再判
 }
-async function eatIfNeeded () {
+async function eatIfNeeded () { // HUNGER_REFLEX_MUTEX_V1 eat coalesce: concurrent callers share one eat, never interrupt each other
+  if (globalThis.__eatInFlight) return globalThis.__eatInFlight
+  globalThis.__eatInFlight = eatIfNeededInner().finally(() => { globalThis.__eatInFlight = null })
+  return globalThis.__eatInFlight
+}
+async function eatIfNeededInner () {
   // 教練修復：回血需要飽食>=18。低血量時只要沒吃滿就吃，不要等餓到15以下。
   const _vit = liveVitals() // VITALS_INFO_V1
   if (bot.food >= 20 && _vit.saturation >= 6) return false
   if (bot.food >= 18 && bot.health >= 16 && _vit.topUpValue < 1.2) { if (countAny(RAW_FOOD_ITEMS) && Date.now() - (globalThis.__rawEatLogAt || 0) > 60000) { globalThis.__rawEatLogAt = Date.now(); const _d = eatDecisionFor(RAW_FOOD_ITEMS.find(n => item(n)), { food: bot.food, hp: bot.health, saturation: bot.foodSaturation ?? 0, cookOpp: cookOpportunity() }); log('[raw food decision] hunger', bot.food, 'hp', bot.health.toFixed(1), 'Raw food utility', _d && _d.name, _d && _d.score, 'Not hungry, keep for cooking/reserve for now') } return false }
   if (handUseBusy && handUseBusy !== 'eat') { log('[mutex] eating deferred, main hand in use=', handUseBusy); return false }
-  if (windowOpenNow()) { log('[mutual exclusion] Window open; do not eat, close window first'); return false }
+  if (windowOpenNow()) { // HUNGER_REFLEX_MUTEX_V1: furnace/chest window left open by cookFood blocked eating at food 0; close it and eat
+    try { bot.closeWindow(bot.currentWindow); log('[mutual exclusion] closed open window to eat, food=', bot.food) } catch {}
+    if (windowOpenNow()) { log('[mutual exclusion] Window still open; cannot eat yet'); return false }
+  }
   if (globalThis.__inWaterReflex) return false // 水中自救擁有控制權,不搶
   // STATUS_KNOWLEDGE_V1: milk cures all effects; drink when harmful urgency
   // outweighs losing beneficial windows (cureValue), not on any effect.
@@ -11425,7 +11547,19 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   const expectedHpLoss = Math.min(s.hp ?? 20, (wc.ttk / Math.max(0.1, wc.ttd)) * (s.hp ?? 20) * 0.55)
   const mechanismRisk = h.name === 'creeper' ? Math.exp(-Math.max(0, h.d - 2) / 2.5) * 3.2 : ['enderman', 'witch'].includes(h.name) ? 1.6 : 0
   const fightEU = wc.chance * (3.2 + threat.score * 1.4) + isolation * 0.5 - (1 - wc.chance) * deathCost - expectedHpLoss * 0.08 - mechanismRisk - surround.score * 0.9 - (realWeapon ? 0 : 1.1) - (ranged && !s.shield ? 0.8 : 0)
-  const approachCost = Math.max(0, h.d - 3) * 0.045 + (s.nightExposed ? 0.55 : 0) + surround.score * 0.7
+  // AUDIT1655_COMBAT_APPROACH_INFO_V1 (2026-12-16 audit 16:55 Taipei):
+  // after MIGRATION_V1 tunnelled east and surfaced, approachFight priced a
+  // skeleton 15.5 blocks away underground (dy=-6, no line of sight, no
+  // shield, food 12, threat 0.1) at 0.879 vs watch 0.55, so the bot dug
+  // a 10-step path back west for ~55s, reached 2.2 blocks, then the
+  // re-priced decision flipped to barrierFlee. Approach cost now carries
+  // the terrain facts the snapshot already has: no-LOS means the route
+  // is through blocks (dig/path time, not a walk), vertical separation
+  // is stair/dig work, and an enclosed start means leaving shelter.
+  // Continuous pricing only; an open-ground isolated mob in daylight
+  // can still be worth approaching to learn.
+  const approachTerrainCost = (h.los === false ? Math.min(1.4, 0.35 + h.d * 0.045) : 0) + Math.abs(h.dy || 0) * 0.09 + (s.enclosed ? 0.45 : 0)
+  const approachCost = Math.max(0, h.d - 3) * 0.045 + approachTerrainCost + (s.nightExposed ? 0.55 : 0) + surround.score * 0.7
   const utilities = {
     fight: +(fightEU - (h.d > 4 ? approachCost : 0)).toFixed(3),
     approachFight: +(fightEU - approachCost + isolation * 0.35).toFixed(3),
@@ -11456,6 +11590,7 @@ function combatSnapshot () {
     cooked: (() => { try { return foodReserve().carryCooked } catch { return 0 } })(),
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), nightTradeoff: nightTradeoff(), // NIGHT_TRADEOFF_V1:暴露是事實,是否庇護看權衡; audit0325白天敵對交戰鬥反射
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
+    enclosed: (() => { try { return isEnclosedNow() } catch { return false } })(), // AUDIT1655_COMBAT_APPROACH_INFO_V1 leaving shelter is approach cost information
     hostiles: hostilesWithin(24).map(h => { let los = true; try { los = bot.canSeeEntity(h.e) } catch {}; const vel = h.e.velocity || {}; const closingSpeed = h.d > 0.5 ? -(((vel.x || 0) * (h.e.position.x - bot.entity.position.x) + (vel.z || 0) * (h.e.position.z - bot.entity.position.z)) / h.d) * 20 : 0; return { name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z, los, closingSpeed: +closingSpeed.toFixed(2) } }), food: bot.food // batch3 threat facts
   }
 }
@@ -12127,6 +12262,24 @@ function lowHpTaskDeferDecision (name, enclosed) {
   return { defer: true, reason: 'field-digging-or-travel' }
 }
 function nightTaskAllowed (id) { return true } // NO_THRESHOLD:夜間任務白名單/tier 門全刪
+// AUDIT1625_NIGHT_ORGANIZE_SPIN_V1: nightRoutine shelter fallback ran
+// organizeInventory unconditionally; with an empty/tidy backpack it
+// succeeds in 0s with no increment, so the queue re-dispatched it every
+// ~2s all night (goal flipping Shelter<->Organize, 2026-12-16 16:26
+// Taipei, fragmentation 0, empty inventory) instead of reaching the
+// shelter wait. Organizing is only work when there is measured disorder
+// or an armor/offhand upgrade to equip; otherwise fall through to the
+// shelter wait. Score is continuous information, not a quota: any
+// positive disorder still organizes.
+function nightOrganizeDecision (i = {}) {
+  if (i.cooling) return { run: false, reason: 'cooling' }
+  if (i.armorUpgrade) return { run: true, reason: 'armor-or-offhand-upgrade' }
+  if ((i.fragmentationScore || 0) > 0) return { run: true, reason: 'fragmentation ' + i.fragmentationScore }
+  return { run: false, reason: 'backpack already tidy, shelter wait instead of organize spin' }
+}
+function nightOrganizeWorthwhile () {
+  return nightOrganizeDecision({ cooling: taskCooling('organizeInventory'), armorUpgrade: armorUpgradeAvailable(), fragmentationScore: organizeFragmentation(bot.inventory.slots).score }).run
+}
 async function nightRoutine () {
   const _ntRoutine = nightTradeoff()
   const nc = nightCapability()
@@ -12138,7 +12291,7 @@ async function nightRoutine () {
     if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if ((needsStorage() || mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // MINE_RESTOCK_V1
-    if (!taskCooling('organizeInventory')) return await runSkill('organizeInventory', () => organizeInventory(), () => true) // batch3 mining is planner-queued from brief facts, not nightRoutine dispatch
+    if (nightOrganizeWorthwhile()) return await runSkill('organizeInventory', () => organizeInventory(), () => true) // AUDIT1625_NIGHT_ORGANIZE_SPIN_V1 tidy backpack -> shelter wait below
     await shelterForNight({ explicit: true }); return true
   }
   if (Date.now() - (globalThis.__lastNightCapLogAt || 0) > 60000) { globalThis.__lastNightCapLogAt = Date.now(); log('[night tiers] tier=', nc.tier, nc.mode, 'Bed reachable=', nc.bedReachable, 'Base distance=', nc.baseDist, 'Light=', nc.blockLight, 'Shield=', nc.shield, 'Armor=', nc.armor, 'Cooked food=', nc.cooked, 'Torches=', nc.torches, 'Hostile=', nc.hostiles.join(',') || 'none', 'missing=', nc.missing.join(',') || 'none') }
@@ -12159,7 +12312,7 @@ async function nightRoutine () {
     if (countAny(RAW_FOOD_ITEMS) > 0 && chooseFuel(1)[0]) return await runSkill('cookFood', () => cookFood(), () => true) // RAW_EAT_V1 無燃料不派cook迴圈
     if (has('raw_iron')) return await runSkill('smeltIron', () => smeltGeneric('raw_iron','iron_ingot',8), () => true)
     if ((needsStorage() || mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')) return await runSkill('chestStore', () => chestDepositWithdraw(), () => true) // MINE_RESTOCK_V1
-    if (!taskCooling('organizeInventory')) return await runSkill('organizeInventory', () => organizeInventory(), () => true) // batch3 planner queues night mining from brief; local fallback is shelter work
+    if (nightOrganizeWorthwhile()) return await runSkill('organizeInventory', () => organizeInventory(), () => true) // AUDIT1625_NIGHT_ORGANIZE_SPIN_V1 tidy backpack -> shelter wait below
     await shelterForNight(); return true
   }
   if (!sheltered) return await runSkill('nightShelter', async () => { await shelterForNight(); return sheltered }, () => sheltered)
@@ -13888,7 +14041,7 @@ async function mainLoop () {
       // the wait window has passed), never a competing dispatch.
       { const _auth = plannerAuthorityState()
         if (!_auth.localGeneral) {
-          if (_auth.mode === 'safe_wait') requestPlannerRound(_auth.reason)
+          if (_auth.mode === 'safe_wait') requestPlannerRound(_auth.reason, _auth.idleSince)
           if (globalThis.__authorityLogMode !== _auth.mode) { globalThis.__authorityLogMode = _auth.mode; log('[planner authority]', _auth.mode, _auth.reason, 'plan=', (_auth.planTasks || []).join(',')) }
           if (armorUpgradeAvailable()) await runSkill('equipArmor', () => equipBestArmor(), () => !armorUpgradeAvailable())
           else if (organizeFragmentation(bot.inventory.slots).score >= 34) await runSkill('organizeInventory', () => organizeInventory(), () => hotbarOk())
@@ -13896,6 +14049,7 @@ async function mainLoop () {
           continue
         }
         if (globalThis.__authorityLogMode !== 'local_fallback') { globalThis.__authorityLogMode = 'local_fallback'; log('[planner authority] local_fallback', _auth.reason) }
+        authorityFallbackDispatched(_auth) // SAFE_WAIT_IDLE_ANCHOR_V1
       }
       // 規劃層：planner 慢/失敗 fallback，一次做完一個主任務
       const hasPick = inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 any tier counts

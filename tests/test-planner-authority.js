@@ -22,11 +22,31 @@ assert.deepStrictEqual(
   (({ mode, localGeneral }) => ({ mode, localGeneral }))(plannerAuthorityDecision({ planAgeMs: 600000, planRemaining: 0, sincePlanExhaustedMs: 300000 })),
   { mode: 'local_fallback', localGeneral: true })
 assert.strictEqual(plannerAuthorityDecision({}).mode, 'local_fallback')
+// SAFE_WAIT_IDLE_ANCHOR_V1 regression (2026-12-16 danmaku-arch): a fresh
+// plan whose tasks all circuit-open/policy-defer (planRemaining=0) must
+// not renew safe_wait; idle anchor past the wait window => fallback
+// even though plan age is only 25s.
+assert.deepStrictEqual(
+  (({ mode, localGeneral }) => ({ mode, localGeneral }))(plannerAuthorityDecision({ planAgeMs: 25000, planRemaining: 0, sincePlanExhaustedMs: 120000 })),
+  { mode: 'local_fallback', localGeneral: true })
+// ...but within the anchored window a fresh plan still gets its wait
+assert.strictEqual(plannerAuthorityDecision({ planAgeMs: 25000, planRemaining: 0, sincePlanExhaustedMs: 30000 }).mode, 'safe_wait')
+// executable plan tasks still own the slot regardless of idle age
+assert.strictEqual(plannerAuthorityDecision({ planAgeMs: 25000, planRemaining: 1, sincePlanExhaustedMs: 120000 }).mode, 'planner')
 // wiring: local general skills below plan/adopted, candidates are info,
 // mainLoop gate + planner re-trigger + state/brief exposure
 assert(src.includes("priority: _REFLEX_SKILLS.has(name) ? 'reflex' : 'autopilot'"))
 assert(src.includes('Local candidates (PLANNER_AUTHORITY_V1, information not dispatch)'))
-assert(src.includes('requestPlannerRound(_auth.reason)'))
+assert(src.includes('requestPlannerRound(_auth.reason, _auth.idleSince)'))
+// SAFE_WAIT_IDLE_ANCHOR_V1 wiring: no synthetic remaining from a fresh
+// plan, idle anchor + sustained-busy proof + once-per-episode request
+assert(src.includes('SAFE_WAIT_IDLE_ANCHOR_V1'))
+assert(!src.includes('__authorityPlanSeenId'))
+assert(!src.includes('__planExhaustedAt'))
+assert(src.includes('planPickupPending'))
+assert(src.includes('PLANNER_SUSTAINED_BUSY_MS'))
+assert(src.includes('__authorityRequestIdleSince === idleSince'))
+assert(src.includes('authorityFallbackDispatched(_auth)'))
 assert(src.includes('plannerAuthority: (() => { try { return plannerAuthorityState() }'))
 assert(src.includes("productiveWait(8000, 'Planner authority: safe low-risk wait"))
 // harness: authority facts reach planner, cadence keys off planRemaining
