@@ -54,7 +54,7 @@ const sleep = async ms => {
   const end = Date.now() + ms
   while (true) {
     if (globalThis.__deathAt && currentSkill && globalThis.__deathAt > currentSkillAt && Date.now() - globalThis.__deathAt < 120000) { globalThis.__policyCancel = true; throw new Error('DEATH_INTERRUPT') } // 審計0225死亡#15:死亡後舊mineCoal繼續跑67s空背包探索挖煤,舊任務必須中止
-    if (currentSkill && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃
+    if ((currentSkill || globalThis.__execOwner) && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && globalThis.__execOwner !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃; DEATH110:escapeEnclosed經runSurvival執行currentSkill為空,舊守衛不中斷其sleep,水下續挖耗氧溺死
     if (currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
     try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
@@ -5056,7 +5056,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + (typeof localCandidatesBriefLine === 'function' ? localCandidatesBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof respawnDangerBriefLine === 'function' ? respawnDangerBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + (typeof localCandidatesBriefLine === 'function' ? localCandidatesBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -6177,6 +6177,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
   let targetPos = block.position.clone()
   const maxAttempts = opts.keepJump ? 6 : 3 // WATER_DIG_LOCK_V1:水中浮沉中斷同目標續挖次數放寬(氧氣中止仍保命)
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfWaterEmergency('dig:' + block.name) // DEATH110:非escapeWater挖掘(脫困階梯等)頭沉水即讓位水反射,不重試水下慢挖;escapeWater自身挖掘由waterEmergency豁免
     let fresh = bot.blockAt(targetPos)
     if (!fresh || fresh.name === 'air' || fresh.name === 'cave_air') return true
     const eye = bot.entity.position.offset(0, 1.62, 0)
@@ -6284,6 +6285,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     bot.museDigging = bot.duetDigging = { x: fresh.position.x, y: fresh.position.y, z: fresh.position.z, name: fresh.name, startedAt: Date.now(), durationMs: digMs }
     let hostileAbort = false // audit1455
     let oxygenAbort = false // audit1525死亡#71:水中挖掘氧氣<=6中止,不續挖到溺死
+    let waterAbort = false // DEATH110:挖掘中途水灌入/頭沉水,非水反射挖掘立即停挖讓位
     if (opts.keepJump && digMs > 6000) { const _h0 = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h0) { log('[digging aborted] underwater slow-dig estimate', Math.round(digMs / 1000), 's>6s and hostile', _h0.name, bot.entity.position.distanceTo(_h0.position).toFixed(1), 'blocks <=8, do not keep digging, swim/seal off instead', fresh.name); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } }
     // WATER_DIG_LOCK_V1:挖掘全程鎖定目標,浮沉不漂移
     const digStartedAt = Date.now()
@@ -6310,6 +6312,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const clearDigTimers = () => { clearInterval(digVigilance); if (digLock) clearInterval(digLock) }
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
       if (opts.keepJump && !digLock) { try { bot.setControlState('jump', true) } catch {} } // 有鎖定迴圈時跳躍由浮沉補償控制,不每500ms強制按跳加大浮沉
+      if (!waterAbort && waterEmergency()) { waterAbort = true; globalThis.__waterReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH110 water emergency during non-escape dig, stop digging and yield to escapeWater oxygen=', bot.oxygenLevel, fresh.name); try { bot.stopDigging() } catch {} }
       if (opts.keepJump && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6) { oxygenAbort = true; log('[digging alert] underwater digging oxygen<=6 oxygen=', bot.oxygenLevel, 'Abort digging, float up/swim sideways instead', fresh.name); try { bot.stopDigging() } catch {} }
       try {
         const h = typeof nearestHostile === 'function' ? nearestHostile(8) : null
@@ -6340,6 +6343,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
         await withTimeout(digPromise, Math.max(30000, digMs), `Continue waiting to dig ${fresh.name}`)
       }
     } catch (e) {
+      if (waterAbort) { clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; throw new Error('WATER_REFLEX_INTERRUPT') } // DEATH110:unwind脫困/一般任務,釋放執行槽給escapeWater
       if (hostileAbort || oxygenAbort || bot.health <= 0) { log('[digging aborted] Hostile/low oxygen/death abort; do not resume digging same target', fresh.name, 'hp=', bot.health); clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; return false } // audit1455
       log('[digging interrupted]', fresh.name, 'at', targetPos.toString(), e.message, `Attempt ${attempt} progress about ${Math.round(Math.min(1,(Date.now()-digStartedAt)/digMs)*100)}% lock corrections ${digLockCorrections}, continue digging same target`)
       try { bot.stopDigging() } catch {}
@@ -7821,6 +7825,51 @@ function respawnAnchor () {
   const a = memory.bed || (memory.places && memory.places.spawn) || memory.lastRespawnPos || null
   return a && Number.isFinite(a.x) ? { x: a.x, y: a.y, z: a.z } : null
 }
+
+// RESPAWN_DANGER_V1 (deaths 111-113): respawn beside a pillager-patrolled
+// village, empty inventory. Death cache + live hostiles are continuous
+// facts: repeated same-area deaths raise the price of returning/retrieving
+// and of fleeing through water/death spots; sealing/digging in and leaving
+// the area win until the facts change. No quota, safety reflex only.
+function respawnDangerDecision (s = {}) {
+  const deaths = (s.recentDeaths || []).filter(d => d && Number.isFinite(d.dist))
+  let deathScore = 0
+  for (const d of deaths) {
+    const ageH = Math.max(0, (d.ageMs || 0) / 3600000)
+    deathScore += Math.exp(-ageH / 6) * Math.exp(-Math.max(0, d.dist) / 28) * (d.ranged ? 2.2 : 1.2)
+  }
+  const hostiles = s.hostiles || []
+  const ranged = hostiles.filter(h => ['pillager','skeleton','stray','drowned'].includes(h.name))
+  const nearest = hostiles.length ? Math.min(...hostiles.map(h => h.d)) : 999
+  const nearestRanged = ranged.length ? Math.min(...ranged.map(h => h.d)) : 999
+  let score = deathScore
+  score += ranged.reduce((a,h)=>a+Math.exp(-Math.max(0,h.d)/14)*2.4,0)
+  score += hostiles.filter(h=>!ranged.includes(h)).reduce((a,h)=>a+Math.exp(-Math.max(0,h.d)/10)*1.2,0)
+  if (s.emptyInventory) score += 1.6
+  if (!s.shield) score += 0.9
+  if (!s.weapon) score += 0.7
+  if (s.night) score += 0.8
+  if (s.distToRespawn != null && s.distToRespawn < 24) score += (24-s.distToRespawn)/24*1.4
+  score = +score.toFixed(2)
+  const action = score >= 4.5 && nearestRanged < 20 ? 'digInOrLeave' : score >= 3 ? 'avoidReturn' : 'normal'
+  return { score, deathScore:+deathScore.toFixed(2), recentDeaths:deaths.length, nearest, nearestRanged, rangedCount:ranged.length, action,
+    reason:'respawn danger score '+score+' recentDeaths='+deaths.length+' ranged='+ranged.length+' nearestRanged='+(nearestRanged>=999?'none':nearestRanged.toFixed(1))+' empty='+!!s.emptyInventory+' shield='+!!s.shield }
+}
+function respawnDangerNow () {
+  try {
+    const p = bot.entity.position
+    const recent = ((memory.deathInfo && memory.deathInfo.recent) || []).map(d=>({ ageMs: Date.now()-(d.atMs||Date.parse(d.at)||Date.now()), dist: d.pos?Math.hypot(d.pos.x-p.x,d.pos.z-p.z):999, ranged:['pillager','skeleton','stray','drowned'].includes(d.detail) }))
+    const anchor = respawnAnchor()
+    return respawnDangerDecision({ recentDeaths:recent, hostiles:hostilesWithin(32).map(h=>({name:h.name,d:h.d})),
+      emptyInventory: inv().length===0, shield: has('shield') || bot.inventory.slots[45]?.name==='shield',
+      weapon: inv().some(i=>/_(sword|axe)$/.test(i.name)), night: isNight(),
+      distToRespawn: anchor ? Math.hypot(anchor.x-p.x,anchor.z-p.z) : null })
+  } catch { return { score:0, action:'normal', reason:'respawn danger unavailable' } }
+}
+function respawnDangerBriefLine () {
+  try { const d=respawnDangerNow(); if (d.score<2) return ''
+    return '- Respawn danger (RESPAWN_DANGER_V1 info cache): '+d.reason+'; repeated deaths near respawn/village mean do not return to that point, retrieve drops/chest, or reset bed there until hostiles are gone; seal/dig in or leave the area, equip shield when carried, relocate bed/respawn when safe.\\n' } catch { return '' }
+}
 function respawnChestDecision (s) {
   const anchorDist = s.anchorDist == null ? 999 : s.anchorDist
   const chestToAnchor = s.chestToAnchor == null ? 999 : s.chestToAnchor
@@ -8797,6 +8846,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
   let pref = (globalThis.__stairPref && Date.now() - (globalThis.__stairPrefAt || 0) < 600000) ? globalThis.__stairPref : null
   let gainedSteps = 0 // AUDIT1025: success = real progress, not absolute y
   for (let i = 0; i < steps; i++) {
+    throwIfWaterEmergency('stairUp') // DEATH110:階梯脫困挖入水袋後不再逐方向水下試挖
     if (abortAtDusk) { const todS = bot.time ? bot.time.timeOfDay : 6000; if (todS > 10000 && todS < 23500) { log('[stair unstuck aborted] dusk/nightfall tod=', todS); break } } // 審計0425:脫困跨黃昏即停;escapeWater不傳此旗標,溺水自救照常
     const p = bot.entity.position.floored()
     let done = false
@@ -9478,6 +9528,7 @@ async function setRespawnByBed (bedBlock, source) { // 夜間睡覺跳夜;白天
       if (!isNight() && !(source || '').startsWith('anchor:')) await reclaimRoadsideBed(bot.blockAt(bedBlock.position), source || 'beside') // BED_RETRIEVE_V1
       return !isNight()
     }
+    { const _rd = respawnDangerNow(); if (_rd.action !== 'normal') { log('[respawn danger] RESPAWN_DANGER_V1 not setting respawn at dangerous bed/village', _rd.reason); return false } }
     await lookAtSmooth(bedBlock.position.offset(0.5, 0.4, 0.5))
     await bot.activateBlock(bedBlock) // 白天使用床:設定重生點(不睡覺)
     confirmBedRespawn(bedBlock.position, false) // BED_INFO_CACHE_V1
@@ -10593,7 +10644,7 @@ async function fleeOrFight () {
   if (solidSides >= 3 && !hClose) { // NIGHT_TRADEOFF_V1:已被射擊/敵對貼近封牆是即時安全,不看背包分類 // 審計0825:洞內被骷髏3.1格隔開口射擊hp20->2.7
     const _recentDmg = Date.now() - (globalThis.__lastDamageAt || 0) < 12000 // audit0625死亡#61:封閉3面+1面缺口,骷髏7.7格射入hp16.5->0,canSeeEntity=false使舊版回false原地吃腐肉;剛受傷=射線存在,必封牆
     const hv = nearestHostile(_recentDmg ? 16 : 8); let vis = false; try { vis = hv && bot.canSeeEntity(hv) } catch {}
-    if (hv) { const _hd = bot.entity.position.distanceTo(hv.position); if (!vis && _hd > 3 && !_recentDmg) { if (isNight()) sheltered = true; return false } if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000 && (globalThis.__lastDamageAt || 0) <= (globalThis.__shelterBarrierAt || 0)) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[shelter shot at/closed in on]', 'vis=', vis, hv.name, _hd.toFixed(1), ' blocks, building cover and sealing wall, not continuing to mine hp=', bot.health.toFixed(1), 'recentDmg=', _recentDmg); await placeBarrierToward(hv); await sealShelter(); await sleep(1000); return true } // audit0525:vis=false creeper7.8格隔牆仍觸發緊迴圈;不可見>3格且未受傷才不觸發,受傷後冷卻不擋重封
+    if (hv) { const _hd = bot.entity.position.distanceTo(hv.position); if (!vis && _hd > 3 && !_recentDmg) { if (isNight()) sheltered = true; return false } if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000 && (globalThis.__lastDamageAt || 0) <= (globalThis.__shelterBarrierAt || 0)) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[shelter shot at/closed in on]', 'vis=', vis, hv.name, _hd.toFixed(1), ' blocks, building cover and sealing wall, not continuing to mine hp=', bot.health.toFixed(1), 'recentDmg=', _recentDmg); await placeBarrierToward(hv); await sealShelter(); if (!isEnclosedNow() && _recentDmg) { log('[respawn danger] RESPAWN_DANGER_V1 seal incomplete and still being shot, digging down instead of waiting in the gap hp=', bot.health.toFixed(1)); if (await emergencyHole()) return true; await digInNow('Respawn danger: seal incomplete under ranged fire') } await sleep(1000); return true } // audit0525:vis=false creeper7.8格隔牆仍觸發緊迴圈;不可見>3格且未受傷才不觸發,受傷後冷卻不擋重封
     if (isNight()) sheltered = true; return false }
   if (sheltered && !hClose) { const hv2 = nearestHostile(8); if (hv2) { if (Date.now() - (globalThis.__shelterBarrierAt || 0) < 10000) { await sleep(2000); return true } globalThis.__shelterBarrierAt = Date.now(); log('[shelter close] Hostile', hv2.name, bot.entity.position.distanceTo(hv2.position).toFixed(1), 'blocks,seal wall, do not wait idle'); await placeBarrierToward(hv2); await sealShelter(); await sleep(1000); return true } return false } // audit0355死亡#58:封閉內敵2格回false不封牆被殭屍貼身打死
   if (sheltered && hClose) { log('[shelter breached]', hClose.name, 'close in, switch to combat/flee'); sheltered = false }
@@ -10608,6 +10659,7 @@ async function fleeOrFight () {
   const d = bot.entity.position.distanceTo(h.position)
   if (physicallyInWater()) { log('[combat survival] hostile in water', h.name, 'Distance', d.toFixed(1), 'Do not zigzag flee on land, switch to water barrier/swim toward shore'); if (waterReflexBusy) return true; return await escapeWater() } // audit1455:barrierFlee水中移動0.4格無效
   await equipBestArmor() // 有甲盾先穿戴再判定,不裸裝迎戰
+  { const _rd = respawnDangerNow(); if (_rd.action === 'digInOrLeave' && !physicallyInWater()) { log('[respawn danger] RESPAWN_DANGER_V1', _rd.reason, 'digging in / sealing instead of fleeing through water or back to respawn point', posStr()); if (await digInNow('Respawn danger ranged hostiles near respawn: ' + _rd.reason)) return true; log('[respawn danger] dig-in failed, flee route will price water/death spots') } }
   const snap = combatSnapshot()
   const dec = combatDecision(snap)
   if (dec.action !== 'watch' || Date.now() - (globalThis.__watchLogAt || 0) > 20000) { globalThis.__watchLogAt = Date.now(); log('[combat survival] decision', dec.action, dec.reason, 'goal', h.name, 'distance', d.toFixed(1), 'Hostile count', snap.hostiles.length, 'Shield', snap.shield, 'Armor', snap.armor, 'hp=', bot.health.toFixed(1)) } // audit1025 watch判定每120ms洗版169行/20s
@@ -10688,7 +10740,8 @@ async function fleeOrFight () {
       let minEndDist = 28; let awayScore = 0
       for (const hh of hsAll) { const w = Math.exp(-hh.d / 9); minEndDist = Math.min(minEndDist, Math.hypot(endX - hh.e.position.x, endZ - hh.e.position.z)); awayScore += w * (ux * (p0.x - hh.e.position.x) / Math.max(1, hh.d) + uz * (p0.z - hh.e.position.z) / Math.max(1, hh.d)) }
       const openness = Math.min(1, open / 6) // COMBAT_COLLISION_V1 6取樣點
-      const score = openness * 4 + exits * 0.9 + Math.min(14, minEndDist) * 0.28 + awayScore * 1.6 - hazardPenalty - wallPenalty
+      let deathPenalty = 0; try { for (const dd of ((memory.deathInfo && memory.deathInfo.recent) || [])) { if (!dd.pos) continue; const _ageH = Math.max(0,(Date.now()-(dd.atMs||Date.parse(dd.at)||Date.now()))/3600000); deathPenalty += Math.exp(-_ageH/6) * Math.exp(-Math.hypot(endX-dd.pos.x,endZ-dd.pos.z)/18) * 3 } const _ra = respawnAnchor(); if (_ra) deathPenalty += Math.exp(-Math.hypot(endX-_ra.x,endZ-_ra.z)/16) * (respawnDangerNow().score >= 3 ? 2.5 : 0) } catch {}
+      const score = openness * 4 + exits * 0.9 + Math.min(14, minEndDist) * 0.28 + awayScore * 1.6 - hazardPenalty * (inv().length === 0 ? 1.8 : 1) - wallPenalty - deathPenalty // RESPAWN_DANGER_V1
       if (!best || score > best.score) best = { yaw: Math.atan2(-ux, -uz), score: +score.toFixed(2), openness: +openness.toFixed(2), exits, minEndDist: +minEndDist.toFixed(1) }
     }
     return best
@@ -11601,13 +11654,19 @@ async function emergencyHole () {
     }
   }
   const pp = bot.entity.position.floored()
+  // RESPAWN_DANGER_V1: seal the hostile-facing gap first with dug blocks;
+  // a 2-deep roofed hole with that side sealed stops pillager shots even
+  // when only 2 faces are solid (deaths 111-113 shot through the gap).
+  { const _hh = nearestHostile(20); const _mats = ['dirt','cobblestone','cobbled_deepslate',...PLANKS]
+    if (_hh) { const _dirs = [[1,0],[-1,0],[0,1],[0,-1]].sort((a,b)=>((b[0]*(_hh.position.x-pp.x)+b[1]*(_hh.position.z-pp.z))-(a[0]*(_hh.position.x-pp.x)+a[1]*(_hh.position.z-pp.z))))
+      for (const [dx,dz] of _dirs) for (const dy of [1,0]) { const t=pp.offset(dx,dy,dz); if (bot.blockAt(t)?.boundingBox==='block') continue; const n=_mats.find(m=>has(m)); if (!n) break; if (await placeAt(t,n)) log('[respawn danger] sealed hostile-facing gap', dx, dy, dz) } } }
   let solid = 0
   for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
     const b = bot.blockAt(pp.offset(dx,0,dz)); const b2 = bot.blockAt(pp.offset(dx,1,dz))
     if (b && b.boundingBox === 'block' && b2 && b2.boundingBox === 'block') solid++
   }
   const roof = bot.blockAt(pp.offset(0,2,0))
-  sheltered = solid >= 3 && roof && roof.boundingBox === 'block'
+  sheltered = !!(roof && roof.boundingBox === 'block' && (solid >= 3 || (solid >= 2 && !nearestHostile(6))))
   log('[emergency hole] Sealing face', solid, 'seal top', roof?.name, 'sheltered=', sheltered, posStr())
   if (sheltered) { memory.shelter = { x: pp.x, y: pp.y, z: pp.z }; saveMemory(); await placeTorchIfDark(true) }
   return sheltered
@@ -12792,7 +12851,7 @@ async function mainLoop () {
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
       if (memory.strategyDeath && memory.strategyDeath.retrievePending && !nearestHostile(12) && Date.now() >= (memory.strategyDeath.retrieveNextAt || 0) && Date.now() - (globalThis.__strategyRetrieveAt || 0) > 60000) { globalThis.__strategyRetrieveAt = Date.now(); log('[strategy_death] After respawn return to actual deposit chest to retrieve supplies'); const _ok = await runSkill('chestStore', () => retrieveStrategyDeposit(), () => !memory.strategyDeath.retrievePending); if (_ok) await runSurvival('eat', () => eatIfNeeded()); continue } // STRATEGY_DEATH_STORE_V2 成功才清pending
-      if (memory.respawnRetrievePending && bot.health>0 && !nearestHostile(10) && Date.now()-(globalThis.__respawnRetrieveAt||0)>30000) { globalThis.__respawnRetrieveAt=Date.now(); const _rd=respawnRetrieveInfo(); log('[respawn supply retrieval decision]', _rd.action, _rd.reason, 'Options', JSON.stringify(_rd.options)); if (_rd.action!=='rebuild') { const _ok=await runSkill('collectDrops',()=>retrieveRespawnSupplies(_rd),()=>true); memory.respawnRetrievePending=false; saveMemory(); if(_ok) continue } else { memory.respawnRetrievePending=false; saveMemory() } } // HUNT_CRIT_RETRIEVE_V1 意外死亡也評估撿屍/取箱,不直接重建
+      if (memory.respawnRetrievePending && bot.health>0 && !nearestHostile(10) && respawnDangerNow().action==='normal' && Date.now()-(globalThis.__respawnRetrieveAt||0)>30000) { globalThis.__respawnRetrieveAt=Date.now(); const _rd=respawnRetrieveInfo(); log('[respawn supply retrieval decision]', _rd.action, _rd.reason, 'Options', JSON.stringify(_rd.options)); if (_rd.action!=='rebuild') { const _ok=await runSkill('collectDrops',()=>retrieveRespawnSupplies(_rd),()=>true); memory.respawnRetrievePending=false; saveMemory(); if(_ok) continue } else { memory.respawnRetrievePending=false; saveMemory() } } // HUNT_CRIT_RETRIEVE_V1 意外死亡也評估撿屍/取箱,不直接重建
       if ((bot.health <= 12 || bot.food <= 6) && countAny(COOKED_FOODS) === 0 && Date.now() - (globalThis.__strategyDeathCheckAt || 0) > 60000 && Date.now() >= ((memory.strategyDeathAbort && memory.strategyDeathAbort.until) || 0)) { // AUDIT0555 中止冷卻閘 audit2155/AUDIT0325:原{被//吞掉,pending恢復區塊被誤門控
         globalThis.__strategyDeathCheckAt = Date.now(); const _sd = strategyDeathDecision(strategyDeathSnapshot()); if (_sd.eligible) { await runSurvival('strategyDeath', () => strategyDeathReset()); continue } } // STRATEGY_DEATH_V1
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
