@@ -42,15 +42,15 @@
           ['黃昏回床','Returning to bed at dusk'],
           ['回床睡覺','Returning to bed to sleep'],
           ['睡床跳過夜晚','Sleeping to skip the night'],
-          ['安放床設重生','placing bed and setting respawn'],
+          ['安放床設重生','Placing bed to set respawn'],
           ['路過村莊床機會型取得','Taking village bed opportunistically'],
           ['水中自救上岸','Escaping water to shore'],
           ['脫困離開封閉空間','Escaping enclosed space'],
           ['脫困回地表','Escaping back to the surface'],
           ['階梯礦道挖鐵','Staircase mining for iron'],
-          ['回地面冶煉鐵','Returning to surface to smelt iron'],
-          ['冶煉生鐵做盾','Smelting iron for a shield'],
-          ['冶煉生鐵','Smelting raw iron'],
+          ['回地面熔煉鐵','Returning to surface to smelt iron'],
+          ['熔煉生鐵做盾','Smelting iron for a shield'],
+          ['熔煉生鐵','Smelting raw iron'],
           ['村民交易','Trading with villagers'],
           ['附魔裝備','Enchanting gear'],
           ['主動迎戰','Engaging'],
@@ -64,7 +64,7 @@
           ['砍樹採集木頭','Chopping wood'],
           ['挖石頭取得鵝卵石','Mining stone for cobblestone'],
           ['挖礦','Mining'],
-          ['冶煉','Smelting'],
+          ['熔煉','Smelting'],
           ['去記憶中的','Heading to remembered'],
           ['群','herd'],
           ['朝已知','Approaching known'],
@@ -107,11 +107,11 @@
           ['無增量','no gain'],
           ['進行中:','In progress: '],
           ['待恢復:','Pending resume: '],
-          ['待恢復','pending resume'],
+          ['待恢復','awaiting resume'],
           ['並行挖鐵推進主線','Mining iron in parallel to advance mainline'],
           ['保命撤退回床','lifesaving retreat to bed'],
           ['備料存箱調節:','Reserve stock chest balancing: '],
-          ['先冶煉突破鐵器','Smelting first to unlock iron gear'],
+          ['先熔煉突破鐵器','Smelting first to unlock iron gear'],
           ['先合成已有鐵器','Crafting available iron gear first'],
           ['合成木鎬','Crafting wooden pickaxe'],
           ['合成火把','Crafting torches'],
@@ -241,9 +241,9 @@
           // GOAL_EN_V3 dynamic reason fragments (nightMine/homeBuild/queue labels/offhand)
           ['夜晚封閉等待天亮','Sealed up for the night'],['夜晚地下工作','Night underground work'],['夜晚庇護等待','Sheltering at night'],
           ['熟食不足','not enough cooked food'],['無鎬挖石慢/礦無掉落','no pickaxe: slow stone, no ore drops'],['未封閉地表','unsealed surface'],
-          ['敵對近','hostile nearby'],['水中/低氧','in water / low oxygen'],['hp極低','hp critically low'],['hp低','hp low'],
-          ['夜挖由 agent 判斷,風險:','night mining judged by agent, risks: '],['creeper近','creeper nearby'],['低氧','low oxygen'],
-          ['家已完成:牆屋頂門家具齊,維護存箱/農場/床','House complete: walls/roof/door/furniture done — maintain chest/farm/bed'],
+          ['敵對近','hostile nearby'],['水中/低氧','in water / low oxygen'],['hp極低','health critically low'],['hp低','health low'],
+          ['夜挖由 agent 判斷,風險:','night mining left to the agent, risks: '],['creeper近','creeper nearby'],['低氧','low oxygen'],
+          ['家已完成:牆屋頂門家具齊,維護存箱/農場/床','House complete: walls, roof, door and furniture done — upkeep: chest, farm, bed'],
           ['回選址續建缺件:','Return to site to build, missing: '],['收尾','finishing touches'],
           ['先備建材/門料再回選址,建材','Gather building/door materials first, materials '],
           ['先食物:熟食','Food first: cooked '],['飽食',' hunger '],
@@ -254,7 +254,7 @@
           ['保命撤退回床','lifesaving retreat to bed'],['撤退回床','retreat to bed'],
           ['重生先撿死亡掉落物資','Respawn: retrieve death drops first'],['重生先取箱子物資','Respawn: retrieve chest supplies first'],
           ['策略死亡先存物資:存箱驗證後才重置','Strategic death: store gear in chest and verify before reset'],
-          ['啟動中','Starting'],['探索移動','Exploring move'],['備料缺口:','Reserve gap: '],['缺口','gap'],
+          ['啟動中','Starting'],['探索移動','Exploring'],['備料缺口:','Stock gap: '],['缺口','gap'],
           ['敵對接近戰鬥優先','hostile close — combat first'],['夜間防禦優先','night defense first'],
           ['黑暗挖礦探索副手火把','offhand torch for dark mining/exploring'],['挖礦探索副手火把','offhand torch for mining/exploring'],
           ['預設盾牌防禦','default shield defense'],['尚無可用副手物品','no offhand item available'],['備用','backup'],
@@ -262,7 +262,7 @@
         ]
         map.sort((x, y) => y[0].length - x[0].length) // GOAL_EN_V2 longest-first so phrases win over single words
         for (const [a, b] of map) t = t.split(a).join(b)
-        t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'pending resume')
+        t = t.replace(/第(\d+)\/(\d+)次/g, 'attempt $1/$2').replace(/待恢復/g, 'awaiting resume')
         // GOAL_EN_V3 guarantee: any untranslated Chinese fragment is dropped so the goal card never shows Chinese
         t = t.replace(/[一-鿿]+/g, ' ').replace(/、/g, ', ').replace(/：/g, ': ').replace(/，/g, ', ').replace(/。/g, '. ').replace(/（/g, ' (').replace(/）/g, ') ').replace(/「/g, '"').replace(/」/g, '"').replace(/｜/g, ' | ').replace(/；/g, '; ').replace(/\s+([,;:)\]])/g, '$1').replace(/([(\[])\s+/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:|/]+|[\s,;:|/]+$/g, '').trim()
         const out = t || 'Planning'
@@ -292,7 +292,7 @@
       // loading, errors). Modules read __duetHudLabel at render time and
       // re-render on the duet-hud-lang event; static DOM is applied here.
       const HUD_LABELS = {
-        en: { main:'Main goal', stage:'Stage', current:'Current', pending:'Pending', step:'Step', survived:'Survived', days:'days', gameTime:'Game time', daysPlayed:'Days played', deaths:'Deaths', position:'Position', day:'Day', planning:'Planning', executing:'Executing current task', inventory:'Inventory', advancements:'Advancements',
+        en: { main:'Main goal', stage:'Stage', current:'Current', pending:'Pending', step:'Step', survived:'Survived', days:'days', gameTime:'Game time', daysPlayed:'Days played', deaths:'Deaths', position:'Position', day:'Day', planning:'Planning', executing:'Working on current task', inventory:'Inventory', advancements:'Advancements',
           docTitle:'Muse Minecraft Livestream', view:'View', switchView:'Switch view (F5)', firstPerson:'First person', thirdPerson:'Third person', firstFollow:'First-person follow', loading:'Loading…',
           loadingTitle:'⛏️ Loading Muse Minecraft livestream…', loadingSub:'Receiving world chunks — first load takes a few seconds', loadingSkip:'Watch now (terrain may still be loading)',
           connecting:'Connecting to the stream server…', buildingTerrain:'Connected — building terrain…', terrainSections:'terrain sections built', waited:'waited',
@@ -312,25 +312,25 @@
           quotaExhausted:'🚨 Free quota exhausted: Muse planning paused, reflex skills only', quotaUsed:'⚠️ Free quota {pct}% used: protection on, Muse planning paused, reflex skills only', quotaResets:'Quota resets',
           thirdDistance:'Third-person distance', clear:'clear', blocked:'blocked', thirdReset:'Third-person view reset', orbitHint:'Drag to orbit · Scroll to zoom · Double-click to reset',
           health:'Health', hunger:'Hunger', experience:'Experience level', level:'Lv', seconds:'s', language:'Current language: English. Activate to switch to Chinese', viewersTitle:'Viewers online', hotbar:'Hotbar', comments:'Comments', sendComment:'Send comment', nicknameLabel:'Comment nickname', commentLabel:'Comment text', goalCard:'Current goals and status', loadingProgress:'Loading progress', advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
-        zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'執行目前任務', inventory:'背包', advancements:'成就',
+        zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'進行目前任務', inventory:'背包', advancements:'成就',
           docTitle:'Muse Minecraft 直播', view:'視角', switchView:'切換視角 (F5)', firstPerson:'第一人稱', thirdPerson:'第三人稱', firstFollow:'第一人稱跟隨', loading:'載入中…',
-          loadingTitle:'⛏️ 載入 Muse Minecraft 直播…', loadingSub:'接收世界區塊中 — 首次載入需要幾秒', loadingSkip:'先看畫面（地形可能還在載入）',
+          loadingTitle:'⛏️ 載入 Muse Minecraft 直播…', loadingSub:'正在接收世界區塊，首次載入需要幾秒', loadingSkip:'先看畫面（地形可能還在載入）',
           connecting:'連線直播伺服器中…', buildingTerrain:'已連線 — 建立地形中…', terrainSections:'個地形區段已建立', waited:'已等',
           viewerLimit:'👥 已達觀看人數上限', viewerLimitSub:'同時觀看人數受限以控制流量。將於 ', retryNow:'立即重試', paused:'⏸️ 觀看已暫停（分頁隱藏太久）',
           reconnecting:'🔄 更新中 — 重新連線…', keepingFrame:'保留最後畫面', attempt:'第 {n} 次嘗試', noRefresh:'不需重新整理',
           oxygen:'氧氣', offhand:'副手', offhandEmpty:'副手（空）', purpose:'用途', durability:'耐久', emptySlot:'空格', crafting:'合成', close:'關閉', closeEsc:'關閉 (Esc)',
-          inventoryTitle:'背包 (E)', advancementsTitle:'成就 (L)', survivedTitle:'目前這條命已存活的遊戲天數（死亡歸零）',
-          commentsOn:'💬 開', commentsOff:'💬 關', toggleComments:'開關留言', toggleInput:'開關留言輸入欄', nickname:'暱稱', commentPlaceholder:'送出留言…（Enter）', send:'送出',
+          inventoryTitle:'背包 (E)', advancementsTitle:'成就 (L)', survivedTitle:'本次存活的遊戲天數（死亡後歸零）',
+          commentsOn:'💬 開', commentsOff:'💬 關', toggleComments:'切換留言顯示', toggleInput:'切換留言輸入欄', nickname:'暱稱', commentPlaceholder:'輸入留言…（Enter 送出）', send:'送出',
           sendFailed:'送出失敗 — 請稍後再試', connLost:'連線中斷 — 請稍後再試', viewer:'觀眾', replyTo:'回覆',
-          showHide:'顯示／隱藏按鈕 (H)', smooth:'🖥 流暢 3D', lite:'🎥 輕量影片', bright:'☀ 增亮', vanilla:'🌙 原版', brightening:'☀ 增亮中',
+          showHide:'顯示／隱藏按鈕 (H)', smooth:'🖥 流暢 3D', lite:'🎥 輕量影片', bright:'☀ 明亮', vanilla:'🌙 原版', brightening:'☀ 明亮模式',
           modeTitle:'切換渲染模式：流暢 3D 用你的裝置 GPU；輕量影片由伺服器渲染', ok:'好',
           liteMode:'🎥 <b>輕量影片模式</b>', liteSuffix:'，因此改顯示伺服器渲染的影片而非 3D。',
           liteNoGpu:'🎥 <b>輕量影片模式</b> — 此瀏覽器沒有可用的 GPU/WebGL', liteSoftware:'（僅軟體渲染）', litePhones:'。有 GPU 的手機會自動使用流暢 3D。',
           reasonLoadFail:'3D 檢視器在此裝置載入失敗', reasonGpuLost:'此裝置的 GPU 內容已遺失', reasonWebgl:'此瀏覽器無法啟動 WebGL',
           fpsNotice:'🖥 流暢 3D 在此裝置約 <b>{fps} fps</b>。輕量影片由伺服器渲染，輕很多。', switchLite:'切換到輕量影片', keepSmooth:'保留流暢 3D',
-          biome:'生態域', goal:'目標', viewers:'觀眾', readOnly:'唯讀觀看', unknown:'未知', tick:'刻',
+          biome:'生態域', goal:'目標', viewers:'觀眾', readOnly:'唯讀觀看', unknown:'未知', tick:'遊戲刻',
           quotaExhausted:'🚨 免費額度已用完：Muse 規劃暫停，僅保命技能', quotaUsed:'⚠️ 免費額度已用 {pct}%：保護開啟，Muse 規劃暫停，僅保命技能', quotaResets:'額度重置',
-          thirdDistance:'第三人稱距離', clear:'淨空', blocked:'受遮擋', thirdReset:'第三人稱視角已重置', orbitHint:'拖曳旋轉 · 滾輪縮放 · 雙擊重置',
+          thirdDistance:'第三人稱距離', clear:'無遮擋', blocked:'有遮擋', thirdReset:'第三人稱視角已重置', orbitHint:'拖曳旋轉 · 滾輪縮放 · 雙擊重置',
           health:'生命', hunger:'飢餓', experience:'經驗等級', level:'等級', seconds:'秒', language:'目前語言：中文。點按切換為英文', viewersTitle:'目前觀看人數', hotbar:'快捷欄', comments:'留言', sendComment:'送出留言', nicknameLabel:'留言暱稱', commentLabel:'留言內容', goalCard:'目前目標與狀態', loadingProgress:'載入進度', advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
       }
       window.__duetHudLabel = (k, vars) => { let t = (HUD_LABELS[window.__duetHudLang] || HUD_LABELS.en)[k] || HUD_LABELS.en[k] || k; if (vars) for (const [a,b] of Object.entries(vars)) t = t.split('{'+a+'}').join(b); return t }
@@ -340,10 +340,10 @@
         ['Escape water to shore','水中自救上岸'],['water self-rescue to shore','水中自救上岸'],
         ['Avoid / fight hostile','避開／迎戰敵對生物'],['Pick up drops','撿拾掉落物'],
         ['Mine underground for iron/coal','地下挖鐵／煤'],['Mine iron','挖鐵'],['Mine coal','挖煤'],
-        ['Mine stone','挖石頭'],['Chop wood','砍樹採集木頭'],['Chopping wood','砍樹採集木頭'],
-        ['Gathering food','收集食物'],['Hunting for food','狩獵取得食物'],['Cooking all raw food','烹飪全部生食'],
-        ['Eating','進食'],['Crafting','合成'],['Smelting','冶煉'],['Exploring','探索'],['Planning','規劃中'],
-        ['Executing current task','執行目前任務'],['Muse is getting ready…','Muse 準備中…'],
+        ['Mine stone','挖石頭'],['Chop wood','砍樹取木'],['Chopping wood','砍樹取木'],
+        ['Gathering food','採集食物'],['Hunting for food','狩獵獵食'],['Cooking all raw food','烹飪所有生食'],
+        ['Eating','進食'],['Crafting','合成'],['Smelting','熔煉'],['Exploring','探索'],['Planning','規劃中'],
+        ['Executing current task','進行目前任務'],['Muse is getting ready…','Muse 準備中…'],
         ['Return home to chest for cooked food','回家開箱取熟食'],['Storing in chest','存入箱子'],
         ['Organizing inventory','整理背包'],['Sleeping to skip the night','睡覺跳過夜晚'],
         ['Returning to bed','回床'],['Building safe base','建造安全基地'],['Building shelter','建造庇護所'],
@@ -352,13 +352,13 @@
         ['Blocking','格擋'],['Lighting','照明'],['Lifesaver','保命'],['Healing','回復'],['Pillar/seal','墊高／封洞'],['Dig granite above and climb out','挖開上方花崗岩並爬出'],['Dig','挖'],['climb out','爬出'],['above','上方'],['granite','花崗岩'],['pillager','掠奪者'],['hostile','敵對生物'],['chest','箱子'],['bed','床'],['iron','鐵'],['coal','煤'],
         ['stone','石頭'],['wood','木材'],['food','食物'],['night','夜晚'],['water','水'],['shore','岸邊'],
         ['Make iron tools','製作鐵工具'],['Iron gear and safe base','鐵裝與安全基地'],['Iron gear','鐵裝備'],['Safe base','安全基地'],['Food reserves','食物儲備'],
-        ['Gather wood','採集木頭'],['Gathering wood','採集木頭'],['Craft wooden pickaxe','合成木鎬'],['Craft stone tools','製作石工具'],['Craft torches','合成火把'],
-        ['Craft shield','合成盾牌'],['Craft armor','合成盔甲'],['Smelt iron','冶煉鐵'],['Smelting iron','冶煉鐵'],['Staircase mining','階梯礦道挖掘'],
+        ['Gather wood','砍樹取木'],['Gathering wood','砍樹取木'],['Craft wooden pickaxe','合成木鎬'],['Craft stone tools','製作石工具'],['Craft torches','合成火把'],
+        ['Craft shield','合成盾牌'],['Craft armor','合成盔甲'],['Smelt iron','熔煉鐵'],['Smelting iron','熔煉鐵'],['Staircase mining','階梯礦道挖掘'],
         ['Mine underground','地下挖掘'],['Seal shelter for the night','封閉庇護所過夜'],['Shelter until dawn','庇護到天亮'],['Avoid hostile','避開敵對生物'],
         ['Flee hostile','逃離敵對生物'],['Fight hostile','迎戰敵對生物'],['Eat cooked food','吃熟食'],['Store valuables','存放貴重物資'],['Retrieve stored gear','取回存放裝備'],
         ['Return to base','回基地'],['Return home','回家'],['Organize inventory','整理背包'],['Cook raw food','烹飪生食'],['Hunt animals','狩獵動物'],
-        ['Collect drops','撿拾掉落物'],['Collect food','收集食物'],['Explore surroundings','探索周遭'],['Build shelter','建造庇護所'],['Sleep in bed','睡床'],
-        ['Place bed','安放床'],['Dig to surface','挖回地表'],['Escape enclosed space','脫離封閉空間'],['Escape water','水中脫困'],['Respawning','重生中'],
+        ['Collect drops','撿拾掉落物'],['Collect food','採集食物'],['Explore surroundings','探索周遭'],['Build shelter','建造庇護所'],['Sleep in bed','上床睡覺'],
+        ['Place bed','放置床'],['Dig to surface','挖回地表'],['Escape enclosed space','脫離封閉空間'],['Escape water','水中脫困'],['Respawning','重生中'],
         ['Replanning','重新規劃中'],['Getting ready','準備中'],['Survival basics','生存基礎'],['Stone tools','石工具'],['Wooden tools','木工具'],
         ['for iron','挖鐵'],['for coal','挖煤'],['above','上方'],['below','下方'],['nearby','附近'],['to shore','上岸'],['until dawn','到天亮'],
         ['Respawn supply chest','重生補給箱'],['Respawn chest','重生補給箱'],['supply chest','補給箱'],['chest supplies','箱子補給'],
@@ -371,7 +371,7 @@
         ['underground','地下'],['surface','地表'],['village','村莊'],['danger','危險'],['safety','安全處'],['nearby','附近'],
         ['away from','離開'],['toward','前往'],['heading to','前往'],['returning to','返回'],['return to','返回'],
         ['gathering','收集'],['collecting','收集'],['crafting','合成'],['mining','挖掘'],['digging','挖掘'],['building','建造'],
-        ['hunting','狩獵'],['fishing','釣魚'],['cooking','烹飪'],['smelting','冶煉'],['exploring','探索'],['fighting','戰鬥'],
+        ['hunting','狩獵'],['fishing','釣魚'],['cooking','烹飪'],['smelting','熔煉'],['exploring','探索'],['fighting','戰鬥'],
         ['fleeing','逃離'],['escaping','脫困'],['sheltering','庇護'],['sleeping','睡覺'],['eating','進食'],['waiting','等待'],
         ['organizing','整理'],['storing','存放'],['retrieving','取回'],['placing','安放'],['making','製作'],['upgrading','升級'],
         ['zombie','殭屍'],['skeleton','骷髏'],['creeper','苦力怕'],['spider','蜘蛛'],['drowned','沉屍'],['witch','女巫'],
@@ -386,7 +386,7 @@
       // translated fragment by fragment; any Latin word still unknown
       // after phrase+word vocab is dropped, never shown. Only proper
       // names Muse/Minecraft and tech terms GPU/WebGL survive.
-      const HUD_WORD_ZH = { hp:'血量', xp:'經驗', lv:'等級', level:'等級', day:'天', days:'天', times:'次', attempt:'嘗試', no:'無', not:'不', and:'與', or:'或', with:'含', without:'無', for:'為了', to:'到', from:'從', in:'在', on:'在', at:'在', by:'經', of:'的', the:'', a:'', an:'', first:'先', then:'然後', after:'之後', before:'之前', when:'當', if:'若', only:'只', safe:'安全', safety:'安全', low:'低', high:'高', full:'滿', empty:'空', new:'新', old:'舊', best:'最佳', available:'可用', current:'目前', pending:'待處理', step:'步驟', stage:'階段', goal:'目標', main:'總', sub:'子', small:'小', task:'任務', executing:'執行中', resume:'恢復', unknown:'未知', none:'無', ready:'就緒', getting:'準備', more:'更多', less:'更少', enough:'足夠', needed:'需要', need:'需要', needs:'需要', check:'檢查', failed:'失敗', success:'成功', done:'完成', complete:'完成', completed:'完成', start:'開始', starting:'開始', stop:'停止', wait:'等待', waiting:'等待', move:'移動', moving:'移動', go:'前往', going:'前往', head:'前往', heading:'前往', return:'返回', returning:'返回', back:'回', home:'家', base:'基地', chest:'箱子', bed:'床', door:'門', wall:'牆', walls:'牆', roof:'屋頂', floor:'地板', ground:'地面', surface:'地表', underground:'地下', cave:'洞穴', tunnel:'地道', hole:'洞', shelter:'庇護所', house:'房子', village:'村莊', farm:'農場', pen:'圈', animal:'動物', animals:'動物', food:'食物', cooked:'熟食', raw:'生食', meat:'肉', hunger:'飢餓', health:'血量', oxygen:'氧氣', water:'水', shore:'岸邊', night:'夜晚', dawn:'天亮', dusk:'黃昏', morning:'早上', evening:'傍晚', daylight:'白天', dark:'黑暗', light:'光', torch:'火把', torches:'火把', iron:'鐵', coal:'煤', stone:'石頭', wood:'木材', wooden:'木', diamond:'鑽石', gold:'金', copper:'銅', gravel:'礫石', dirt:'泥土', sand:'沙', granite:'花崗岩', obsidian:'黑曜石', redstone:'紅石', pickaxe:'鎬', sword:'劍', axe:'斧', shovel:'鏟', hoe:'鋤', shield:'盾牌', armor:'盔甲', helmet:'頭盔', chestplate:'胸甲', leggings:'護腿', boots:'靴子', weapon:'武器', tool:'工具', tools:'工具', gear:'裝備', furnace:'熔爐', crafting:'合成', table:'工作台', inventory:'背包', hotbar:'快捷欄', offhand:'副手', drops:'掉落物', drop:'掉落物', supplies:'補給', supply:'補給', materials:'材料', material:'材料', resources:'資源', resource:'資源', valuables:'貴重物資', stored:'存放的', storage:'存放', reserve:'儲備', stock:'存量', gap:'缺口', missing:'缺少', hostile:'敵對生物', hostiles:'敵對生物', mob:'怪物', mobs:'怪物', monster:'怪物', zombie:'殭屍', skeleton:'骷髏', creeper:'苦力怕', spider:'蜘蛛', pillager:'掠奪者', pillagers:'掠奪者', drowned:'沉屍', witch:'女巫', villager:'村民', villagers:'村民', sheep:'綿羊', cow:'牛', pig:'豬', chicken:'雞', danger:'危險', dangerous:'危險', risk:'風險', nearby:'附近', near:'附近', far:'遠', away:'離開', toward:'前往', towards:'前往', above:'上方', below:'下方', inside:'裡面', outside:'外面', enclosed:'封閉', sealed:'封閉', seal:'封閉', escape:'脫困', escaping:'脫困', flee:'逃離', fleeing:'逃離', fight:'戰鬥', fighting:'戰鬥', avoid:'避開', avoiding:'避開', hunt:'狩獵', hunting:'狩獵', gather:'收集', gathering:'收集', collect:'收集', collecting:'收集', mine:'挖掘', mining:'挖掘', dig:'挖掘', digging:'挖掘', chop:'砍', chopping:'砍', build:'建造', building:'建造', craft:'合成', smelt:'冶煉', smelting:'冶煉', cook:'烹飪', cooking:'烹飪', eat:'進食', eating:'進食', sleep:'睡覺', sleeping:'睡覺', explore:'探索', exploring:'探索', organize:'整理', organizing:'整理', store:'存放', storing:'存放', retrieve:'取回', retrieving:'取回', recover:'回收', place:'安放', placing:'安放', make:'製作', making:'製作', upgrade:'升級', upgrading:'升級', wear:'穿戴', equip:'裝備', sort:'整理', relocate:'遷移', move:'移動', tunnel:'地道', climb:'爬', out:'出', up:'上', down:'下', left:'左', right:'右', north:'北', south:'南', east:'東', west:'西', blocks:'格', block:'方塊', distance:'距離', dist:'距離', min:'分鐘', minutes:'分鐘', sec:'秒', seconds:'秒', value:'價值', marginal:'邊際', opportunity:'機會', cost:'成本', worth:'值得', priority:'優先', mainline:'主線', basics:'基礎', survival:'生存', starter:'開局', living:'生活', circle:'圈', established:'成立', short:'短', range:'距離', long:'長', opportunistic:'順路', opportunistically:'順路', parallel:'並行', advance:'推進', progress:'進度', breakthrough:'突破', unlock:'解鎖', balancing:'調節', surplus:'多餘', free:'空出', slots:'格位', slot:'格位', keep:'保留', keeping:'保留', breed:'繁殖', breeding:'繁殖', harvest:'收割', replant:'重種', seeds:'種子', wheat:'小麥', fish:'魚', fishing:'釣魚', trade:'交易', trading:'交易', enchant:'附魔', enchanting:'附魔', portal:'傳送門', nether:'地獄', end:'終界', dragon:'終界龍', beat:'打倒', all:'全部', advancements:'成就', challenge:'挑戰', respawn:'重生', death:'死亡', strategic:'策略', reset:'重置', verified:'已驗證', restoring:'回復', policy:'政策', tradeoff:'權衡', judged:'判斷', agent:'代理', risks:'風險', reason:'原因', purpose:'用途', backup:'備用', default:'預設', defense:'防禦', blocking:'格擋', lifesaver:'保命', healing:'回復', pillar:'墊高', darkness:'黑暗', exposed:'暴露', unsealed:'未封閉', critically:'極', criticallylow:'極低' }
+      const HUD_WORD_ZH = { hp:'血量', xp:'經驗', lv:'等級', level:'等級', day:'天', days:'天', times:'次', attempt:'嘗試', no:'無', not:'不', and:'與', or:'或', with:'含', without:'無', for:'為了', to:'到', from:'從', in:'在', on:'在', at:'在', by:'經', of:'的', the:'', a:'', an:'', first:'先', then:'然後', after:'之後', before:'之前', when:'當', if:'若', only:'只', safe:'安全', safety:'安全', low:'低', high:'高', full:'滿', empty:'空', new:'新', old:'舊', best:'最佳', available:'可用', current:'目前', pending:'待處理', step:'步驟', stage:'階段', goal:'目標', main:'總', sub:'子', small:'小', task:'任務', executing:'執行中', resume:'恢復', unknown:'未知', none:'無', ready:'就緒', getting:'準備', more:'更多', less:'更少', enough:'足夠', needed:'需要', need:'需要', needs:'需要', check:'檢查', failed:'失敗', success:'成功', done:'完成', complete:'完成', completed:'完成', start:'開始', starting:'開始', stop:'停止', wait:'等待', waiting:'等待', move:'移動', moving:'移動', go:'前往', going:'前往', head:'前往', heading:'前往', return:'返回', returning:'返回', back:'回', home:'家', base:'基地', chest:'箱子', bed:'床', door:'門', wall:'牆', walls:'牆', roof:'屋頂', floor:'地板', ground:'地面', surface:'地表', underground:'地下', cave:'洞穴', tunnel:'地道', hole:'洞', shelter:'庇護所', house:'房子', village:'村莊', farm:'農場', pen:'圈', animal:'動物', animals:'動物', food:'食物', cooked:'熟食', raw:'生食', meat:'肉', hunger:'飢餓', health:'血量', oxygen:'氧氣', water:'水', shore:'岸邊', night:'夜晚', dawn:'天亮', dusk:'黃昏', morning:'早上', evening:'傍晚', daylight:'白天', dark:'黑暗', light:'光', torch:'火把', torches:'火把', iron:'鐵', coal:'煤', stone:'石頭', wood:'木材', wooden:'木', diamond:'鑽石', gold:'金', copper:'銅', gravel:'礫石', dirt:'泥土', sand:'沙', granite:'花崗岩', obsidian:'黑曜石', redstone:'紅石', pickaxe:'鎬', sword:'劍', axe:'斧', shovel:'鏟', hoe:'鋤', shield:'盾牌', armor:'盔甲', helmet:'頭盔', chestplate:'胸甲', leggings:'護腿', boots:'靴子', weapon:'武器', tool:'工具', tools:'工具', gear:'裝備', furnace:'熔爐', crafting:'合成', table:'工作台', inventory:'背包', hotbar:'快捷欄', offhand:'副手', drops:'掉落物', drop:'掉落物', supplies:'補給', supply:'補給', materials:'材料', material:'材料', resources:'資源', resource:'資源', valuables:'貴重物資', stored:'存放的', storage:'存放', reserve:'儲備', stock:'存量', gap:'缺口', missing:'缺少', hostile:'敵對生物', hostiles:'敵對生物', mob:'怪物', mobs:'怪物', monster:'怪物', zombie:'殭屍', skeleton:'骷髏', creeper:'苦力怕', spider:'蜘蛛', pillager:'掠奪者', pillagers:'掠奪者', drowned:'沉屍', witch:'女巫', villager:'村民', villagers:'村民', sheep:'綿羊', cow:'牛', pig:'豬', chicken:'雞', danger:'危險', dangerous:'危險', risk:'風險', nearby:'附近', near:'附近', far:'遠', away:'離開', toward:'前往', towards:'前往', above:'上方', below:'下方', inside:'裡面', outside:'外面', enclosed:'封閉', sealed:'封閉', seal:'封閉', escape:'脫困', escaping:'脫困', flee:'逃離', fleeing:'逃離', fight:'戰鬥', fighting:'戰鬥', avoid:'避開', avoiding:'避開', hunt:'狩獵', hunting:'狩獵', gather:'收集', gathering:'收集', collect:'收集', collecting:'收集', mine:'挖掘', mining:'挖掘', dig:'挖掘', digging:'挖掘', chop:'砍', chopping:'砍', build:'建造', building:'建造', craft:'合成', smelt:'熔煉', smelting:'熔煉', cook:'烹飪', cooking:'烹飪', eat:'進食', eating:'進食', sleep:'睡覺', sleeping:'睡覺', explore:'探索', exploring:'探索', organize:'整理', organizing:'整理', store:'存放', storing:'存放', retrieve:'取回', retrieving:'取回', recover:'回收', place:'安放', placing:'放置', make:'製作', making:'製作', upgrade:'升級', upgrading:'升級', wear:'穿戴', equip:'裝備', sort:'整理', relocate:'遷移', move:'移動', tunnel:'地道', climb:'爬', out:'出', up:'上', down:'下', left:'左', right:'右', north:'北', south:'南', east:'東', west:'西', blocks:'格', block:'方塊', distance:'距離', dist:'距離', min:'分鐘', minutes:'分鐘', sec:'秒', seconds:'秒', value:'價值', marginal:'邊際', opportunity:'機會', cost:'成本', worth:'值得', priority:'優先', mainline:'主線', basics:'基礎', survival:'生存', starter:'開局', living:'生活', circle:'圈', established:'成立', short:'短', range:'距離', long:'長', opportunistic:'順路', opportunistically:'順路', parallel:'並行', advance:'推進', progress:'進度', breakthrough:'突破', unlock:'解鎖', balancing:'調節', surplus:'多餘', free:'空出', slots:'格位', slot:'格位', keep:'保留', keeping:'保留', breed:'繁殖', breeding:'繁殖', harvest:'收割', replant:'重種', seeds:'種子', wheat:'小麥', fish:'魚', fishing:'釣魚', trade:'交易', trading:'交易', enchant:'附魔', enchanting:'附魔', portal:'傳送門', nether:'地獄', end:'終界', dragon:'終界龍', beat:'打倒', all:'全部', advancements:'成就', challenge:'挑戰', respawn:'重生', death:'死亡', strategic:'策略', reset:'重置', verified:'已驗證', restoring:'回復', policy:'政策', tradeoff:'權衡', judged:'判斷', agent:'代理', risks:'風險', reason:'原因', purpose:'用途', backup:'備用', default:'預設', defense:'防禦', blocking:'格擋', lifesaver:'保命', healing:'回復', pillar:'墊高', darkness:'黑暗', exposed:'暴露', unsealed:'未封閉', critically:'極', criticallylow:'極低' }
       window.__duetZh = function (s) {
         if (s == null) return s
         let t = String(s).trim()
@@ -407,8 +407,8 @@
       }
       window.__duetHudText = s => window.__duetHudLang === 'zh' ? window.__duetZh(s) : window.__duetEn(s)
       // HUD_I18N_V2 common item names for tooltips (unknown ids keep name)
-      const HUD_ITEM_ZH = { shield:'盾牌', torch:'火把', totem_of_undying:'不死圖騰', cooked_beef:'熟牛肉', cooked_porkchop:'熟豬排', cooked_chicken:'熟雞肉', cooked_mutton:'熟羊排', cooked_cod:'熟鱈魚', cooked_salmon:'熟鮭魚', bread:'麵包', apple:'蘋果', carrot:'胡蘿蔔', baked_potato:'烤馬鈴薯', sweet_berries:'甜莓果', melon_slice:'西瓜片', beef:'生牛肉', porkchop:'生豬排', chicken:'生雞肉', mutton:'生羊肉', cod:'鱈魚', salmon:'鮭魚',
-        iron_ingot:'鐵錠', raw_iron:'粗鐵', coal:'煤炭', charcoal:'木炭', diamond:'鑽石', gold_ingot:'金錠', raw_gold:'粗金', copper_ingot:'銅錠', raw_copper:'粗銅', redstone:'紅石', lapis_lazuli:'青金石', emerald:'綠寶石', obsidian:'黑曜石', cobblestone:'鵝卵石', stone:'石頭', dirt:'泥土', gravel:'礫石', sand:'沙', oak_log:'橡木原木', birch_log:'樺木原木', spruce_log:'杉木原木', oak_planks:'橡木材', birch_planks:'樺木材', stick:'木棍', crafting_table:'工作台', furnace:'熔爐', chest:'箱子', white_bed:'白色床', oak_door:'橡木門', birch_door:'樺木門', bucket:'鐵桶', water_bucket:'水桶', lava_bucket:'熔岩桶',
+      const HUD_ITEM_ZH = { shield:'盾牌', torch:'火把', totem_of_undying:'不死圖騰', cooked_beef:'熟牛肉', cooked_porkchop:'熟豬排', cooked_chicken:'熟雞肉', cooked_mutton:'熟羊肉', cooked_cod:'熟鱈魚', cooked_salmon:'熟鮭魚', bread:'麵包', apple:'蘋果', carrot:'胡蘿蔔', baked_potato:'烤馬鈴薯', sweet_berries:'甜莓果', melon_slice:'西瓜片', beef:'生牛肉', porkchop:'生豬排', chicken:'生雞肉', mutton:'生羊肉', cod:'鱈魚', salmon:'鮭魚',
+        iron_ingot:'鐵錠', raw_iron:'粗鐵', coal:'煤炭', charcoal:'木炭', diamond:'鑽石', gold_ingot:'金錠', raw_gold:'粗金', copper_ingot:'銅錠', raw_copper:'粗銅', redstone:'紅石', lapis_lazuli:'青金石', emerald:'綠寶石', obsidian:'黑曜石', cobblestone:'鵝卵石', stone:'石頭', dirt:'泥土', gravel:'礫石', sand:'沙', oak_log:'橡木原木', birch_log:'樺木原木', spruce_log:'杉木原木', oak_planks:'橡木木材', birch_planks:'樺木木材', stick:'木棍', crafting_table:'工作台', furnace:'熔爐', chest:'箱子', white_bed:'白色床', oak_door:'橡木門', birch_door:'樺木門', bucket:'鐵桶', water_bucket:'水桶', lava_bucket:'熔岩桶',
         wooden_pickaxe:'木鎬', stone_pickaxe:'石鎬', iron_pickaxe:'鐵鎬', diamond_pickaxe:'鑽石鎬', wooden_sword:'木劍', stone_sword:'石劍', iron_sword:'鐵劍', diamond_sword:'鑽石劍', wooden_axe:'木斧', stone_axe:'石斧', iron_axe:'鐵斧', bow:'弓', arrow:'箭', crossbow:'弩',
         iron_helmet:'鐵頭盔', iron_chestplate:'鐵胸甲', iron_leggings:'鐵護腿', iron_boots:'鐵靴子', leather_helmet:'皮革帽子', leather_chestplate:'皮革外衣', leather_leggings:'皮革褲子', leather_boots:'皮革靴子', diamond_helmet:'鑽石頭盔', diamond_chestplate:'鑽石胸甲', diamond_leggings:'鑽石護腿', diamond_boots:'鑽石靴子',
         wheat:'小麥', wheat_seeds:'小麥種子', bone:'骨頭', string:'線', feather:'羽毛', egg:'雞蛋', wool:'羊毛', white_wool:'白色羊毛', leather:'皮革', flint:'燧石', clay_ball:'黏土球', brick:'紅磚', glass:'玻璃', paper:'紙', book:'書', map:'地圖', compass:'指南針', clock:'時鐘', ender_pearl:'終界珍珠', blaze_rod:'烈焰桿', netherite_ingot:'獄髓錠', ancient_debris:'遠古遺骸' }
@@ -425,11 +425,11 @@
         const translated = words.map(w => HUD_ITEM_WORD_ZH[w] || HUD_WORD_ZH[w]).filter(Boolean)
         return translated.join('') || '物品'
       }
-      const HUD_BIOME_ZH = { plains:'平原', sunflower_plains:'向日葵平原', forest:'森林', birch_forest:'樺木森林', dark_forest:'黑森林', taiga:'針葉林', snowy_taiga:'雪地針葉林', desert:'沙漠', savanna:'莽原', jungle:'叢林', bamboo_jungle:'竹林', swamp:'沼澤', mangrove_swamp:'紅樹林沼澤', ocean:'海洋', deep_ocean:'深海', cold_ocean:'冷水海洋', warm_ocean:'暖水海洋', lukewarm_ocean:'溫水海洋', frozen_ocean:'冰凍海洋', river:'河流', frozen_river:'冰凍河流', beach:'海灘', snowy_beach:'雪地海灘', meadow:'草甸', grove:'雪林', snowy_slopes:'雪坡', jagged_peaks:'尖峰', frozen_peaks:'冰峰', stony_peaks:'石峰', windswept_hills:'風蝕丘陵', windswept_forest:'風蝕森林', windswept_gravelly_hills:'風蝕礫石丘陵', mushroom_fields:'蘑菇島', badlands:'惡地', eroded_badlands:'侵蝕惡地', wooded_badlands:'疏林惡地', dripstone_caves:'鐘乳石洞穴', lush_caves:'繁茂洞穴', deep_dark:'深暗之域', nether_wastes:'地獄荒原', crimson_forest:'緋紅森林', warped_forest:'扭曲森林', soul_sand_valley:'靈魂沙峽谷', basalt_deltas:'玄武岩三角洲', the_end:'終界', end_highlands:'終界高地', end_midlands:'終界中地', small_end_islands:'終界小島', end_barrens:'終界荒原', cherry_grove:'櫻花樹林', pale_garden:'蒼白之園' }
+      const HUD_BIOME_ZH = { plains:'平原', sunflower_plains:'向日葵平原', forest:'森林', birch_forest:'樺木森林', dark_forest:'黑森林', taiga:'針葉林', snowy_taiga:'雪地針葉林', desert:'沙漠', savanna:'熱帶草原', jungle:'叢林', bamboo_jungle:'竹林', swamp:'沼澤', mangrove_swamp:'紅樹林沼澤', ocean:'海洋', deep_ocean:'深海', cold_ocean:'冷水海洋', warm_ocean:'暖水海洋', lukewarm_ocean:'溫水海洋', frozen_ocean:'冰凍海洋', river:'河流', frozen_river:'冰凍河流', beach:'海灘', snowy_beach:'雪地海灘', meadow:'草甸', grove:'雪林', snowy_slopes:'雪坡', jagged_peaks:'尖峰', frozen_peaks:'冰峰', stony_peaks:'石峰', windswept_hills:'風蝕丘陵', windswept_forest:'風蝕森林', windswept_gravelly_hills:'風蝕礫石丘陵', mushroom_fields:'蘑菇島', badlands:'惡地', eroded_badlands:'侵蝕惡地', wooded_badlands:'疏林惡地', dripstone_caves:'鐘乳石洞穴', lush_caves:'繁茂洞穴', deep_dark:'深暗之域', nether_wastes:'地獄荒原', crimson_forest:'緋紅森林', warped_forest:'扭曲森林', soul_sand_valley:'靈魂沙峽谷', basalt_deltas:'玄武岩三角洲', the_end:'終界', end_highlands:'終界高地', end_midlands:'終界中地', small_end_islands:'終界小島', end_barrens:'終界荒原', cherry_grove:'櫻花樹林', pale_garden:'蒼白之園' }
       window.__duetBiomeName = name => {
         if (!name) return window.__duetHudLabel('unknown')
         const id = String(name).replace(/^minecraft:/, '')
-        if (window.__duetHudLang === 'zh') return HUD_BIOME_ZH[id] || id.split('_').map(w => ({snowy:'雪地',frozen:'冰凍',cold:'寒冷',warm:'溫暖',lukewarm:'溫',deep:'深',dark:'黑',lush:'繁茂',dripstone:'鐘乳石',mushroom:'蘑菇',sunflower:'向日葵',birch:'樺木',bamboo:'竹',mangrove:'紅樹林',cherry:'櫻花',pale:'蒼白',windswept:'風蝕',gravelly:'礫石',stony:'石',jagged:'尖',eroded:'侵蝕',wooded:'疏林',soul:'靈魂',sand:'沙',basalt:'玄武岩',crimson:'緋紅',warped:'扭曲',end:'終界',small:'小',islands:'島',highlands:'高地',midlands:'中地',barrens:'荒原',peaks:'峰',slopes:'坡',hills:'丘陵',fields:'原野',garden:'園',grove:'林',meadow:'草甸',beach:'海灘',river:'河流',ocean:'海洋',forest:'森林',plains:'平原',desert:'沙漠',savanna:'莽原',jungle:'叢林',swamp:'沼澤',taiga:'針葉林',badlands:'惡地',caves:'洞穴',valley:'峽谷',deltas:'三角洲',wastes:'荒原',nether:'地獄'}[w] || '')).join('') || '未知生態域'
+        if (window.__duetHudLang === 'zh') return HUD_BIOME_ZH[id] || id.split('_').map(w => ({snowy:'雪地',frozen:'冰凍',cold:'寒冷',warm:'溫暖',lukewarm:'溫',deep:'深',dark:'黑',lush:'繁茂',dripstone:'鐘乳石',mushroom:'蘑菇',sunflower:'向日葵',birch:'樺木',bamboo:'竹',mangrove:'紅樹林',cherry:'櫻花',pale:'蒼白',windswept:'風蝕',gravelly:'礫石',stony:'石',jagged:'尖',eroded:'侵蝕',wooded:'疏林',soul:'靈魂',sand:'沙',basalt:'玄武岩',crimson:'緋紅',warped:'扭曲',end:'終界',small:'小',islands:'島',highlands:'高地',midlands:'中地',barrens:'荒原',peaks:'峰',slopes:'坡',hills:'丘陵',fields:'原野',garden:'園',grove:'林',meadow:'草甸',beach:'海灘',river:'河流',ocean:'海洋',forest:'森林',plains:'平原',desert:'沙漠',savanna:'熱帶草原',jungle:'叢林',swamp:'沼澤',taiga:'針葉林',badlands:'惡地',caves:'洞穴',valley:'峽谷',deltas:'三角洲',wastes:'荒原',nether:'地獄'}[w] || '')).join('') || '未知生態域'
         return id.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
       }
       function hudSetText (id, key) { const el = document.getElementById(id); if (el) el.textContent = window.__duetHudLabel(key) }
@@ -615,7 +615,7 @@
           }
           offHand.classList.toggle('blocking', offName === 'shield' && /格擋|舉盾|戰鬥|骷髏|苦力怕/.test(s.goal || ''))
         }
-        const active = /挖|砍|狩獵|戰鬥|採集|建造|冶煉|烹飪/.test(s.goal || '')
+        const active = /挖|砍|狩獵|戰鬥|採集|建造|熔煉|烹飪/.test(s.goal || '')
         hand.classList.toggle('swing', active && !/吃|進食/.test(s.goal || ''))
         hand.classList.toggle('eat', /吃|進食/.test(s.goal || ''))
         hand.classList.toggle('bow', !!name && name === 'bow' && /戰鬥|弓|狩獵/.test(s.goal || ''))

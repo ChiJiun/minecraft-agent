@@ -368,27 +368,31 @@ html[data-hud-lang="zh"] .goal-current b{letter-spacing:.01em}
    weight and language must all be designed completely).
    One token system for every viewer surface. No webfont download:
    Latin UI faces first in EN, Traditional Chinese faces first in ZH,
-   emoji last so text glyphs never fall into an emoji font. Weights use
-   a restrained 450/550/650/750/850 ladder (variable system fonts hit
-   these exactly; static fonts round to 400/600/700/800). */
+   emoji last so text glyphs never fall into an emoji font. HUD_WEIGHT_V3
+   (2026-12-16 user: some text has weird bold): the old 450/550/650/750/850
+   ladder collapsed on static CJK fonts (PingFang/JhengHei/Noto TC ship
+   400/500/700), so 650/750/850 all rendered as full 700 bold and half the
+   HUD looked bold. Standard weights only: 400/500/600/700, display caps
+   at 700, and ZH semibold is 500 because JhengHei has no 600 (600 would
+   match its 700 bold). Hierarchy comes from size+ink, weight stays calm. */
 :root{
   --font-latin:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --font-zh:"PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC","Source Han Sans TC",sans-serif;
   --font-emoji:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
   --font-ui:var(--font-latin),var(--font-zh),var(--font-emoji);
   --font-num:ui-monospace,"SF Mono","Cascadia Mono",Consolas,var(--font-latin),var(--font-zh),monospace;
-  --fw-body:450;--fw-medium:550;--fw-semibold:650;--fw-bold:750;--fw-display:850;
+  --fw-body:400;--fw-medium:500;--fw-semibold:600;--fw-bold:700;--fw-display:700;
   --fs-caption:11px;--fs-small:12.5px;--fs-body:14px;--fs-emphasis:15.5px;
   --fs-title:17px;--fs-display:20px;--fs-hero:22px;
   --lh-tight:1.25;--lh-ui:1.4;--lh-body:1.55;
   --tracking-label:.07em;--tracking-ui:.01em;--tracking-display:-.01em;
   --ink-strong:#fff;--ink:rgba(255,255,255,.94);--ink-muted:rgba(255,255,255,.74);
   --ink-faint:rgba(255,255,255,.62);--ink-on-light:#20262b;--ink-panel:#333a40;
-  --shadow-overlay:0 1px 2px rgba(0,0,0,.9),0 2px 10px rgba(0,0,0,.45);
+  --shadow-overlay:0 1px 2px rgba(0,0,0,.85),0 1px 6px rgba(0,0,0,.35);
   --shadow-soft:0 1px 3px rgba(0,0,0,.72);
   --shadow-none:none;
 }
-html[data-hud-lang="zh"]{--font-ui:var(--font-zh),var(--font-latin),var(--font-emoji);
+html[data-hud-lang="zh"]{--fw-semibold:500;--font-ui:var(--font-zh),var(--font-latin),var(--font-emoji);
   --tracking-label:.04em;--tracking-ui:.015em;--tracking-display:.01em}
 html,body,button,input,select,textarea{font-family:var(--font-ui);font-optical-sizing:auto;
   font-kerning:normal;font-synthesis-weight:none;text-rendering:optimizeLegibility}
@@ -407,19 +411,19 @@ input::placeholder{color:rgba(255,255,255,.58);font-weight:var(--fw-body);opacit
 .goal-meta .goal-cell b,#stat-chip,#xp-level{font-family:var(--font-num)}
 /* Goal hierarchy: weight + size + ink, not size alone. */
 #goal-bar{color:var(--ink);text-shadow:var(--shadow-soft)}
-.goal-head-title{font-weight:var(--fw-bold);line-height:var(--lh-tight);letter-spacing:var(--tracking-ui);color:var(--ink-strong)}
+.goal-head-title{font-weight:var(--fw-semibold);line-height:var(--lh-tight);letter-spacing:var(--tracking-ui);color:var(--ink-strong)}
 .survived-pill small{font-size:var(--fs-caption);font-weight:var(--fw-semibold);letter-spacing:var(--tracking-label);color:var(--ink-muted)}
 .survived-pill b{font-size:19px;font-weight:var(--fw-display);line-height:1;letter-spacing:var(--tracking-display)}
-.goal-row small{font-weight:var(--fw-bold);line-height:1.35;letter-spacing:var(--tracking-label);
+.goal-row small{font-weight:var(--fw-semibold);line-height:1.35;letter-spacing:var(--tracking-label);
   color:var(--ink-on-light);text-shadow:var(--shadow-none)}
 .goal-stage b{font-weight:var(--fw-medium);line-height:var(--lh-ui);color:var(--ink)}
 .goal-current b{font-weight:var(--fw-display);line-height:var(--lh-tight);letter-spacing:var(--tracking-display);color:var(--ink-strong)}
 .goal-pending b{font-weight:var(--fw-medium);line-height:var(--lh-ui);color:var(--ink-muted)}
-.goal-step b{font-weight:var(--fw-bold);line-height:var(--lh-ui);color:var(--ink-strong)}
-.goal-meta .goal-cell small{font-weight:var(--fw-semibold);line-height:var(--lh-tight);
+.goal-step b{font-weight:var(--fw-semibold);line-height:var(--lh-ui);color:var(--ink-strong)}
+.goal-meta .goal-cell small{font-weight:var(--fw-medium);line-height:var(--lh-tight);
   letter-spacing:var(--tracking-label);color:var(--ink-faint);text-transform:uppercase}
 html[data-hud-lang="zh"] .goal-meta .goal-cell small{text-transform:none}
-.goal-meta .goal-cell b{font-size:13px;font-weight:var(--fw-bold);line-height:var(--lh-tight);color:var(--ink)}
+.goal-meta .goal-cell b{font-size:13px;font-weight:var(--fw-semibold);line-height:var(--lh-tight);color:var(--ink)}
 /* Controls and status surfaces */
 #toggle-view-btn,#mode-btn,#gamma-btn,#inv-btn,#adv-btn,#lang-btn,#dm-toggle,#dm-input-toggle,#dm-send{
   font-size:var(--btn-font)!important;font-weight:var(--fw-semibold)!important;line-height:var(--lh-tight)!important;
@@ -433,7 +437,7 @@ html[data-hud-lang="zh"] .goal-meta .goal-cell small{text-transform:none}
 #token-banner.exhausted{font-size:var(--fs-emphasis)!important;font-weight:var(--fw-bold)}
 #info-panel{font-size:var(--fs-body);font-weight:var(--fw-medium);line-height:1.65;color:var(--ink);text-shadow:var(--shadow-overlay)}
 #lite-notice{font-size:var(--fs-body)!important;font-weight:var(--fw-body);line-height:var(--lh-body);color:var(--ink)}
-#lite-notice b{font-weight:var(--fw-bold);color:var(--ink-strong)}
+#lite-notice b{font-weight:var(--fw-semibold);color:var(--ink-strong)}
 #lite-notice button{font-size:var(--btn-font)!important;font-weight:var(--fw-semibold)}
 /* Loading / full-screen states */
 #loading{font-size:var(--fs-display)!important;font-weight:var(--fw-bold);line-height:var(--lh-tight);letter-spacing:var(--tracking-display)}
@@ -449,14 +453,14 @@ html[data-hud-lang="zh"] .goal-meta .goal-cell small{text-transform:none}
 #inv-offhand-label{font-size:var(--fs-small);font-weight:var(--fw-medium);color:var(--ink-panel)}
 #adv-count{font-size:var(--fs-small);font-weight:var(--fw-bold)}
 .adv-tab{font-size:var(--fs-small)!important;font-weight:var(--fw-medium);line-height:var(--lh-tight);color:var(--ink-on-light)}
-.adv-tab.sel{font-weight:var(--fw-bold)}
+.adv-tab.sel{font-weight:var(--fw-semibold)}
 #inv-tip,#adv-tip{font-size:var(--fs-body);font-weight:var(--fw-medium);line-height:var(--lh-ui)}
 #adv-tip b{font-weight:var(--fw-bold)}
 #adv-tip .d{font-size:var(--fs-small);font-weight:var(--fw-body);line-height:var(--lh-body);color:rgba(255,255,255,.72)}
 /* Danmaku: readable in motion without shouting; official one step up. */
 .dm-item{font-size:16px;font-weight:var(--fw-semibold);line-height:var(--lh-tight);letter-spacing:var(--tracking-ui);text-shadow:var(--shadow-overlay)}
 .dm-item b{font-weight:var(--fw-bold)}
-.dm-item.dm-official{font-size:17px;font-weight:var(--fw-bold)}
+.dm-item.dm-official{font-size:17px;font-weight:var(--fw-semibold)}
 .dm-official .dm-name{font-weight:var(--fw-display)}
 .dm-replyto{font-size:var(--fs-small);font-weight:var(--fw-medium)}
 /* Slot counts and micro-labels */
@@ -478,6 +482,13 @@ html[data-hud-lang="zh"] .goal-meta .goal-cell small{text-transform:none}
 @media(max-height:520px) and (min-width:641px){
   .survived-pill b{font-size:17px}
 }
+/* HUD_WEIGHT_V3 legacy sweep: pre-token layers used 800/900/bold; cap
+   every remaining surface at the natural ladder. */
+.goal-title,#goal-title-top{font-weight:var(--fw-semibold)}
+#goal-bar{font-weight:var(--fw-medium)}
+.dm-item b{font-weight:var(--fw-semibold)}
+#adv-count{font-weight:var(--fw-semibold)}
+.adv-node .ck{font-weight:var(--fw-bold)}
 </style>
 </body>
 </html>
