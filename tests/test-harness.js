@@ -14,8 +14,17 @@ const { Harness, validateTasks, isDuplicate, detectCommentLang, replyCharLimit, 
   // ARCH_AUDIT_BATCH1: planner brief excerpt keeps marginal-value lines, drops noise, bounded
   const excerpt = plannerBriefExcerpt('- Decision information: food marginal 0.1\n- noise line\n- Mining information: coal marginal 0.13 stock 86\n' + 'x'.repeat(9000));
   assert.ok(excerpt.includes('coal marginal 0.13') && !excerpt.includes('noise line') && excerpt.length <= 7000, 'brief excerpt');
-  const slim = slimState({ hp: 20, reserveStock: { summary: 'coal total 86', top: { task: 'mineIron' } }, nightTradeoff: { choice: 'shelter', utilities: { shelter: 2 } }, infoMemory: { counts: { chests: 3 }, bed: { respawn: true } } });
-  assert.strictEqual(slim.reserveStock.summary, 'coal total 86');
+  // PLANNER_INFO_V1: long early lines must not starve later categories.
+  const fullBrief = ['Decision information', 'Mining information', 'Material stock facts', 'Armor knowledge', 'Bed information', 'Furnace knowledge', 'Night tradeoff', 'Night opportunity', 'Vitals', 'Tool knowledge', 'Status knowledge', 'Last death']
+    .map(k => '- ' + k + ': ' + 'y'.repeat(3000)).join('\n');
+  const balanced = plannerBriefExcerpt(fullBrief);
+  for (const k of ['Armor knowledge', 'Bed information', 'Furnace knowledge', 'Mining information', 'Last death'])
+    assert.ok(balanced.includes(k), 'category represented: ' + k);
+  assert.ok(balanced.length <= 7000, 'balanced excerpt bounded');
+  const slim = slimState({ hp: 20, reserveStock: { summary: 'coal total 86', top: { task: 'mineIron', key: 'iron', marginalValue: 3.4 } }, nightTradeoff: { choice: 'shelter', utilities: { shelter: 2 } }, infoMemory: { counts: { chests: 3 }, bed: { respawn: true }, armor: { points: 0, missing: ['helmet'], craftable: [{ name: 'iron_helmet', feasible: false }, { name: 'leather_boots', feasible: true, gain: 1 }] } } });
+  assert.strictEqual(slim.reserveStock.top.marginalValue, 3.4);
+  assert.strictEqual(slim.reserveStock.summary, undefined, 'material summary not duplicated in state');
+  assert.deepStrictEqual(slim.infoMemory.armor.feasible.map(c => c.name), ['leather_boots']);
   assert.strictEqual(slim.nightTradeoff.choice, 'shelter');
   assert.strictEqual(slim.infoMemory.bed.respawn, true);
   assert.strictEqual(isDuplicate('去挖鐵！', [{ norm: '去挖鐵', at: Date.now() }]), true);

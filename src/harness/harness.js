@@ -75,7 +75,11 @@ function slimState(s) {
     hp: s.hp, food: s.food, phase: s.phase, goal: s.goal, queue: s.queue,
     currentSkill: s.currentSkill || s.currentTask, pos: s.pos || s.position,
     advancements: s.advancements && s.advancements.doneCount, deaths: s.deaths,
-    nightRisk: s.nightRisk && s.nightRisk.level, foodReserve: s.foodReserve,
+    nightRisk: s.nightRisk && s.nightRisk.level,
+    // PLANNER_INFO_V1: compact structured facts, not the full foodReserve
+    // blob (counts-by-item/vitals/seeds duplicated the brief and bloated
+    // every planner request). Stock + marginal values are the decision facts.
+    foodReserve: s.foodReserve && { carryCooked: s.foodReserve.carryCooked, chestCooked: s.foodReserve.chestCooked, carryRaw: s.foodReserve.carryRaw, chestRaw: s.foodReserve.chestRaw, chestDist: s.foodReserve.chestDist, stock: s.foodReserve.stock && { carryValue: s.foodReserve.stock.carryValue, chestValue: s.foodReserve.stock.chestValue, totalValue: s.foodReserve.stock.totalValue, carryItems: s.foodReserve.stock.carryItems, chestItems: s.foodReserve.stock.chestItems, marginalValue: s.foodReserve.stock.marginalValue, acquireScore: s.foodReserve.stock.acquireScore, retrieveScore: s.foodReserve.stock.retrieveScore } },
     offhand: s.offhand && s.offhand.item, inventory: keepInv,
     threat: s.threat && s.threat.level, minutesToDawn: s.minutesToDawn, minutesToNight: s.minutesToNight,
     // ARCH_AUDIT_BATCH1 (P1-1): slimState used to drop every marginal-value
@@ -83,9 +87,18 @@ function slimState(s) {
     // the planner guessed from the main-line prompt and queued mineCoal at
     // coal stock 86 / huntFood at food 20. Keep compact summaries only.
     saturation: s.saturation, oxygen: s.oxygen,
-    reserveStock: s.reserveStock && { summary: s.reserveStock.summary, top: s.reserveStock.top, depositScore: s.reserveStock.depositScore },
-    nightTradeoff: s.nightTradeoff && { choice: s.nightTradeoff.choice, utilities: s.nightTradeoff.utilities, deathProbability: s.nightTradeoff.deathProbability, reason: s.nightTradeoff.reason },
-    infoMemory: s.infoMemory && { counts: s.infoMemory.counts, anchors: s.infoMemory.anchors, bed: s.infoMemory.bed, armor: s.infoMemory.armor, death: s.infoMemory.death && s.infoMemory.death.last && { cause: s.infoMemory.death.last.cause, decision: s.infoMemory.death.last.decision } },
+    // Material summary text lives in the brief excerpt; here keep only the
+    // top marginal candidate so state+brief do not duplicate ~1.7KB.
+    reserveStock: s.reserveStock && { top: s.reserveStock.top && { key: s.reserveStock.top.key, task: s.reserveStock.top.task, carry: s.reserveStock.top.carry, chest: s.reserveStock.top.chest, total: s.reserveStock.top.total, marginalValue: s.reserveStock.top.marginalValue, retrieveScore: s.reserveStock.top.retrieveScore }, depositScore: s.reserveStock.depositScore },
+    nightTradeoff: s.nightTradeoff && { choice: s.nightTradeoff.choice, utilities: s.nightTradeoff.utilities, deathProbability: s.nightTradeoff.deathProbability },
+    infoMemory: s.infoMemory && {
+      counts: s.infoMemory.counts, anchors: s.infoMemory.anchors,
+      // PLANNER_INFO_V1 compact bed/armor: full objects were ~8KB of
+      // craftable infeasible rows and per-bed reason strings per request.
+      bed: s.infoMemory.bed && { respawn: s.infoMemory.bed.respawn, carriedBeds: s.infoMemory.bed.carriedBeds, canCraftBed: s.infoMemory.bed.canCraftBed, nearestSheepDist: s.infoMemory.bed.nearestSheepDist, known: (s.infoMemory.bed.known || []).slice(0, 3).map(b => ({ name: b.name, pos: [b.x, b.y, b.z], dist: b.dist, isRespawn: b.isRespawn, placement: b.placement, keepValue: b.value && b.value.keepValue, retrieveValue: b.value && b.value.retrieveValue })) },
+      armor: s.infoMemory.armor && { points: s.infoMemory.armor.points, toughness: s.infoMemory.armor.toughness, missing: s.infoMemory.armor.missing, carriedPieces: s.infoMemory.armor.carriedPieces, chestPieces: s.infoMemory.armor.chestPieces, feasible: (s.infoMemory.armor.craftable || []).filter(c => c.feasible).map(c => ({ name: c.name, gain: c.gain, cost: c.cost, costMaterial: c.costMaterial })), marginal: s.infoMemory.armor.marginal },
+      death: s.infoMemory.death && s.infoMemory.death.last && { cause: s.infoMemory.death.last.cause, decision: s.infoMemory.death.last.decision },
+    },
     // ENTITY_PERCEPTION_V1: reviewer/planner must see sensed creatures.
     // slimState used to strip nearbyEntities, so the reviewer truthfully
     // answered "state does not show nearby entities" even when the bot
@@ -172,11 +185,34 @@ function parseJsonLoose(text) {
 // marginal values) but the planner never read it. Feed a bounded excerpt
 // of the decision-relevant lines so planning is information-driven; the
 // cap is an engineering prompt-size limit, not a strategy quota.
-const BRIEF_LINE_KEYS = ['Decision information', 'Mining information', 'Material stock facts', 'Armor knowledge', 'Bed information', 'Furnace knowledge', 'Night tradeoff', 'Night opportunity', 'Vitals', 'Tool knowledge', 'Status knowledge', 'Last death', 'Food stock', 'Respawn supply chest'];
+// PLANNER_INFO_V1: category-balanced excerpt. The first live version took
+// lines in brief order until the cap, so Material+Decision (which repeats
+// the material summary) filled 6.4KB and Armor/Bed/Furnace/Mining/Tool/
+// Status/Last-death never reached the planner. Now each category gets a
+// per-line engineering cap (prompt-size limit C, not a strategy quota) and
+// every present category is represented within the total budget.
+const BRIEF_CATEGORIES = [
+  ['Decision information', 700], ['Mining information', 1150],
+  ['Material stock facts', 650], ['Armor knowledge', 700],
+  ['Bed information', 500], ['Furnace knowledge', 700],
+  ['Night tradeoff', 300], ['Night opportunity', 400],
+  ['Vitals', 300], ['Tool knowledge', 300], ['Status knowledge', 300],
+  ['Last death', 300], ['Respawn supply chest', 200],
+];
 function plannerBriefExcerpt(text, maxChars = 7000) {
-  const lines = String(text || '').split('\n').filter(l => BRIEF_LINE_KEYS.some(k => l.includes(k)));
-  let out = '';
-  for (const l of lines) { if (out.length + l.length > maxChars) break; out += l + '\n'; }
+  const lines = String(text || '').split('\n');
+  const parts = [];
+  for (const [key, cap] of BRIEF_CATEGORIES) {
+    const line = lines.find(l => l.startsWith('- ' + key));
+    if (!line) continue;
+    // Decision line repeats the material summary after the food facts;
+    // the Material category carries it, so cut the duplicate tail.
+    let s = key === 'Decision information' ? line.split(', material stock facts')[0] : line;
+    if (s.length > cap) s = s.slice(0, cap) + '…';
+    parts.push(s);
+  }
+  let out = parts.join('\n');
+  if (out.length > maxChars) out = out.slice(0, maxChars);
   return out.trim();
 }
 function readPlannerBrief() {
