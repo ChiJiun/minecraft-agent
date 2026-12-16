@@ -1,0 +1,28 @@
+// WITHDRAW_MAKE_ROOM_V1 + CHEST_LID_CLEAR_V1 regression (2026-12-16 stuck: food0 next to chest with cooked food)
+const fs = require('fs'); const path = require('path'); const assert = require('assert')
+const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
+assert(src.includes('WITHDRAW_MAKE_ROOM_V1') && src.includes('CHEST_LID_CLEAR_V1'))
+const a = src.indexOf('function chestLidClearDecision')
+const b = src.indexOf('async function chestDepositWithdraw', a)
+assert(a > 0 && b > a)
+eval(src.slice(a, b))
+// lid: dirt above chest is diggable, functional/fluid/falling defer
+assert.strictEqual(chestLidClearDecision({ aboveName: 'dirt', adjNames: [] }).action, 'clear')
+assert.strictEqual(chestLidClearDecision({ aboveName: 'air' }).action, 'open')
+assert.strictEqual(chestLidClearDecision({ aboveName: 'crafting_table' }).action, 'defer')
+assert.strictEqual(chestLidClearDecision({ aboveName: 'dirt', adjNames: ['water'] }).action, 'defer')
+assert.strictEqual(chestLidClearDecision({ aboveName: 'dirt', aboveAboveName: 'sand', adjNames: [] }).action, 'defer')
+// make room: bulk stack deposited, never the wanted food/tools
+const room = withdrawMakeRoomDecision({ cobblestone: 35, dirt: 13, stone_pickaxe: 1, cooked_beef: 0 }, 'cooked_beef')
+assert(room && room.name === 'cobblestone' && room.count === 35)
+assert.strictEqual(withdrawMakeRoomDecision({ stone_pickaxe: 1, shield: 1 }, 'cooked_beef'), null)
+assert.strictEqual(withdrawMakeRoomDecision({ cobblestone: 10 }, 'cobblestone'), null)
+// withdraw failure retries and incomplete cooked restock is not success
+assert(src.includes('[withdraw make room] WITHDRAW_MAKE_ROOM_V1'))
+assert(src.includes('incomplete: cooked food still in chest'))
+console.log('test-withdraw-make-room PASS')
+// DIG_PREPHASE_DEADLOCK_V1: reclaim inside maybeCraft must not await digBlock on own chain
+assert(src.includes('DIG_PREPHASE_DEADLOCK_V1'))
+assert(!src.includes("await reclaimTempTable('craft pickaxe first done')"))
+assert(src.includes('__digPrePhaseActive'))
+console.log('dig-prephase-deadlock assertions PASS')

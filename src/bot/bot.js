@@ -5422,7 +5422,11 @@ async function maybeCraftPickaxeBeforeDig (block, opts = {}) {
       await equipBest([dec.want])
       log('[craft pickaxe first] crafted and equipped', dec.want, 'held=', bot.heldItem?.name, 'backpack', invStr())
       delete globalThis.__pickCraftFail
-      if (placedTempTable) { globalThis.__pickCraftActive = false; try { await reclaimTempTable('craft pickaxe first done') } catch {}; globalThis.__pickCraftActive = true } // TABLE_CARRY_V1
+      // DIG_PREPHASE_DEADLOCK_V1 (2026-12-16 stuck): reclaimTempTable->digBlock queues on digChain,
+      // whose current entry is this very maybeCraft pre-phase awaiting reclaim = self-wait deadlock
+      // (live: crafted pickaxe 05:03:03Z then frozen at -38.8,74,871.5 food0). Leave the cheap
+      // temp table recorded in memory; periodic reclaim picks it up when passing, never inline here.
+      if (placedTempTable) log('[craft pickaxe first] DIG_PREPHASE_DEADLOCK_V1 temp table reclaim deferred (avoid digChain self-wait)')
       return true
     } catch (e) {
       globalThis.__pickCraftFail = { at: Date.now(), sig }
@@ -5452,10 +5456,11 @@ function digBlock (block, toolNames = [], opts = {}) {
   // 同key去重回傳activeDigPromise等自己=死鎖11分鐘整天乾等,夜間苦力怕炸死;重入檢查必須在去重之前
   if (digInnerActive) { log('[digging reentry rejected]', key, 'in progress=', activeDigKey, 'avoid digChain self-wait deadlock'); return Promise.resolve(false) }
   if (globalThis.__pickCraftActive) { log('[digging deferred] pickaxe crafting in progress, nested dig rejected to avoid digChain deadlock', key); return Promise.resolve(false) }
+  if (globalThis.__digPrePhaseActive) { log('[digging deferred] DIG_PREPHASE_DEADLOCK_V1 nested dig during dig pre-phase rejected to avoid digChain self-wait', key); return Promise.resolve(false) }
   if (activeDigKey === key && activeDigPromise) { log('[digging dedup] Same target already being dug; do not issue duplicate order', key); return activeDigPromise }
   const run = async () => { digInnerActive = true; try { return await digBlockInner(block, toolNames, opts) } finally { digInnerActive = false } }
   const prevChain = digChain
-  const p = (async () => { await maybeCraftPickaxeBeforeDig(block, opts); return prevChain.then(run, run) })() // CRAFT_PICKAXE_FIRST_V1
+  const p = (async () => { globalThis.__digPrePhaseActive = true; try { await maybeCraftPickaxeBeforeDig(block, opts) } finally { globalThis.__digPrePhaseActive = false } return prevChain.then(run, run) })() // CRAFT_PICKAXE_FIRST_V1 DIG_PREPHASE_DEADLOCK_V1
   digChain = p.catch(() => {})
   activeDigKey = key; activeDigPromise = p
   p.finally(() => { if (activeDigPromise === p) { activeDigKey = null; activeDigPromise = null } }).catch(() => {})
