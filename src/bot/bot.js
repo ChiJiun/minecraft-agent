@@ -55,7 +55,7 @@ const sleep = async ms => {
   while (true) {
     if (globalThis.__deathAt && currentSkill && globalThis.__deathAt > currentSkillAt && Date.now() - globalThis.__deathAt < 120000) { globalThis.__policyCancel = true; throw new Error('DEATH_INTERRUPT') } // 審計0225死亡#15:死亡後舊mineCoal繼續跑67s空背包探索挖煤,舊任務必須中止
     if ((currentSkill || globalThis.__execOwner) && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && globalThis.__execOwner !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃; DEATH110:escapeEnclosed經runSurvival執行currentSkill為空,舊守衛不中斷其sleep,水下續挖耗氧溺死
-    if (currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
+    if ((currentSkill || globalThis.__execOwner) && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__execOwner !== 'escapeWater' && globalThis.__execOwner !== 'fleeOrFight' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
     try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__migrationBusy && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
     try { if (currentSkill && Date.now() - (globalThis.__restockDeferCheckAt || 0) > 2000) { globalThis.__restockDeferCheckAt = Date.now(); globalThis.__restockDeferHit = typeof restockDeferNow === 'function' && restockDeferNow(currentSkill) } if (currentSkill && globalThis.__restockDeferHit) { globalThis.__restockDeferHit = false; globalThis.__policyCancel = true; throw new Error('FOOD_RESTOCK_INTERRUPT') } } catch (e) { if (e.message === 'FOOD_RESTOCK_INTERRUPT') throw e } // FOOD_RESTOCK_DEFER_V2:已在跑的craftChain/挖礦跨入飢餓且箱中有熟食時中斷,回主迴圈先取食進食
@@ -2673,12 +2673,13 @@ function homeFoodReturnDecision (i = {}) {
   const sealed = Math.max(0, Math.min(1, i.sealed ?? 0))
   const armor = Math.max(0, Math.min(20, i.armorPoints ?? 0))
   const vulnerability = (1 - armor / 24) * (1 + Math.max(0, 14 - (i.hp ?? 20)) / 14)
-  const exposure = nightSpawn * Math.min(1, Math.max(0, dist) / 160) * 0.55 * vulnerability
+  const hostilePressure = (hostile => hostile >= 999 ? 0 : Math.exp(-Math.max(0, hostile) / 9) * (1 + 0.35 * Math.max(0, (i.hostileCount || 1) - 1)) * (1 + Math.max(0, Math.min(1.5, (i.closingSpeed || 0) / 3))) * (i.canSprint === false ? 1.45 : 1) * (i.weapon ? 0.72 : 1.25) * (i.shield ? 0.8 : 1))(i.hostileDist ?? 999) // DEATH124: food3 cannot sprint (mechanic: sprint needs hunger>6), no weapon, zombie closing 15.5->3.7 yet chest trek priced as safe
+  const exposure = nightSpawn * Math.min(1, Math.max(0, dist) / 160) * 0.55 * vulnerability + hostilePressure * Math.min(1, Math.max(0, dist) / 80) * 0.5
   const sealedValue = sealed * nightSpawn * 0.45
   const returnScore = (need * (0.35 + 0.65 * travel) * foodValue * Math.exp(-carry / 5) + (carry === 0 ? 0.18 * need : 0)) * Math.exp(-nightSpawn * Math.max(0, dist) / 220 * vulnerability * (1 - 0.6 * need)) // FOOD_INFO_V1 + AUDIT1825
   const hostile = i.hostileDist ?? 999
-  const stayScore = 0.32 * (i.mustShelter ? 1 : 0.25) + (hostile < 24 ? 0.35 * (1 - hostile / 24) : 0) + ((i.hp ?? 20) <= 6 ? 0.15 : 0) + (exposure + sealedValue) * (1 - 0.75 * need)
-  return { action: returnScore > stayScore ? 'return' : 'defer', returnScore: +returnScore.toFixed(3), stayScore: +stayScore.toFixed(3), urgency, exposure: +exposure.toFixed(3), sealedValue: +sealedValue.toFixed(3) }
+  const stayScore = 0.32 * (i.mustShelter ? 1 : 0.25) + (hostile < 24 ? 0.35 * (1 - hostile / 24) : 0) + hostilePressure * 0.55 * (1 - 0.55 * need) + ((i.hp ?? 20) <= 6 ? 0.15 : 0) + (exposure + sealedValue) * (1 - 0.75 * need) // DEATH124 hostile pressure decays only partly with hunger: starving still treks when clear, not into a closing pack
+  return { action: returnScore > stayScore ? 'return' : 'defer', returnScore: +returnScore.toFixed(3), stayScore: +stayScore.toFixed(3), urgency, exposure: +exposure.toFixed(3), sealedValue: +sealedValue.toFixed(3), hostilePressure: +hostilePressure.toFixed(3) }
 }
 function knownCookedChestNow () {
   try {
@@ -2687,14 +2688,14 @@ function knownCookedChestNow () {
     try { const _nr = nightRisk(); mustShelter = !!_nr.mustShelter; nightSpawn = _nr.surfaceSpawn ? 1 : Math.max(0, Math.min(1, 1 - (_nr.secondsToSpawn ?? 999) / 300)) } catch {}
     try { sealed = isEnclosedNow() ? 1 : 0 } catch {}
     try { armorPoints = liveStatusDecision().armorPoints || 0 } catch {} // AUDIT1825_SEALED_NIGHT_FOOD_TREK_V1 facts for pricing
-    let hostileDist = 999; try { const h = nearestHostile(32); if (h) hostileDist = bot.entity.position.distanceTo(h.position) } catch {}
+    let hostileDist = 999; let hostileCount = 0; let closingSpeed = 0; try { const hs = hostilesWithin(32); hostileCount = hs.length; const h = hs[0]; if (h) { hostileDist = h.d; const v = h.e.velocity || {}; closingSpeed = h.d > 0.5 ? -(((v.x || 0) * (h.e.position.x - bot.entity.position.x) + (v.z || 0) * (h.e.position.z - bot.entity.position.z)) / h.d) * 20 : 0 } } catch {} // DEATH124
     let best = null
     for (const c of chestEntriesMerged()) {
       if (!c.contents) continue
       const cooked = COOKED_FOODS.reduce((a, n) => a + (c.contents[n] || 0), 0)
       if (cooked <= 0) continue
       const dist = bot.entity.position.distanceTo(new Vec3(c.x, c.y, c.z))
-      const dec = homeFoodReturnDecision({ urgency: r.satietyUrgency, carryCooked: r.carryCooked, chestCooked: cooked, chestDist: dist, mustShelter, hp: bot.health, hostileDist, nightSpawn, sealed, armorPoints }) // AUDIT1825
+      const dec = homeFoodReturnDecision({ urgency: r.satietyUrgency, carryCooked: r.carryCooked, chestCooked: cooked, chestDist: dist, mustShelter, hp: bot.health, hostileDist, hostileCount, closingSpeed: +closingSpeed.toFixed(2), canSprint: bot.food > 6, weapon: inv().some(x => /_(sword|axe)$/.test(x.name)), shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', nightSpawn, sealed, armorPoints }) // AUDIT1825 + DEATH124
       const cand = { x: c.x, y: c.y, z: c.z, cooked, dist: Math.round(dist), ...dec }
       if (!best || cand.returnScore > best.returnScore || (cand.returnScore === best.returnScore && cand.dist < best.dist)) best = cand
     }
@@ -3818,8 +3819,8 @@ async function runSkillInner (name, fn, verify) {
   const _interrupted = /INTERRUPT/.test(lastFailureReason || '') || gen !== taskGeneration
   // TASK_COMMIT_V1:子步驟(如hunt無動物)設的policyCancel旗標殘留到collectFood長跑結束,舊版整段誤標政策取消不計失敗直接換目標;
   // 只有短任務或真刷怪風險延後才算政策取消,長跑未完成=未達增量,保留承諾恢復
-  const _fleeNoAction = name === 'fleeOrFight' && !verified && _elapsedMs < 1500 && (!nearestHostile(24) || sheltered) // AUDIT0255:無敵對/已封閉的flee回false不是失敗
-  if (_fleeNoAction) lastFailureReason = 'fleeOrFight no hostile within 24 or already sheltered, no action needed AUDIT0255'
+  const _fleeNoAction = name === 'fleeOrFight' && !verified && _elapsedMs < 1500 && moved < 0.5 // AUDIT0255+AUDIT1925:無敵對/已封閉/watch冷卻的flee瞬間回false是決策延後不是失敗;死亡124/125 watch冷卻0s假失敗計熔斷,佇列改派explore走入殭屍,反射層仍會在受傷/敵近重觸發
+  if (_fleeNoAction) lastFailureReason = 'fleeOrFight watch/no-action decision deferred to reflex layer AUDIT1925'
   const policyCancelled = _fleeNoAction || (!verified && !!globalThis.__policyCancel && (_elapsedMs < 30000 || nightRisk().mustShelter || _interrupted))
   if (!verified && !lastFailureReason) lastFailureReason = 'below completion increment (' + _delta.text + ',time taken' + Math.round(_elapsedMs / 1000) + 's)'
   log('[subgoal progress]', name, verified ? 'complete' : policyCancelled ? 'Policy deferral' : 'Unfinished', 'increment:', _delta.text, 'Time taken=' + Math.round(_elapsedMs / 1000) + 's', verified ? '' : 'Reason:' + lastFailureReason)
@@ -4031,6 +4032,54 @@ function requestReflex (reason, ev) {
   })()
 }
 for (const t of ['damage', 'low_hp', 'hostile_near']) eventBus.on(t, ev => { if (started && bot.health > 0) requestReflex(t, ev) })
+// DEATH124_125_NONCOMBAT_INTERRUPT_V1: hostile_near only fired on
+// entitySpawn and damage only after a hit, so collectFood trekked into a
+// closing zombie (15.5->3.7, reflex at task boundary) and gatherWood kept
+// chopping while a zombie closed 11.2->1.6 and hp fell 20->3.8. Periodic
+// pressure pricing (distance/closing/count/damage/vulnerability, enclosed
+// discount) interrupts any non-combat skill before contact; reflex and
+// shelter work are exempt. Score is safety-reflex information, not a
+// strategy quota.
+function nonCombatInterruptDecision (i = {}) {
+  const exempt = ['fleeOrFight', 'escapeWater', 'eat', 'nightShelter', 'sealShelter', 'sleep', 'unstuck', 'digIn']
+  if (!i.skill || exempt.includes(i.skill)) return { interrupt: false, pressure: 0, reason: 'exempt-or-idle' }
+  const dist = i.hostileDist ?? 999
+  if (!i.hostileName || dist >= 999) return { interrupt: false, pressure: 0, reason: 'no-hostile' }
+  const ranged = ['skeleton', 'stray', 'pillager', 'witch', 'drowned'].includes(i.hostileName)
+  const effDist = Math.max(0, dist - (ranged ? 10 : 0))
+  const proximity = Math.exp(-effDist / 7)
+  const closing = 1 + Math.max(0, Math.min(1.6, (i.closingSpeed || 0) / 2.5))
+  const count = 1 + 0.3 * Math.max(0, (i.hostileCount || 1) - 1)
+  const damage = i.recentDamageMs != null && i.recentDamageMs < 6000 ? 0.55 * Math.exp(-i.recentDamageMs / 4000) : 0
+  const vulnerability = (i.weapon ? 0.78 : 1.3) * (i.shield ? 0.82 : 1) * (i.canSprint === false ? 1.3 : 1) * (1 + Math.max(0, 14 - (i.hp ?? 20)) / 28) * (1 - Math.min(0.45, (i.armorPoints || 0) / 40))
+  const enclosedDiscount = i.enclosed && i.los === false && !damage ? 0.18 : 1
+  const pressure = proximity * closing * count * vulnerability * enclosedDiscount + damage
+  return { interrupt: pressure > 0.62, pressure: +pressure.toFixed(3), proximity: +proximity.toFixed(3), closing: +closing.toFixed(2), damage: +damage.toFixed(3), vulnerability: +vulnerability.toFixed(2), reason: pressure > 0.62 ? 'closing-hostile-pressure' : 'pressure-below-reflex' }
+}
+const _hostilePrevDist = new Map()
+setInterval(() => {
+  try {
+    if (!started || !bot.entity || bot.health <= 0 || globalThis.__inCombatReflex || globalThis.__inWaterReflex || globalThis.__migrationBusy) return
+    const skill = currentSkill || globalThis.__execOwner || ''
+    if (!skill) return
+    const hs = hostilesWithin(24); const h = hs[0]; if (!h) return
+    const now = Date.now(); const prev = _hostilePrevDist.get(h.e.id)
+    let closingSpeed = 0
+    const v = h.e.velocity || {}
+    if (h.d > 0.5) closingSpeed = -(((v.x || 0) * (h.e.position.x - bot.entity.position.x) + (v.z || 0) * (h.e.position.z - bot.entity.position.z)) / h.d) * 20
+    if (prev && now > prev.at) closingSpeed = Math.max(closingSpeed, (prev.d - h.d) / ((now - prev.at) / 1000))
+    _hostilePrevDist.set(h.e.id, { d: h.d, at: now })
+    if (_hostilePrevDist.size > 64) _hostilePrevDist.clear()
+    let los = true; try { los = bot.canSeeEntity(h.e) } catch {}
+    let armorPoints = 0; try { armorPoints = liveStatusDecision().armorPoints || 0 } catch {}
+    const dec = nonCombatInterruptDecision({ skill, hostileName: h.name, hostileDist: h.d, hostileCount: hs.length, closingSpeed, recentDamageMs: globalThis.__lastDamageAt ? now - globalThis.__lastDamageAt : null, hp: bot.health, canSprint: bot.food > 6, weapon: inv().some(x => /_(sword|axe)$/.test(x.name)), shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', armorPoints, enclosed: isEnclosedNow(), los })
+    if (!dec.interrupt) return
+    if (now - (globalThis.__nonCombatInterruptLogAt || 0) > 5000) { globalThis.__nonCombatInterruptLogAt = now; log('[combat interrupt] DEATH124_125_NONCOMBAT_INTERRUPT_V1', skill, 'hostile', h.name, h.d.toFixed(1), 'closing', closingSpeed.toFixed(1), 'pressure', dec.pressure, 'hp', bot.health.toFixed(1), 'food', bot.food) }
+    globalThis.__combatReflex = true; globalThis.__policyCancel = true
+    try { bot.pathfinder.setGoal(null) } catch {}; try { bot.stopDigging() } catch {}; try { bot.clearControlStates() } catch {}
+    requestReflex('hostile_closing')
+  } catch {}
+}, 500).unref?.()
 for (const t of ['task_complete', 'task_failed', 'plan_done', 'dawn', 'nightfall', 'death', 'plan_arrived']) {
   eventBus.on(t, () => { try { refreshQueue('Event:' + t) } catch {} // 佇列即時重排,不等1.5s預排定時器
     if (!snapshotTimer) snapshotTimer = setTimeout(() => { snapshotTimer = null; try { writeStateSnapshot() } catch {} }, 250) }) // 事件後250ms快照(原3s輪詢)
@@ -5634,11 +5683,12 @@ async function sealShelter () {
   const p = bot.entity.position.floored()
   if (Math.abs(bot.entity.position.x - (p.x + 0.5)) > 0.22 || Math.abs(bot.entity.position.z - (p.z + 0.5)) > 0.22) { try { await gotoNear(new Vec3(p.x + 0.5, p.y, p.z + 0.5), 0.3, 3000) } catch {} } // 審計0025待部署:sealShelter 貼邊放牆被拒同 shelterForNight
   const mats = ['dirt', 'cobblestone', 'cobbled_deepslate', ...PLANKS]
+  const wallMats = [...mats, 'gravel', 'sand', 'red_sand'] // AUDIT1925:重力方塊放牆格有地面/下層支撐可用(屋頂仍只用非重力mats);夜間只有gravelx10時舊版判無封牆料原地暴露循環
   let placed = 0
   for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) for (let level = 0; level < 2; level++) {
     const target = p.offset(dx, level, dz); const at = bot.blockAt(target)
     if (at && at.boundingBox === 'block') continue
-    const name = mats.find(n => has(n)); if (!name) break
+    const name = wallMats.find(n => has(n)); if (!name) break
     if (await placeAt(target, name)) placed++
   }
   const roof = bot.blockAt(p.offset(0, 2, 0))
@@ -5978,7 +6028,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
   __gotoActive = { seq: __myGoto, label }
   try {
     bot.pathfinder.tickTimeout = label === 'flee' ? 12 : 5 // NO_BLOCK_V2 A* sync budget cut // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
-    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== 'flee' && waterEmergency()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('WATER_REFLEX_INTERRUPT')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
+    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== 'flee' && waterEmergency()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('WATER_REFLEX_INTERRUPT')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy || globalThis.__combatReflex)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
     // 移動中預先選工具：到達即可直接動作，不停下來換手
@@ -9791,11 +9841,12 @@ async function centerOnBlock () {
 }
 async function pillarStep () {
   // 單步柱高：置中 -> 看腳下 -> 跳到最高點附近放 -> 驗證落點升高
-  const blockName = ['dirt','cobblestone','cobbled_deepslate','gravel',...PLANKS,...LOGS,'stone','andesite','diorite','granite','sandstone','netherrack'].find(n => has(n)) // audit2125死亡82:身上只有原木墊高材料不含log被拒
+  const blockName = ['dirt','cobblestone','cobbled_deepslate','gravel',...PLANKS,...LOGS,'stone','andesite','diorite','granite','sandstone','netherrack'].find(n => item(n)) // audit2125死亡82:身上只有原木墊高材料不含log被拒; AUDIT1925 has()含副手但equipBest只找主背包,圓石在副手時跳放手持石鎬被伺服器拒(死亡124)
   if (!blockName) return false
   memory.metrics.pillarAttempts = (memory.metrics.pillarAttempts || 0) + 1
   await centerOnBlock()
   await equipBest([blockName])
+  if (bot.heldItem?.name !== blockName) { log('[pillar up] AUDIT1925 scaffold not held after equip', blockName, 'held', bot.heldItem?.name, 'abort before jump-place'); return false }
   const startY = bot.entity.position.y
   const feet = bot.entity.position.floored()
   const ref = bot.blockAt(feet.offset(0, -1, 0))
@@ -10971,6 +11022,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
     let guard = 0
     while (guard++ < 6) {
       throwIfWaterEmergency('explore-segment') // WATER_PREEMPT_V1
+      if (nearestHostile(8) || Date.now() - (globalThis.__lastDamageAt || 0) < 5000) { log('[explore segments] AUDIT1925 hostile close/recent damage, yield to combat reflex instead of trying next waypoint'); break } // 死亡125:殭屍貼身咬hp17.5->7.8仍逐一試goto被dig-path拒絕
       const dx = fx - bot.entity.position.x; const dz = fz - bot.entity.position.z; const rem = Math.hypot(dx, dz)
       if (rem <= 4) break
       const seg = Math.min(16, rem); const wx = Math.floor(bot.entity.position.x + dx / rem * seg); const wz = Math.floor(bot.entity.position.z + dz / rem * seg)
@@ -10999,7 +11051,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
   if (nearestHostile(8)) log('[explore] NO_THRESHOLD hostile near, combat reflex handles it')
   let moved = bot.entity.position.distanceTo(startPos)
   const needMoved0 = Math.max(4, dist * 0.55)
-  if (moved < needMoved0 && towardBedAng === null && bot.health >= 8 && outdoorWorkOk()) { // 審計0925:朝床移動不足不換120度遠離床
+  if (moved < needMoved0 && towardBedAng === null && bot.health >= 8 && outdoorWorkOk() && !nearestHostile(16) && Date.now() - (globalThis.__lastDamageAt || 0) >= 5000) { // 審計0925:朝床移動不足不換120度遠離床; AUDIT1925敵近/剛受傷不換方向續走,交反射
     // 第一方向無路徑/逾時:換120度再試一次,不直接判失敗進熔斷
     const ang2 = ang + Math.PI * 2 / 3
     const x2 = Math.floor(bot.entity.position.x + Math.cos(ang2) * dist)
@@ -12893,7 +12945,7 @@ async function digInNow (reason = '') {
     const SOFT = ['grass_block','dirt','coarse_dirt','rooted_dirt','sand','red_sand','gravel','clay','snow_block','moss_block','mud','podzol','mycelium']
     const bp = bot.entity.position.floored()
     const cands = []
-    const _softCells = []; for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) _softCells.push([dx, dz])
+    const _softCells = []; for (let dx = -12; dx <= 12; dx++) for (let dz = -12; dz <= 12; dz++) _softCells.push([dx, dz]) // AUDIT1925 水邊6格內軟土柱=0時擴大搜尋,原地重試封洞整夜暴露
     await chunkedScan(_softCells, ([dx, dz]) => { // NO_BLOCK_V1 chunked (was 13x13x6 sync + fluid checks)
       if (!dx && !dz) return
       for (let dy = 2; dy >= -3; dy--) {
@@ -12927,8 +12979,14 @@ async function digInNow (reason = '') {
         if (await emergencyHole()) return true
       }
     }
+    if (!cands.some(c => c.d <= 3) && cands.length && !nearestHostile(12) && bot.health > 0) { // AUDIT1925:近柱皆無且敵不貼身,短距遷移到可挖軟土柱再封,不在水邊空洞格無限重試
+      const c = cands[0]; log('[dig-in seal] AUDIT1925 relocate to soft dirt column', c.x, c.y, c.z, 'distance', c.d.toFixed(1), posStr())
+      globalThis.__digInRelocate = true
+      try { await gotoNear(new Vec3(c.x + 0.5, c.y, c.z + 0.5), 0.5, 12000) } catch {} finally { globalThis.__digInRelocate = false }
+      if (bot.health > 0 && bot.entity.position.distanceTo(new Vec3(c.x + 0.5, c.y, c.z + 0.5)) < 1.8) { if (await emergencyHole()) return true; if (await sealShelter()) return true; if (isEnclosedNow()) { sheltered = true; return true } }
+    }
     // 有方塊就原地封牆封頂
-    if (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS]) > 0 && await sealShelter()) return true
+    if (countAny(['dirt','cobblestone','cobbled_deepslate',...PLANKS,'gravel','sand','red_sand']) > 0 && await sealShelter()) return true // AUDIT1925 gravel牆料也試封
     log('[dig-in seal] Failed, still exposed', posStr(), 'Candidate soft-dirt pillar', cands.length, 'Hostile', nearestHostile(16)?.name || 'none')
     return isEnclosedNow()
   } catch (e) { log('[dig-in seal failed]', reason, e.message); return false } finally { digInBusy = false; globalThis.__digInBusy = false }
