@@ -71,6 +71,16 @@ Knowledge base / docs / skill:
 - Skill principle: no new invented numeric strategy rules; only A
   (labelled mechanism) and C (labelled safety/engineering).
 
+Second batch (bot.js slice audit): subgoal-spec count quotas removed
+(object/tool only, amount judged); chest-retrieval `want()` top-up caps
+(cooked 8/coal 8/torch 16/iron 6/stick 8) converted to marginal decay
+scales with diminishing useful value; junk keep levels scaled by
+free-slot pressure and food marginal value; env outdoor penalty step
+cliffs and done=-20 steps converted to continuous decay / zero gap
+value; night capability fake tier (fieldReady constant) replaced by a
+continuous capabilityScore, tier is display label only, missing list is
+facts with values.
+
 Previously fixed, verified not regressed: FOOD_INFO_V1 (food 4+8 / 8+16),
 MATERIAL_INFO_V1 (wood/stone/coal/iron/torch/block/stick targets),
 NIGHT_OPPORTUNITY_INFO_V1 (iron>=6 night return).
@@ -96,7 +106,8 @@ NIGHT_OPPORTUNITY_INFO_V1 (iron>=6 night return).
 
 ## Still to fix (next batches, in priority order)
 
-1. Reflex/mode trigger distances that ignore line-of-sight, weapon,
+1. Main-line binary ladder (planQueue/mainLoop if-else stages, ironGearDone 01) -> single argmax table with per-item gap value and switching cost; stage as display label only. Absolute score cutpoints -> same-table relative comparison. Fixed session lengths (collectFood deadline, explore distance caps, COMMIT_MIN per task) -> marginal-return session pricing.
+2. Reflex/mode trigger distances that ignore line-of-sight, weapon,
    armor and terrain (survival modes, offhand hysteresis) → continuous
    threat score (distance x approach x damage x own defence).
 2. KB/docs worked examples that read as general rules (fixed keep

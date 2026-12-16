@@ -51,4 +51,8 @@ assert.deepStrictEqual(tasks.map(t => [t.id, t.n]), [
 assert(overlay.includes('continuous scores'), 'offhand continuous scoring');
 assert(!overlay.includes('bot.health <= 12'), 'no offhand hp threshold');
 
+assert(!/collectFood: \{ object: 'cooked_food', count:/.test(bot), 'no subgoal cooked count quota');
+assert(!bot.includes('8 - countAny(COOKED_FOODS)'), 'no chest want top-up quota');
+assert(!bot.includes('fieldReady = true'), 'no fake night tier');
+assert(bot.includes('capabilityScore'), 'night capability continuous score');
 console.log('test-no-hardcoded-numbers PASS');
