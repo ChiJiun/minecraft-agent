@@ -6,13 +6,14 @@
         const tod = s.timeOfDay
         const hh = tod == null ? '?' : String(Math.floor(((tod / 1000) + 6) % 24)).padStart(2, '0')
         const mm = tod == null ? '?' : String(Math.floor((tod % 1000) / 1000 * 60)).padStart(2, '0')
+        const L = window.__duetHudLabel || (k => k)
         document.getElementById('info-panel').textContent =
-          '📍 Position ' + p.x + ', ' + p.y + ', ' + p.z + '\n' +
-          '🕐 Game time ' + hh + ':' + mm + ' (tick ' + tod + ')\n' +
-          '🌿 Biome ' + (s.biome || 'unknown') + '\n' +
-          '🎯 Goal ' + (window.__duetEn ? window.__duetEn(s.goal || 'Exploring') : (s.goal || 'Exploring')) + '\n' +
+          '📍 ' + L('position') + ' ' + p.x + ', ' + p.y + ', ' + p.z + '\n' +
+          '🕐 ' + L('gameTime') + ' ' + hh + ':' + mm + ' (' + L('tick') + ' ' + tod + ')\n' +
+          '🌿 ' + L('biome') + ' ' + (s.biome || L('unknown')) + '\n' +
+          '🎯 ' + L('goal') + ' ' + (window.__duetHudText ? window.__duetHudText(s.goal || 'Exploring') : (s.goal || 'Exploring')) + '\n' +
           '❤️ ' + Math.round(s.health ?? 20) + '　🍖 ' + Math.round(s.food ?? 20) + '　⭐ Lv ' + (s.xpLevel || 0) + '\n' +
-          '👥 Viewers ' + (s.viewers ?? '?') + '/' + (s.maxViewers ?? '?') + '  Read-only view'
+          '👥 ' + L('viewers') + ' ' + (s.viewers ?? '?') + '/' + (s.maxViewers ?? '?') + '  ' + L('readOnly')
       }
       document.addEventListener('keydown', e => {
         if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return
@@ -29,7 +30,7 @@
           document.querySelectorAll('#hotbar .slot').forEach((el, i) => el.classList.toggle('viewing', i === viewingSlot))
           const it = lastStatus && lastStatus.hotbar ? lastStatus.hotbar[viewingSlot] : null
           const tip = document.getElementById('inv-tip')
-          tip.textContent = it ? (it.displayName || it.name) + ' x' + it.count : 'Empty slot'
+          tip.textContent = it ? (window.__duetItemName ? window.__duetItemName(it.name, it.displayName) : (it.displayName || it.name)) + ' x' + it.count : (window.__duetHudLabel ? window.__duetHudLabel('emptySlot') : 'Empty slot')
           tip.style.display = 'block'; tip.style.left = '50%'; tip.style.top = '78%'
           setTimeout(() => { if (!invOpen) tip.style.display = 'none' }, 1600)
         }
@@ -40,5 +41,6 @@
         if (infoOpen) renderInfo(s)
         if (viewingSlot != null) document.querySelectorAll('#hotbar .slot').forEach((el, i) => el.classList.toggle('viewing', i === viewingSlot))
       }
+      window.addEventListener('duet-hud-lang', () => { if (infoOpen) renderInfo(lastStatus) })
       fetch('/status.json').then(r => r.json()).then(renderStatus).catch(() => {})
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=20261215c', { updateViaCache: 'none' }) // 版本 query 繞過 CDN 對舊 sw.js 的 immutable 快取;改 sw.js 時 bump.catch(() => {})

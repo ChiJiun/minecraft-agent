@@ -1,16 +1,19 @@
 <script>
-// 觀眾人數晶片（成就數在資訊格，不重複）+ token 狀態橫幅
+// 觀眾人數晶片（成就數在成就按鈕，不重複）+ token 狀態橫幅
 // token: status.json token{mode,freeWeeklyPct,resets}（token-guard 同步，front.js 合併）
 // normal 不顯示（含80-89%，無省電層）；critical90 醒目警告；exhausted 免費額度用完
 (function(){const c=document.createElement('div');c.id='stat-chip';c.textContent='👥 …';document.body.appendChild(c);
 const tb=document.createElement('div');tb.id='token-banner';tb.style.display='none';document.body.appendChild(tb);
-function renderToken(t){if(!t||t.mode==='normal'||!t.mode){tb.style.display='none';return}
- if(t.noticeLevel==='exhausted'||(t.additionalUsedPct>0)||t.freeWeeklyPct>=100){tb.className='critical exhausted';tb.textContent='🚨 Free quota exhausted: Muse planning paused, reflex skills only'+(t.resets?' | Quota resets: '+t.resets:'')}
- else{tb.className='critical';tb.textContent='⚠️ Free quota '+(t.freeWeeklyPct??90)+'% used: protection on, Muse planning paused, reflex skills only'+(t.resets?' | Quota resets: '+t.resets:'')}
+let lastToken=null;
+function renderToken(t){lastToken=t;if(!t||t.mode==='normal'||!t.mode){tb.style.display='none';return}
+ const L=window.__duetHudLabel||(k=>k);
+ if(t.noticeLevel==='exhausted'||(t.additionalUsedPct>0)||t.freeWeeklyPct>=100){tb.className='critical exhausted';tb.textContent=L('quotaExhausted')+(t.resets?' | '+L('quotaResets')+': '+t.resets:'')}
+ else{tb.className='critical';tb.textContent=L('quotaUsed',{pct:(t.freeWeeklyPct??90)})+(t.resets?' | '+L('quotaResets')+': '+t.resets:'')}
  tb.style.display='block'}
+window.addEventListener('duet-hud-lang',()=>renderToken(lastToken));
 let busy=false;
 async function upd(){if(busy)return;busy=true;try{const s=await(await fetch('/status.json',{cache:'no-store'})).json();
- c.textContent='👥 '+(s.viewers??'?')+'/'+(s.maxViewers??'?');renderToken(s.token)}catch(e){}finally{busy=false}} // 成就數只留在資訊格，避免重複顯示
+ c.textContent='👥 '+(s.viewers??'?')+'/'+(s.maxViewers??'?');renderToken(s.token)}catch(e){}finally{busy=false}} // 成就數只留在成就按鈕，避免重複顯示
 upd();setInterval(upd,5000)})();
 </script>
     <video id="real-video" autoplay muted playsinline style="position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;background:#000;display:none"></video>

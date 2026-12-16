@@ -1,6 +1,6 @@
 <script>
 (function(){
-  const btn=document.createElement('button');btn.id='ui-toggle-btn';btn.textContent='👁';btn.title='Show/hide buttons (H)';
+  const btn=document.createElement('button');btn.id='ui-toggle-btn';btn.textContent='👁';btn.title=window.__duetHudLabel?window.__duetHudLabel('showHide'):'Show/hide buttons (H)';window.addEventListener('duet-hud-lang',()=>{btn.title=window.__duetHudLabel('showHide')});
   document.body.appendChild(btn);
   function set(hidden){document.body.classList.toggle('ui-hidden',hidden);btn.textContent=hidden?'🙈':'👁';try{localStorage.setItem('duet_ui_hidden',hidden?'1':'0')}catch(e){}}
   btn.addEventListener('click',()=>set(!document.body.classList.contains('ui-hidden')));

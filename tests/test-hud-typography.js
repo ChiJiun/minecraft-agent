@@ -16,5 +16,18 @@ assert(css.includes('HUD_I18N_V1')&&css.includes('#lang-btn'),'i18n marker/butto
 assert(hud.includes('HUD_I18N_V1')&&hud.includes("localStorage.getItem('muse-hud-lang')")&&hud.includes("localStorage.setItem('muse-hud-lang'"),'language remembered')
 assert(hud.includes("zh: { main:'總目標'")&&hud.includes("stage:'階段'")&&hud.includes("current:'目前'")&&hud.includes("pending:'待處理'")&&hud.includes("step:'步驟'"),'zh labels')
 assert(hud.includes('__duetHudText')&&hud.includes('__duetZh'),'task translation')
+// HUD_I18N_V2: every surface translated, one type scale (2026-12-16 user:
+// HUD not fully converted). Guard the previously untranslated strings.
+assert(css.includes('HUD_I18N_V2')&&build.includes('HUD_I18N_V2'),'v2 marker + build guard')
+assert(hud.includes('__duetApplyHudLangStatic')&&hud.includes("CustomEvent('duet-hud-lang'"),'static apply + lang event')
+for(const k of ['lite','bright','firstFollow','loadingTitle','viewerLimit','reconnecting','offhand','crafting','commentsOn','nickname','send','quotaExhausted','thirdDistance','advHusbandry'])
+  assert(hud.includes(k+":'")||hud.includes(k+':\''),'label '+k)
+const read=f=>fs.readFileSync(path.join(__dirname,root+f),'utf8')
+const mode=read('/js/90-mode-switch.js.html'),dm=read('/js/95-danmaku.js.html'),adv=read('/js/80-advancements.js.html')
+assert(!mode.includes("'🎥 Lite video'")&&!mode.includes("'☀ Bright'")&&!mode.includes("'First-person follow'"),'mode buttons via dictionary')
+assert(!dm.includes("'💬 On'")&&dm.includes("duet-hud-lang"),'danmaku toggle via dictionary')
+assert(adv.includes('ADV_ZH')&&(adv.match(/advText\(d,/g)||[]).length>=2,'advancement names/descriptions translated')
+assert((adv.match(/"(story|nether|end|adventure|husbandry)\//g)||[]).length>=210,'adv zh covers all 105 ids')
+for(const v of ['--btn-font:13.5px','#lang-btn{height:var(--btn-h)','#dm-bar input{font-size:16px}','#lite-notice{font-size:14px!important;','#adv-head b{font-size:18px}'])
+  assert(css.includes(v),'type scale '+v)
 console.log('test-hud-typography PASS')
-// HUD_I18N_V1 assertions appended by language-toggle batch

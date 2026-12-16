@@ -75,7 +75,7 @@
       zoomHintEl.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:10055;padding:5px 14px;border-radius:999px;background:rgba(10,16,20,.78);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:13px;pointer-events:none;opacity:0;transition:opacity .25s'
       document.body.appendChild(zoomHintEl)
     }
-    zoomHintEl.textContent = text || ('Third-person distance ' + zoomTarget.toFixed(1) + (camFrame.dist < zoomTarget - 0.6 ? ' · clear ' + camFrame.dist.toFixed(1) + ' (blocked)' : ''))
+    const L = window.__duetHudLabel || (k => k); zoomHintEl.textContent = text || (L('thirdDistance') + ' ' + zoomTarget.toFixed(1) + (camFrame.dist < zoomTarget - 0.6 ? ' · ' + L('clear') + ' ' + camFrame.dist.toFixed(1) + ' (' + L('blocked') + ')' : ''))
     zoomHintEl.style.opacity = '1'
     clearTimeout(zoomHintTimer); zoomHintTimer = setTimeout(() => { zoomHintEl.style.opacity = '0' }, 1100)
   }
@@ -140,7 +140,7 @@
   let orbitLastX = 0; let orbitLastY = 0; let orbitMoved = 0; let orbitLastTapAt = 0; let orbitHintShown = false
   function resetOrbit () {
     orbit.yawOff = 0; orbit.el = 0.3; orbit.userSet = false; orbit.lastAt = performance.now()
-    camFrame.orbitDirty = true; saveOrbit(); showZoomHint('Third-person view reset')
+    camFrame.orbitDirty = true; saveOrbit(); showZoomHint(window.__duetHudLabel ? window.__duetHudLabel('thirdReset') : 'Third-person view reset')
   }
   window.addEventListener('pointerdown', e => {
     if (!orbitableEvent(e)) return
@@ -162,7 +162,7 @@
     orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, orbit.el + dy * 0.006)) // 拖下：相機抬高俯視
     orbit.userSet = true; orbit.lastAt = performance.now(); markInspecting()
     camFrame.orbitDirty = true
-    if (!orbitHintShown && orbitMoved > 24) { orbitHintShown = true; showZoomHint('Drag to orbit · Scroll to zoom · Double-click to reset') }
+    if (!orbitHintShown && orbitMoved > 24) { orbitHintShown = true; showZoomHint(window.__duetHudLabel ? window.__duetHudLabel('orbitHint') : 'Drag to orbit · Scroll to zoom · Double-click to reset') }
   }, { passive: false })
   function orbitPointerEnd (e) {
     const wasDragging = orbit.dragging && orbitPointers.has(e.pointerId)

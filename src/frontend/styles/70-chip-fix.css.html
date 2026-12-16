@@ -309,6 +309,60 @@ html[data-hud-lang="zh"] .goal-current b{letter-spacing:.01em}
   #lang-btn{padding:4px 7px!important;font-size:11.5px!important}
   html[data-hud-lang="zh"] #goal-bar{--goal-main:13px;--goal-stage:13px;--goal-step:13.5px}
 }
+
+/* HUD_I18N_V2 (2026-12-16 user: HUD not fully converted): one type scale
+   for every surface, not just the goal card. Desktop: label 11 / small
+   12.5 / button+input 13.5 / body 14 / emphasis 15.5 / panel title 17-18 /
+   loading 20. Mobile buttons stay 13 (40px touch), comment input 16 so
+   iOS does not zoom the page on focus. Inline font-size in older modules
+   (loading, full overlay, lite notice, bright/zoom hints, inventory
+   labels) is overridden here so nothing drifts off-scale. */
+:root{--btn-font:13.5px;--btn-icon:14px}
+#lang-btn{height:var(--btn-h);padding:0 10px!important;font-size:var(--btn-font)!important;font-family:var(--font-ui)}
+#view-mode-label{height:var(--btn-h);display:inline-flex;align-items:center;font-size:var(--btn-font);line-height:1}
+#goal-bar{--goal-label:11px;--goal-meta-label:11px}
+.survived-pill small{font-size:10.5px}
+#dm-bar button{font-size:var(--btn-font)}
+#dm-bar input{font-size:13.5px}
+#dm-msg,#token-banner,#conn-banner,#stat-chip,#bright-label,#third-zoom-hint{font-size:13.5px!important;font-family:var(--font-ui)}
+#token-banner.exhausted{font-size:15.5px!important}
+#info-panel{font-size:13.5px}
+#loading{font-size:20px!important}
+#loading-sub{font-size:14px!important}
+#loading-skip{font-size:15.5px!important}
+#full-overlay{font-size:22px!important}
+#full-overlay-sub{font-size:15px!important}
+#retry-now-btn{font-size:15.5px!important}
+#lite-notice{font-size:14px!important;font-family:var(--font-ui)}
+#lite-notice button{font-size:13.5px!important;font-family:var(--font-ui)}
+#inv-panel .inv-title{font-size:17px}
+#inv-craft-label{font-size:13.5px;font-weight:650}
+#inv-offhand-label{font-size:13px}
+#inv-tip{font-size:14px}
+#adv-head b{font-size:18px}
+#adv-count{font-size:13.5px}
+.adv-tab{font-size:13.5px!important}
+#adv-tip{font-size:14px}
+#adv-tip .d{font-size:12.5px}
+.dm-item{font-size:16px}
+.dm-item.dm-official{font-size:17px}
+.dm-replyto{font-size:12.5px}
+#offhand-slot::after{font-size:11px}
+@media(max-width:640px){
+  :root{--btn-font:13px}
+  #lang-btn{padding:0 8px!important}
+  #goal-bar{--goal-label:10.5px;--goal-meta-label:10.5px}
+  .survived-pill small{font-size:10px}
+  #dm-bar input{font-size:16px}
+  #dm-msg,#token-banner,#conn-banner,#stat-chip,#bright-label,#third-zoom-hint{font-size:13px!important}
+  #token-banner.exhausted{font-size:14.5px!important}
+  #lite-notice{font-size:13.5px!important}
+  #inv-panel .inv-title{font-size:15.5px}
+  .adv-tab{font-size:13px!important}
+  .dm-item{font-size:15px}
+  .dm-item.dm-official{font-size:16px}
+  .dm-replyto{font-size:12px}
+}
 </style>
 </body>
 </html>

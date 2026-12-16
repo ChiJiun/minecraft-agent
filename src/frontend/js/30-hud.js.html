@@ -275,11 +275,53 @@
       // localStorage. Labels/meta are fully translated; task names use a
       // phrase dictionary and preserve proper names/item ids when unknown.
       window.__duetHudLang = (() => { try { return localStorage.getItem('muse-hud-lang') === 'zh' ? 'zh' : 'en' } catch { return 'en' } })()
+      // HUD_I18N_V2: one dictionary for every viewer-facing string (goal
+      // card, meta, buttons, inventory, advancements, danmaku, hints,
+      // loading, errors). Modules read __duetHudLabel at render time and
+      // re-render on the duet-hud-lang event; static DOM is applied here.
       const HUD_LABELS = {
-        en: { main:'Main goal', stage:'Stage', current:'Current', pending:'Pending', step:'Step', survived:'Survived', days:'days', gameTime:'Game time', daysPlayed:'Days played', deaths:'Deaths', position:'Position', day:'Day', planning:'Planning', executing:'Executing current task', inventory:'Inventory', advancements:'Advancements' },
-        zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'執行目前任務', inventory:'背包', advancements:'成就' }
+        en: { main:'Main goal', stage:'Stage', current:'Current', pending:'Pending', step:'Step', survived:'Survived', days:'days', gameTime:'Game time', daysPlayed:'Days played', deaths:'Deaths', position:'Position', day:'Day', planning:'Planning', executing:'Executing current task', inventory:'Inventory', advancements:'Advancements',
+          docTitle:'Muse Minecraft Livestream', view:'View', switchView:'Switch view (F5)', firstPerson:'First person', thirdPerson:'Third person', firstFollow:'First-person follow', loading:'Loading…',
+          loadingTitle:'⛏️ Loading Muse Minecraft livestream…', loadingSub:'Receiving world chunks — first load takes a few seconds', loadingSkip:'Watch now (terrain may still be loading)',
+          connecting:'Connecting to the stream server…', buildingTerrain:'Connected — building terrain…', terrainSections:'terrain sections built', waited:'waited',
+          viewerLimit:'👥 Viewer limit reached', viewerLimitSub:'Simultaneous viewers are capped to control bandwidth. Retrying in ', retryNow:'Retry now', paused:'⏸️ Viewing paused (tab hidden too long)',
+          reconnecting:'🔄 Updating — reconnecting…', keepingFrame:'keeping last frame', attempt:'attempt', noRefresh:'no refresh needed',
+          oxygen:'Oxygen', offhand:'Offhand', offhandEmpty:'Offhand (empty)', purpose:'purpose', durability:'durability', emptySlot:'Empty slot', crafting:'Crafting', close:'Close', closeEsc:'Close (Esc)',
+          inventoryTitle:'Inventory (E)', advancementsTitle:'Advancements (L)', survivedTitle:'In-game days survived on the current life (resets on death)',
+          commentsOn:'💬 On', commentsOff:'💬 Off', toggleComments:'Toggle comments', toggleInput:'Toggle comment input', nickname:'Nickname', commentPlaceholder:'Send a comment… (Enter)', send:'Send',
+          sendFailed:'Failed to send — try again later', connLost:'Connection lost — try again later', viewer:'viewer', replyTo:'Reply to',
+          showHide:'Show/hide buttons (H)', smooth:'🖥 Smooth 3D', lite:'🎥 Lite video', bright:'☀ Bright', vanilla:'🌙 Vanilla', brightening:'☀ Brightening',
+          modeTitle:'Switch rendering mode: Smooth 3D uses your device GPU; Lite video is server-rendered', ok:'OK',
+          liteMode:'🎥 <b>Lite video mode</b>', liteSuffix:', so the server-rendered video is shown instead of 3D.',
+          liteNoGpu:'🎥 <b>Lite video mode</b> — this browser has no usable GPU/WebGL', liteSoftware:' (software rendering only)', litePhones:'. Phones with a GPU use Smooth 3D automatically.',
+          reasonLoadFail:'the 3D viewer failed to load on this device', reasonGpuLost:'the GPU context was lost on this device', reasonWebgl:'this browser could not start WebGL',
+          fpsNotice:'🖥 Smooth 3D is running at about <b>{fps} fps</b> on this device. Lite video is server-rendered and much lighter.', switchLite:'Switch to Lite video', keepSmooth:'Keep Smooth 3D',
+          biome:'Biome', goal:'Goal', viewers:'Viewers', readOnly:'Read-only view', unknown:'unknown', tick:'tick',
+          quotaExhausted:'🚨 Free quota exhausted: Muse planning paused, reflex skills only', quotaUsed:'⚠️ Free quota {pct}% used: protection on, Muse planning paused, reflex skills only', quotaResets:'Quota resets',
+          thirdDistance:'Third-person distance', clear:'clear', blocked:'blocked', thirdReset:'Third-person view reset', orbitHint:'Drag to orbit · Scroll to zoom · Double-click to reset',
+          advStory:'Minecraft', advNether:'Nether', advEnd:'The End', advAdventure:'Adventure', advHusbandry:'Husbandry' },
+        zh: { main:'總目標', stage:'階段', current:'目前', pending:'待處理', step:'步驟', survived:'存活', days:'天', gameTime:'遊戲時間', daysPlayed:'遊玩天數', deaths:'死亡', position:'位置', day:'第', planning:'規劃中', executing:'執行目前任務', inventory:'背包', advancements:'成就',
+          docTitle:'Muse Minecraft 直播', view:'視角', switchView:'切換視角 (F5)', firstPerson:'第一人稱', thirdPerson:'第三人稱', firstFollow:'第一人稱跟隨', loading:'載入中…',
+          loadingTitle:'⛏️ 載入 Muse Minecraft 直播…', loadingSub:'接收世界區塊中 — 首次載入需要幾秒', loadingSkip:'先看畫面（地形可能還在載入）',
+          connecting:'連線直播伺服器中…', buildingTerrain:'已連線 — 建立地形中…', terrainSections:'個地形區段已建立', waited:'已等',
+          viewerLimit:'👥 已達觀看人數上限', viewerLimitSub:'同時觀看人數受限以控制流量。將於 ', retryNow:'立即重試', paused:'⏸️ 觀看已暫停（分頁隱藏太久）',
+          reconnecting:'🔄 更新中 — 重新連線…', keepingFrame:'保留最後畫面', attempt:'第 {n} 次嘗試', noRefresh:'不需重新整理',
+          oxygen:'氧氣', offhand:'副手', offhandEmpty:'副手（空）', purpose:'用途', durability:'耐久', emptySlot:'空格', crafting:'合成', close:'關閉', closeEsc:'關閉 (Esc)',
+          inventoryTitle:'背包 (E)', advancementsTitle:'成就 (L)', survivedTitle:'目前這條命已存活的遊戲天數（死亡歸零）',
+          commentsOn:'💬 開', commentsOff:'💬 關', toggleComments:'開關留言', toggleInput:'開關留言輸入欄', nickname:'暱稱', commentPlaceholder:'送出留言…（Enter）', send:'送出',
+          sendFailed:'送出失敗 — 請稍後再試', connLost:'連線中斷 — 請稍後再試', viewer:'觀眾', replyTo:'回覆',
+          showHide:'顯示／隱藏按鈕 (H)', smooth:'🖥 流暢 3D', lite:'🎥 輕量影片', bright:'☀ 增亮', vanilla:'🌙 原版', brightening:'☀ 增亮中',
+          modeTitle:'切換渲染模式：流暢 3D 用你的裝置 GPU；輕量影片由伺服器渲染', ok:'好',
+          liteMode:'🎥 <b>輕量影片模式</b>', liteSuffix:'，因此改顯示伺服器渲染的影片而非 3D。',
+          liteNoGpu:'🎥 <b>輕量影片模式</b> — 此瀏覽器沒有可用的 GPU/WebGL', liteSoftware:'（僅軟體渲染）', litePhones:'。有 GPU 的手機會自動使用流暢 3D。',
+          reasonLoadFail:'3D 檢視器在此裝置載入失敗', reasonGpuLost:'此裝置的 GPU 內容已遺失', reasonWebgl:'此瀏覽器無法啟動 WebGL',
+          fpsNotice:'🖥 流暢 3D 在此裝置約 <b>{fps} fps</b>。輕量影片由伺服器渲染，輕很多。', switchLite:'切換到輕量影片', keepSmooth:'保留流暢 3D',
+          biome:'生態域', goal:'目標', viewers:'觀眾', readOnly:'唯讀觀看', unknown:'未知', tick:'刻',
+          quotaExhausted:'🚨 免費額度已用完：Muse 規劃暫停，僅保命技能', quotaUsed:'⚠️ 免費額度已用 {pct}%：保護開啟，Muse 規劃暫停，僅保命技能', quotaResets:'額度重置',
+          thirdDistance:'第三人稱距離', clear:'淨空', blocked:'受遮擋', thirdReset:'第三人稱視角已重置', orbitHint:'拖曳旋轉 · 滾輪縮放 · 雙擊重置',
+          advStory:'Minecraft', advNether:'地獄', advEnd:'終界', advAdventure:'冒險', advHusbandry:'農牧業' }
       }
-      window.__duetHudLabel = k => (HUD_LABELS[window.__duetHudLang] || HUD_LABELS.en)[k] || k
+      window.__duetHudLabel = (k, vars) => { let t = (HUD_LABELS[window.__duetHudLang] || HUD_LABELS.en)[k] || HUD_LABELS.en[k] || k; if (vars) for (const [a,b] of Object.entries(vars)) t = t.split('{'+a+'}').join(b); return t }
       const HUD_ZH_MAP = [
         ['Beat the dragon','打倒終界龍'],['All-advancements challenge','全成就挑戰'],['Survival basics','生存基礎'],
         ['Make stone tools','製作石工具'],['Shelter for the night','夜間庇護'],['Seal shelter','封閉庇護所'],
@@ -295,8 +337,18 @@
         ['Returning to bed','回床'],['Building safe base','建造安全基地'],['Building shelter','建造庇護所'],
         ['Fishing for food','釣魚補食物'],['Harvesting and replanting farm','農場收割與重種'],
         ['Trading with villagers','與村民交易'],['Enchanting gear','附魔裝備'],['Fighting','戰鬥'],
-        ['Dig granite above and climb out','挖開上方花崗岩並爬出'],['Dig','挖'],['climb out','爬出'],['above','上方'],['granite','花崗岩'],['pillager','掠奪者'],['hostile','敵對生物'],['chest','箱子'],['bed','床'],['iron','鐵'],['coal','煤'],
-        ['stone','石頭'],['wood','木材'],['food','食物'],['night','夜晚'],['water','水'],['shore','岸邊']
+        ['Blocking','格擋'],['Lighting','照明'],['Lifesaver','保命'],['Healing','回復'],['Pillar/seal','墊高／封洞'],['Dig granite above and climb out','挖開上方花崗岩並爬出'],['Dig','挖'],['climb out','爬出'],['above','上方'],['granite','花崗岩'],['pillager','掠奪者'],['hostile','敵對生物'],['chest','箱子'],['bed','床'],['iron','鐵'],['coal','煤'],
+        ['stone','石頭'],['wood','木材'],['food','食物'],['night','夜晚'],['water','水'],['shore','岸邊'],
+        ['Make iron tools','製作鐵工具'],['Iron gear and safe base','鐵裝與安全基地'],['Iron gear','鐵裝備'],['Safe base','安全基地'],['Food reserves','食物儲備'],
+        ['Gather wood','採集木頭'],['Gathering wood','採集木頭'],['Craft wooden pickaxe','合成木鎬'],['Craft stone tools','製作石工具'],['Craft torches','合成火把'],
+        ['Craft shield','合成盾牌'],['Craft armor','合成盔甲'],['Smelt iron','冶煉鐵'],['Smelting iron','冶煉鐵'],['Staircase mining','階梯礦道挖掘'],
+        ['Mine underground','地下挖掘'],['Seal shelter for the night','封閉庇護所過夜'],['Shelter until dawn','庇護到天亮'],['Avoid hostile','避開敵對生物'],
+        ['Flee hostile','逃離敵對生物'],['Fight hostile','迎戰敵對生物'],['Eat cooked food','吃熟食'],['Store valuables','存放貴重物資'],['Retrieve stored gear','取回存放裝備'],
+        ['Return to base','回基地'],['Return home','回家'],['Organize inventory','整理背包'],['Cook raw food','烹飪生食'],['Hunt animals','狩獵動物'],
+        ['Collect drops','撿拾掉落物'],['Collect food','收集食物'],['Explore surroundings','探索周遭'],['Build shelter','建造庇護所'],['Sleep in bed','睡床'],
+        ['Place bed','安放床'],['Dig to surface','挖回地表'],['Escape enclosed space','脫離封閉空間'],['Escape water','水中脫困'],['Respawning','重生中'],
+        ['Replanning','重新規劃中'],['Getting ready','準備中'],['Survival basics','生存基礎'],['Stone tools','石工具'],['Wooden tools','木工具'],
+        ['for iron','挖鐵'],['for coal','挖煤'],['above','上方'],['below','下方'],['nearby','附近'],['to shore','上岸'],['until dawn','到天亮'],
       ].sort((a,b)=>b[0].length-a[0].length)
       window.__duetZh = function (s) {
         if (s == null) return s
@@ -306,6 +358,48 @@
         return t.replace(/\s{2,}/g,' ').trim() || '規劃中'
       }
       window.__duetHudText = s => window.__duetHudLang === 'zh' ? window.__duetZh(s) : window.__duetEn(s)
+      // HUD_I18N_V2 common item names for tooltips (unknown ids keep name)
+      const HUD_ITEM_ZH = { shield:'盾牌', torch:'火把', totem_of_undying:'不死圖騰', cooked_beef:'熟牛肉', cooked_porkchop:'熟豬排', cooked_chicken:'熟雞肉', cooked_mutton:'熟羊排', cooked_cod:'熟鱈魚', cooked_salmon:'熟鮭魚', bread:'麵包', apple:'蘋果', carrot:'胡蘿蔔', baked_potato:'烤馬鈴薯', sweet_berries:'甜莓果', melon_slice:'西瓜片', beef:'生牛肉', porkchop:'生豬排', chicken:'生雞肉', mutton:'生羊肉', cod:'鱈魚', salmon:'鮭魚',
+        iron_ingot:'鐵錠', raw_iron:'粗鐵', coal:'煤炭', charcoal:'木炭', diamond:'鑽石', gold_ingot:'金錠', raw_gold:'粗金', copper_ingot:'銅錠', raw_copper:'粗銅', redstone:'紅石', lapis_lazuli:'青金石', emerald:'綠寶石', obsidian:'黑曜石', cobblestone:'鵝卵石', stone:'石頭', dirt:'泥土', gravel:'礫石', sand:'沙', oak_log:'橡木原木', birch_log:'樺木原木', spruce_log:'杉木原木', oak_planks:'橡木材', birch_planks:'樺木材', stick:'木棍', crafting_table:'工作台', furnace:'熔爐', chest:'箱子', white_bed:'白色床', oak_door:'橡木門', birch_door:'樺木門', bucket:'鐵桶', water_bucket:'水桶', lava_bucket:'熔岩桶',
+        wooden_pickaxe:'木鎬', stone_pickaxe:'石鎬', iron_pickaxe:'鐵鎬', diamond_pickaxe:'鑽石鎬', wooden_sword:'木劍', stone_sword:'石劍', iron_sword:'鐵劍', diamond_sword:'鑽石劍', wooden_axe:'木斧', stone_axe:'石斧', iron_axe:'鐵斧', bow:'弓', arrow:'箭', crossbow:'弩',
+        iron_helmet:'鐵頭盔', iron_chestplate:'鐵胸甲', iron_leggings:'鐵護腿', iron_boots:'鐵靴子', leather_helmet:'皮革帽子', leather_chestplate:'皮革外衣', leather_leggings:'皮革褲子', leather_boots:'皮革靴子', diamond_helmet:'鑽石頭盔', diamond_chestplate:'鑽石胸甲', diamond_leggings:'鑽石護腿', diamond_boots:'鑽石靴子',
+        wheat:'小麥', wheat_seeds:'小麥種子', bone:'骨頭', string:'線', feather:'羽毛', egg:'雞蛋', wool:'羊毛', white_wool:'白色羊毛', leather:'皮革', flint:'燧石', clay_ball:'黏土球', brick:'紅磚', glass:'玻璃', paper:'紙', book:'書', map:'地圖', compass:'指南針', clock:'時鐘', ender_pearl:'終界珍珠', blaze_rod:'烈焰桿', netherite_ingot:'獄髓錠', ancient_debris:'遠古遺骸' }
+      window.__duetItemName = (name, displayName) => window.__duetHudLang === 'zh' ? (HUD_ITEM_ZH[name] || displayName || name) : (displayName || name)
+      function hudSetText (id, key) { const el = document.getElementById(id); if (el) el.textContent = window.__duetHudLabel(key) }
+      function hudSetBtnLabel (id, key) { const el = document.querySelector('#'+id+' .btn-label') || document.getElementById(id); if (el) el.textContent = window.__duetHudLabel(key) }
+      window.__duetApplyHudLangStatic = function () {
+        const L = window.__duetHudLabel
+        document.title = L('docTitle')
+        const lt = document.querySelector('#loading > div'); if (lt) lt.textContent = L('loadingTitle')
+        hudSetText('loading-skip','loadingSkip')
+        const fo = document.querySelector('#full-overlay > div'); if (fo && !window.__duetPaused) fo.textContent = L('viewerLimit')
+        const fos = document.getElementById('full-overlay-sub'); if (fos) { const n = document.getElementById('retry-count'); fos.firstChild.textContent = L('viewerLimitSub'); if (n) n.nextSibling.textContent = window.__duetHudLang === 'zh' ? ' 秒後重試…' : 's…' }
+        hudSetText('retry-now-btn','retryNow')
+        const tv = document.getElementById('toggle-view-btn'); if (tv) tv.title = L('switchView')
+        hudSetBtnLabel('toggle-view-btn','view')
+        const air = document.getElementById('air'); if (air) air.title = L('oxygen')
+        const invBtn = document.getElementById('inv-btn'); if (invBtn) invBtn.title = L('inventoryTitle')
+        hudSetBtnLabel('inv-btn','inventory')
+        hudSetText('inv-title-text','inventory')
+        const invClose = document.getElementById('inv-close'); if (invClose) invClose.title = L('close')
+        hudSetText('inv-craft-label','crafting'); hudSetText('inv-offhand-label','offhand')
+        const advBtn = document.getElementById('adv-btn'); if (advBtn && !document.getElementById('adv-btn-count')) advBtn.title = L('advancementsTitle')
+        hudSetBtnLabel('adv-btn','advancements'); hudSetText('adv-title','advancements')
+        const advClose = document.getElementById('adv-close'); if (advClose) advClose.title = L('closeEsc')
+        const dmT = document.getElementById('dm-toggle'); if (dmT) dmT.title = L('toggleComments')
+        const dmI = document.getElementById('dm-input-toggle'); if (dmI) dmI.title = L('toggleInput')
+        const dmN = document.getElementById('dm-name'); if (dmN) dmN.placeholder = L('nickname')
+        const dmX = document.getElementById('dm-text'); if (dmX) dmX.placeholder = L('commentPlaceholder')
+        hudSetBtnLabel('dm-send','send')
+        const off = document.getElementById('offhand-slot'); if (off && off.classList.contains('offhand-empty')) { off.dataset.label = L('offhand'); off.title = L('offhandEmpty') }
+        const vml = document.getElementById('view-mode-label'); if (vml && /^(Loading…|載入中…)$/.test(vml.textContent.trim())) vml.textContent = L('loading')
+        const cb = document.getElementById('conn-banner'); if (cb && cb.style.display === 'none') cb.textContent = L('reconnecting')
+        if (!window.__duetHudStatusSeen) {
+          const gh = document.querySelector('.goal-head-title'); if (gh) gh.textContent = '🎯 ' + L('main') + ': ' + window.__duetHudText('Beat the dragon')
+          const rows = [['.goal-stage','stage','Survival basics'],['.goal-current','current','Muse is getting ready…'],['.goal-step','step','Planning']]
+          for (const [sel,key,val] of rows) { const r = document.querySelector(sel); if (r) { const sm = r.querySelector('small'); if (sm) sm.textContent = L(key); const b = r.querySelector('b'); if (b) b.textContent = window.__duetHudText(val) } }
+        }
+      }
       window.__duetSetHudLang = function (lang) {
         window.__duetHudLang = lang === 'zh' ? 'zh' : 'en'
         try { localStorage.setItem('muse-hud-lang', window.__duetHudLang) } catch {}
@@ -313,11 +407,9 @@
         document.documentElement.dataset.hudLang = window.__duetHudLang
         const btn = document.getElementById('lang-btn')
         if (btn) { btn.textContent = window.__duetHudLang === 'zh' ? '🌐 EN' : '🌐 繁中'; btn.setAttribute('aria-pressed', window.__duetHudLang === 'zh') }
-        const inv = document.querySelector('#inv-btn .btn-label') || document.getElementById('inv-btn')
-        if (inv && inv.id !== 'inv-btn') inv.textContent = window.__duetHudLabel('inventory')
-        const adv = document.querySelector('#adv-btn .btn-label')
-        if (adv) adv.textContent = window.__duetHudLabel('advancements')
+        window.__duetApplyHudLangStatic()
         if (window.__duetHudRefresh) window.__duetHudRefresh()
+        window.dispatchEvent(new CustomEvent('duet-hud-lang', { detail: window.__duetHudLang }))
       }
       ;(() => { const btn = document.getElementById('lang-btn'); if (btn) btn.addEventListener('click', () => window.__duetSetHudLang(window.__duetHudLang === 'zh' ? 'en' : 'zh')); window.__duetSetHudLang(window.__duetHudLang) })()
       let lastHotbarKey = ''
@@ -332,7 +424,7 @@
           const f = full || it
           if (f && f.maxDurability) {
             const used = f.durabilityUsed || 0
-            d.title = (f.displayName || it.name) + ' durability ' + (f.maxDurability - used) + '/' + f.maxDurability
+            d.title = window.__duetItemName(it.name, f.displayName) + ' ' + window.__duetHudLabel('durability') + ' ' + (f.maxDurability - used) + '/' + f.maxDurability
             if (used > 0) {
               const frac = Math.max(0, 1 - used / f.maxDurability)
               const bar = document.createElement('div'); bar.className = 'dur'
@@ -362,8 +454,8 @@
           offEl.className = fresh.className + (off ? '' : ' offhand-empty')
           offEl.innerHTML = fresh.innerHTML
           const purpose = off ? ((offhandInfo && offhandInfo.purpose) || ({ shield: 'Blocking', torch: 'Lighting', totem_of_undying: 'Lifesaver' })[off.name] || (/cooked_|bread|apple|berries|carrot|melon/.test(off.name) ? 'Healing' : 'Pillar/seal')) : ''
-          offEl.dataset.label = off ? 'Offhand · ' + window.__duetEn(purpose) : 'Offhand'
-          offEl.title = off ? 'Offhand: ' + (fresh.title || off.name) + ' (purpose: ' + window.__duetEn(purpose) + ((offhandInfo && offhandInfo.reason) ? ', ' + window.__duetEn(offhandInfo.reason) : '') + ')' : 'Offhand (empty)'
+          offEl.dataset.label = off ? window.__duetHudLabel('offhand') + ' · ' + window.__duetHudText(purpose) : window.__duetHudLabel('offhand')
+          offEl.title = off ? window.__duetHudLabel('offhand') + ': ' + (fresh.title || window.__duetItemName(off.name)) + ' (' + window.__duetHudLabel('purpose') + ': ' + window.__duetHudText(purpose) + ((offhandInfo && offhandInfo.reason) ? ', ' + window.__duetHudText(offhandInfo.reason) : '') + ')' : window.__duetHudLabel('offhandEmpty')
           offEl.style.display = 'block'
         }
       }
@@ -433,9 +525,9 @@
         hand.classList.toggle('bow', !!name && name === 'bow' && /戰鬥|弓|狩獵/.test(s.goal || ''))
       }
       let lastGoalBarHtml = ''; let lastGoalTitle = ''; let lastXpKey = ''; let lastHudStatus = null
-      window.__duetHudRefresh = () => { lastGoalBarHtml = ''; lastGoalTitle = ''; if (lastHudStatus) renderStatus(lastHudStatus) }
+      window.__duetHudRefresh = () => { lastGoalBarHtml = ''; lastGoalTitle = ''; lastHotbarKey = ''; if (lastHudStatus) renderStatus(lastHudStatus) }
       function renderStatus (s) {
-        lastHudStatus = s
+        lastHudStatus = s; window.__duetHudStatusSeen = true
         if (document.hidden) return // PERF_SMOOTH_V1 背景分頁不做HUD DOM
         renderHotbar(s.hotbar || [], s.heldSlot, s.slots, s.offhand)
         renderHand(s)
@@ -486,17 +578,17 @@
         const advCount = ((adv.match(/\d+\s*\/\s*\d+/) || [])[0] || (s.advancements && s.advancements.done ? s.advancements.done.length + '/105' : '')).replace(/\s/g, '')
         const advBtn = document.getElementById('adv-btn')
         if (advBtn && advCount) {
-          if (!advBtn.querySelector('.btn-label')) advBtn.innerHTML = '<span class="btn-icon">🏆</span><span class="btn-label">Advancements</span>'
+          if (!advBtn.querySelector('.btn-label')) advBtn.innerHTML = '<span class="btn-icon">🏆</span><span class="btn-label">' + window.__duetHudLabel('advancements') + '</span>'
           let advCnt = document.getElementById('adv-btn-count')
           if (!advCnt) { advCnt = document.createElement('span'); advCnt.id = 'adv-btn-count'; advBtn.appendChild(advCnt) }
           if (advCnt.textContent !== advCount) advCnt.textContent = advCount
-          advBtn.title = 'Advancements ' + advCount + ' (L)'
+          advBtn.title = window.__duetHudLabel('advancements') + ' ' + advCount + ' (L)'
         }
         // SURVIVED_CURRENT_LIFE_V1 + DAYS_PLAYED_GAME_TIME_V1:
         // Survived=單條命連續存活遊戲天數(死亡歸零,bot memory.life 計時);
         // Days played=累積遊玩遊戲天數(worldDay,跨死亡累計,不歸零;非現實天數)
         const survivedDays = s.survivalDays ?? (s.survival && s.survival.survivalDays)
-        const survived = survivedDays != null ? '<span class="survived-pill" title="In-game days survived on the current life (resets on death)"><small>' + window.__duetHudLabel('survived') + '</small><b>' + survivedDays + '</b><small>' + window.__duetHudLabel('days') + '</small></span>' : ''
+        const survived = survivedDays != null ? '<span class="survived-pill" title="' + window.__duetHudLabel('survivedTitle') + '"><small>' + window.__duetHudLabel('survived') + '</small><b>' + survivedDays + '</b><small>' + window.__duetHudLabel('days') + '</small></span>' : ''
         const playedDays = s.worldDay ?? (s.survival && s.survival.worldDay) ?? s.day ?? (day.match(/\d+/) ? +day.match(/\d+/)[0] : null)
         const goalBarHtml =
           '<div class="goal-head"><span class="goal-head-title" title="' + window.__duetHudLabel('main') + ': ' + esc(window.__duetHudText(gd.mainGoal || title)) + '">🎯 ' + window.__duetHudLabel('main') + ': ' + esc(window.__duetHudText(gd.mainGoal || title)) + '</span>' + survived + '</div>' +

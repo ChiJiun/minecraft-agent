@@ -6,8 +6,8 @@
       const caps = window.__duetRenderCaps || { webgl: true, lite: false, autoReal: false }
       const video = document.getElementById('real-video')
       const btn = document.createElement('button')
-      btn.id = 'mode-btn'; btn.textContent = '🖥 Smooth 3D'
-      btn.title = 'Switch rendering mode: Smooth 3D uses your device GPU; Lite video is server-rendered'
+      btn.id = 'mode-btn'; btn.textContent = window.__duetHudLabel('smooth')
+      btn.title = window.__duetHudLabel('modeTitle')
       btn.style.cssText = 'padding:8px 14px;font-size:15px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;margin-left:8px'
       const vs=document.getElementById('view-switch'); vs.insertBefore(btn, vs.firstChild)
       let mode = (document.cookie.match(/duet_mode=(real|viewer)/) || [])[1] || 'viewer'
@@ -38,12 +38,13 @@
         }
         notice.style.display = 'block'
       }
-      function fallbackToReal (reason) {
+      function fallbackToReal (reasonKey) {
         if (mode === 'real') return
         mode = 'real'; autoFallback = true
         apply()
-        showNotice('🎥 <b>Lite video mode</b> — ' + reason + ', so the server-rendered video is shown instead of 3D.',
-          [['OK', () => { noticeDismissed = true }]])
+        const L = window.__duetHudLabel
+        showNotice(L('liteMode') + ' — ' + L(reasonKey) + L('liteSuffix'),
+          [[L('ok'), () => { noticeDismissed = true }]])
       }
       // Gamma：預設增亮方便觀看，可切原版；絲滑 canvas 與真實 video 同步，只改觀眾端顯示。
       // REAL_BRIGHT_VIEW_V1：Real 是 <video>，CSS filter 本來就能增亮；舊版只等絲滑 fidelity
@@ -55,7 +56,7 @@
       let gamma='bright'; try{gamma=localStorage.getItem('duet_gamma')||'bright'}catch(e){}
       const gBtn=document.createElement('button'); gBtn.id='gamma-btn'
       gBtn.style.cssText=btn.style.cssText
-      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent='☀ Brightening'; document.body.appendChild(bLabel)
+      const bLabel=document.createElement('div'); bLabel.id='bright-label'; bLabel.textContent=window.__duetHudLabel('brightening'); document.body.appendChild(bLabel)
       function setBrightVars(factor){
         window.__duetBrightFactor=factor
         document.documentElement.style.setProperty('--duet-bright',factor.toFixed(3))
@@ -81,7 +82,7 @@
       }
       function applyGamma(){
         window.__duetGamma=gamma
-        gBtn.textContent=gamma==='bright'?'☀ Bright':'🌙 Vanilla'
+        gBtn.textContent=window.__duetHudLabel(gamma==='bright'?'bright':'vanilla')
         // 切換後讓絲滑 frame 與 Real 同步都重新寫入，避免舊 factor 與 CSS var 脫節。
         window.__duetBrightFactor=null
         if(gamma==='vanilla')setBrightVars(1)
@@ -117,22 +118,22 @@
         const s = document.createElement('script')
         s.src = 'index.js?v=20261215rf1'
         s.onload = () => { viewerLoaded = true; viewerLoading = false }
-        s.onerror = () => { viewerLoading = false; fallbackToReal('the 3D viewer failed to load on this device') }
+        s.onerror = () => { viewerLoading = false; fallbackToReal('reasonLoadFail') }
         document.body.appendChild(s)
       }
       // WebGL context 被系統回收（手機記憶體壓力）或 bundle 內建構失敗 → 自動 Lite。
       document.addEventListener('webglcontextlost', () => {
-        if (mode === 'viewer') fallbackToReal('the GPU context was lost on this device')
+        if (mode === 'viewer') fallbackToReal('reasonGpuLost')
       }, true)
       window.addEventListener('error', e => {
         if (mode === 'viewer' && !window.__duetTerrainReady && /webgl|context/i.test(String(e.message || ''))) {
-          fallbackToReal('this browser could not start WebGL')
+          fallbackToReal('reasonWebgl')
         }
       })
       function apply () {
         const real = mode === 'real'
         video.style.display = real ? 'block' : 'none'
-        btn.textContent = real ? '🎥 Lite video' : '🖥 Smooth 3D'
+        btn.textContent = window.__duetHudLabel(real ? 'lite' : 'smooth')
         const cv = document.querySelector('body > canvas')
         if (cv) cv.style.display = real ? 'none' : ''
         // 真實模式用原版手部/準星，隱藏 viewer 疊加動畫；HUD/E背包/L成就保留
@@ -141,9 +142,9 @@
         }
         // REAL_BRIGHT_VIEW_V1：Real 固定第一人稱跟隨，人稱切換鈕直接不佔位，
         // 讓 First-person follow 標籤貼齊 Real/Bright 按鈕；回 Smooth 還原自己的視角標籤。
-        document.getElementById('view-mode-label').textContent = real
-          ? 'First-person follow'
-          : ((document.cookie.match(/duet_view=(first|third)/) || [])[1] === 'third' ? 'Third person' : 'First person')
+        document.getElementById('view-mode-label').textContent = window.__duetHudLabel(real
+          ? 'firstFollow'
+          : ((document.cookie.match(/duet_view=(first|third)/) || [])[1] === 'third' ? 'thirdPerson' : 'firstPerson'))
         const tvb = document.getElementById('toggle-view-btn')
         // 統一按鈕 CSS 有 display:inline-flex!important，inline none 必須同級 important 才不佔位。
         if (real) tvb.style.setProperty('display', 'none', 'important')
@@ -171,9 +172,10 @@
           fpsWindows = fps < 18 ? fpsWindows + 1 : 0
           if (fpsWindows >= 2) {
             fpsOffered = true
-            showNotice('🖥 Smooth 3D is running at about <b>' + Math.round(fps) + ' fps</b> on this device. Lite video is server-rendered and much lighter.',
-              [['Switch to Lite video', () => { mode = 'real'; document.cookie = 'duet_mode=real; path=/; max-age=31536000; SameSite=Lax'; apply() }],
-               ['Keep Smooth 3D', () => { noticeDismissed = true }]])
+            const L = window.__duetHudLabel
+            showNotice(L('fpsNotice', { fps: Math.round(fps) }),
+              [[L('switchLite'), () => { mode = 'real'; document.cookie = 'duet_mode=real; path=/; max-age=31536000; SameSite=Lax'; apply() }],
+               [L('keepSmooth'), () => { noticeDismissed = true }]])
             return
           }
           setTimeout(fpsWatch, 1000)
@@ -189,12 +191,18 @@
         document.cookie = 'duet_mode=' + mode + '; path=/; max-age=31536000; SameSite=Lax'
         apply()
       })
+      window.addEventListener('duet-hud-lang', () => {
+        btn.title = window.__duetHudLabel('modeTitle')
+        btn.textContent = window.__duetHudLabel(mode === 'real' ? 'lite' : 'smooth')
+        gBtn.textContent = window.__duetHudLabel(gamma === 'bright' ? 'bright' : 'vanilla')
+        bLabel.textContent = window.__duetHudLabel('brightening')
+        document.getElementById('view-mode-label').textContent = window.__duetHudLabel(mode === 'real' ? 'firstFollow' : ((document.cookie.match(/duet_view=(first|third)/) || [])[1] === 'third' ? 'thirdPerson' : 'firstPerson'))
+      })
       apply()
       if (autoFallback) {
-        showNotice('🎥 <b>Lite video mode</b> — this browser has no usable GPU/WebGL' +
-          (caps.software ? ' (software rendering only)' : '') +
-          ', so the server-rendered video is shown instead of 3D. Phones with a GPU use Smooth 3D automatically.',
-          [['OK', () => { noticeDismissed = true }]])
+        const L = window.__duetHudLabel
+        showNotice(L('liteNoGpu') + (caps.software ? L('liteSoftware') : '') + L('liteSuffix').replace('。','') + L('litePhones'),
+          [[L('ok'), () => { noticeDismissed = true }]])
       }
     })()
     </script>

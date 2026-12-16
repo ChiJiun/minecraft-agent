@@ -5,7 +5,7 @@
         return m ? m[1] : null
       }
       function showLabel (first) {
-        document.getElementById('view-mode-label').textContent = first ? 'First person' : 'Third person'
+        document.getElementById('view-mode-label').textContent = window.__duetHudLabel ? window.__duetHudLabel(first ? 'firstPerson' : 'thirdPerson') : (first ? 'First person' : 'Third person')
       }
       const cv = currentView()
       if (cv) showLabel(cv === 'first')
@@ -23,13 +23,13 @@
       // 現在改誠實進度：連線/地形區數/已等秒數，12 秒後給觀眾自己選先看畫面，絕不假裝載入完成。
       window.__duetTerrainReady = false
       const loadStart = performance.now()
-      let loadStage = 'Connecting to the stream server…'
+      let loadStageKey = 'connecting'
       let loadSections = null
       function renderLoading () {
         const sub = document.getElementById('loading-sub')
         if (!sub || window.__duetTerrainReady) return
         const secs = Math.floor((performance.now() - loadStart) / 1000)
-        sub.textContent = loadStage + (loadSections != null ? ' — ' + loadSections + ' terrain sections built' : '') + ' (waited ' + secs + 's)'
+        const L = window.__duetHudLabel || (k => k); sub.textContent = L(loadStageKey) + (loadSections != null ? ' — ' + loadSections + ' ' + L('terrainSections') : '') + ' (' + L('waited') + ' ' + secs + 's)'
         const skip = document.getElementById('loading-skip')
         if (skip && secs >= 12) skip.style.display = 'block'
       }
@@ -39,7 +39,8 @@
         clearInterval(loadTick)
         const l = document.getElementById('loading'); if (l) l.style.display = 'none'
       }
-      window.addEventListener('duet-first-frame', () => { loadStage = 'Connected — building terrain…'; renderLoading() })
+      window.addEventListener('duet-first-frame', () => { loadStageKey = 'buildingTerrain'; renderLoading() })
+      window.addEventListener('duet-hud-lang', () => { renderLoading(); const cv2 = currentView(); if (cv2) showLabel(cv2 === 'first') })
       window.addEventListener('duet-terrain-ready', hideLoading)
       window.addEventListener('duet-terrain-progress', e => { loadSections = e.detail; renderLoading() })
       document.getElementById('loading-skip').addEventListener('click', hideLoading)
