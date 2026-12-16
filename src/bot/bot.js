@@ -529,7 +529,7 @@ function kbRetrieve (tags, skill, limit = 8) {
 }
 function kbLiveCtx (skill) {
   const p = bot.entity.position
-  return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), foodAcquireScore: (() => { try { return foodReserve().stock.acquireScore } catch { return null } })(), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // VITALS_INFO_V1 + FOOD_INFO_V1
+  return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), foodAcquireScore: (() => { try { return foodReserve().stock.acquireScore } catch { return null } })(), materialMarginal: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.marginalValue : null } catch { return null } })(), materialTopTask: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.task : null } catch { return null } })(), // MATERIAL_INFO_V1 inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // VITALS_INFO_V1 + FOOD_INFO_V1
     isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
     hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), toolAction: (() => { try { return liveToolActionDecision() } catch { return null } })(), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
     hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
@@ -590,7 +590,7 @@ function kbExecutableChecks (ctx = {}) {
   add('chest-anchor', c.surplus > 0 ? 2 + Math.min(c.surplus, 32) * 0.05 : 0, 'store surplus in a chest and record contents/coordinates so respawn retrieval avoids re-gathering')
   add('strategy-store-capacity', c.strategyDeath ? 4.5 : 0, 'before a strategic death, store gear by chest capacity and importance; expand to a double chest or craft another if short')
   add('respawn-chest', c.emptyInventory ? 3 : 0, 'with an empty inventory, check info-memory chests and the respawn chest for the backup kit first')
-  add('reserve-stock', c.stockGap > 0 ? Math.min(3.5, c.stockGap * 0.1) : 0, 'material stock for wood/stone/coal/iron/torches counts carry+chest totals; food stock is priced separately by marginal value, not a target') // FOOD_INFO_V1
+  add('material-stock-marginal', c.materialMarginal != null ? Math.min(3.5, c.materialMarginal * 1.2) : 0, 'material stock (wood/stone/coal/iron/torches/blocks/sticks) is information, not a quota: carry+chest counts, what the stock can make (recipe costs), recent burn and marginal value decaying as stock grows; weigh more stock against time, risk and pack slots', c.materialTopTask || null) // MATERIAL_INFO_V1
   add('opportunistic-ore', c.nearOre ? 2.6 : 0, 'gather passing ores/animals/crops/drops opportunistically, scored by value minus detour risk')
   add('home-build', c.homeIncomplete && !c.isNight ? 2.3 : 0, 'home = walls/roof/door/bed/chest/farm living circle; by day, weigh building vs food')
   // BASIC_RULES_V1 executable basic mechanics (continuous scores, not gates)
@@ -643,7 +643,7 @@ function knowledgeBriefLine () { // planner brief: only the most relevant rules 
 // bounded continuous bias: position prior decays, KB checks / experience
 // success rate / awareness suggestion nudge order, nothing is added, removed
 // or gated, and a pinned commitment still goes first in refreshQueue.
-const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-stock-marginal': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'water-starve-reset': 'escapeWater', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
+const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-stock-marginal': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'material-stock-marginal': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat', 'hunger-mechanics': 'eat', 'basic-light-zero-spawn': 'placeTorch', 'basic-sprint-hunger': 'eat', 'water-starve-reset': 'escapeWater', 'basic-tool-durability': 'craftChain', 'basic-armor-equip': 'organizeInventory', 'basic-death-drops-timer': 'collectDrops', 'basic-crop-bonemeal': 'farmCycle', 'status-cure': 'eat', 'fire-escape': 'escapeWater' } // BASIC_RULES_V1 + STATUS_KNOWLEDGE_V1
 function dbDecisionBiasDecision (queue, checks = [], experienceByTask = {}, suggest = null, now = Date.now()) {
   const bias = {}
   for (const c of checks || []) { const t = c.task || KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 } // TOOL_ACTION_DECISION_V1 dynamic task
@@ -1461,6 +1461,7 @@ function decisionInfoLine (f = {}) {
     ...(f.foodStock ? ['food satiety value carried ' + f.foodStock.carryValue + ' chest ' + f.foodStock.chestValue + ' raw-potential ' + f.foodStock.rawPotentialValue + ' total ' + f.foodStock.totalValue,
       'carried food alone covers about ' + f.foodStock.endurance.carrySprintBlocks + ' sprint-blocks (sprint-jump about half; walking is free)',
       'marginal value of more food ' + f.foodStock.marginalValue + ' (decays as stock grows; no stock quota exists, judge stocking vs time/risk/slots yourself)'] : []),
+    ...(f.materialStock ? ['material stock facts (no material quota exists): ' + f.materialStock.summary] : []), // MATERIAL_INFO_V1
     f.night ? 'night' : 'day', f.enclosed ? 'enclosed' : 'open', f.inWater ? 'in water' : 'dry',
     'nearest hostile ' + (f.hostileDist == null ? 'none nearby' : Math.round(f.hostileDist) + ' blocks')].join(', ')
   return '- Decision information (INFO_FIRST_DECISION_V1, not a menu): ' + facts + '. ' +
@@ -1475,7 +1476,7 @@ function decisionInfoBriefLine () {
     const v = liveVitals(); const r = foodReserve()
     let hostileDist = null; try { const h = nearestHostile(32); if (h) hostileDist = bot.entity.position.distanceTo(h.position) } catch {}
     return decisionInfoLine({ hp: bot.health, hunger: bot.food, saturation: v.saturation, oxygen: bot.oxygenLevel ?? 20,
-      carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, chestRaw: r.chestRaw, foodStock: r.stock, night: isNight(), enclosed: isEnclosedNow(),
+      carryCooked: r.carryCooked, chestCooked: r.chestCooked, carryRaw: r.carryRaw, chestRaw: r.chestRaw, foodStock: r.stock, materialStock: (() => { try { return reserveStock() } catch { return null } })(), night: isNight(), enclosed: isEnclosedNow(), // MATERIAL_INFO_V1
       inWater: physicallyInWater(), hostileDist })
   } catch { return decisionInfoLine({}) }
 }
@@ -1508,7 +1509,7 @@ function buildInfoMemory (now = Date.now()) {
   // INFO_MEMORY_V3 schema 設計(我自行分類):self自己狀態/inventory背包/equipment裝備耐久/progress進度成就/
   // world時間天氣生物群系/anchors地點錨點/chests箱子內容/resources資源點/animals動物群/villages村莊/
   // dangers危險點/unreachable不可達/stock庫存總量/nearby周邊即時/tasks當前任務/food食物儲備
-  let nearby = null; let tasks = null; let food = null; let death = null // DEATH_INFO_CACHE_V1
+  let nearby = null; let tasks = null; let food = null; let materials = null; let death = null // DEATH_INFO_CACHE_V1 + MATERIAL_INFO_V1
   try {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
@@ -1516,13 +1517,14 @@ function buildInfoMemory (now = Date.now()) {
       nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 10), entities: ents.filter(e => e.name !== 'item').slice(0, 16), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null } // ENTITY_PERCEPTION_V1
       tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, skill: typeof currentSkill !== 'undefined' ? currentSkill : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [], commit: (typeof taskCommit !== 'undefined' && taskCommit) ? { id: taskCommit.id || null, label: taskCommit.label || null, attempt: taskCommit.attempt || null } : null } // INFO_CACHE_V1
       food = typeof foodReserve === 'function' ? foodReserve() : null
+      materials = typeof reserveStock === 'function' ? reserveStock() : null // MATERIAL_INFO_V1 stock facts + marginal values, no quota
       death = deathInfoSummary(now, pos) // DEATH_INFO_CACHE_V1 last death pos/cause/nearby/drops/respawn + decision scores
       for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
     }
   } catch {}
   const _out = { version: 5, kind: 'info-memory', updatedAt: new Date(now).toISOString(), cache: { architecture: 'INFO_CACHE_ARCH_V1', model: 'write-through events + 20s nearby scan reconciliation + signature diff; atomic file + bak; coalesced flush 250ms/1s, urgent immediate', consistency: 'read-your-writes in-process; newest timestamp wins per coordinate; tombstones block phantom facts; far/unloaded facts kept stale, nearby mismatches pruned; verify on arrival before relying', policy: INFO_CACHE_POLICY, tombstones: ((pl.tombstones)||[]).slice(-50) },
-    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'FOOD_INFO_V1 food stock facts: carry/chest cooked+raw counts and counts-by-item, satiety value, endurance (sprint-blocks), marginal/acquire/retrieve/deposit scores; no required stock number', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log', bed: 'BED_INFO_CACHE_V1 known beds merged from both halves: name/color/pos/isRespawn+respawnConfirmed/source/placedAt/seenAt/age/dist/dy/anchorKind+anchorDist/placement/nearbyDanger/light + continuous keep/retrieve/replacement/travel/risk values; carriedBeds/wool/planks/canCraftBed/nearestSheepDist replacement facts; agent judges retrieve/keep/sleep/relocate', death: 'DEATH_INFO_CACHE_V1 last death (pos/dimension/cause/detail/message/goal/skill/vitalsBefore/drops+recoverBy/nearby hostiles-animals-npcs/enclosed/water/lava/blocks/light/biome/world/trail/respawn pos+dist) + compact recent<=5 + causeCounts; decision={ageSecs,dist,dy,dropsState,dropsExpireInSecs,recoveryScore,hazardScore,confidence}; 7d TTL, replaced each death, legacy backfill marked source=legacy-backfill with nearby=null' },
-    nearby, tasks, food, bed: (() => { try { return bedInfoSummary(now, (typeof bot !== 'undefined' && bot.entity) ? bot.entity.position : null) } catch { return null } })(), death: death || deathInfoSummary(now, null), recentEffects: actionInfoSummary(now), // BED_INFO_CACHE_V1 // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
+    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', materials: 'MATERIAL_INFO_V1 material stock facts per kind (wood/stone/coal/iron/torch/blocks/stick): carry/chest/total, recent burn, uses from real recipe costs, marginal/need/retrieve values decaying with stock, depositScore from slot pressure+death-drop value vs chest distance; no required stock number', food: 'FOOD_INFO_V1 food stock facts: carry/chest cooked+raw counts and counts-by-item, satiety value, endurance (sprint-blocks), marginal/acquire/retrieve/deposit scores; no required stock number', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log', bed: 'BED_INFO_CACHE_V1 known beds merged from both halves: name/color/pos/isRespawn+respawnConfirmed/source/placedAt/seenAt/age/dist/dy/anchorKind+anchorDist/placement/nearbyDanger/light + continuous keep/retrieve/replacement/travel/risk values; carriedBeds/wool/planks/canCraftBed/nearestSheepDist replacement facts; agent judges retrieve/keep/sleep/relocate', death: 'DEATH_INFO_CACHE_V1 last death (pos/dimension/cause/detail/message/goal/skill/vitalsBefore/drops+recoverBy/nearby hostiles-animals-npcs/enclosed/water/lava/blocks/light/biome/world/trail/respawn pos+dist) + compact recent<=5 + causeCounts; decision={ageSecs,dist,dy,dropsState,dropsExpireInSecs,recoveryScore,hazardScore,confidence}; 7d TTL, replaced each death, legacy backfill marked source=legacy-backfill with nearby=null' },
+    nearby, tasks, food, materials, bed: (() => { try { return bedInfoSummary(now, (typeof bot !== 'undefined' && bot.entity) ? bot.entity.position : null) } catch { return null } })(), death: death || deathInfoSummary(now, null), recentEffects: actionInfoSummary(now), // BED_INFO_CACHE_V1 // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
     anchors, chests,
@@ -2291,15 +2293,15 @@ function restockDeferDecision (name, dec) {
 function restockDeferNow (name) {
   try { return restockDeferDecision(name, mineRestockDecisionNow()) } catch { return false }
 }
-function storageExcess () { // 身上多餘物資量:超過保留量就該存箱,死亡不全失;ORGANIZE_V2含重複裝備/工作站/種子/羊毛/生食/貴重
-  let excess = Math.max(0, count('cobblestone') - 32) + Math.max(0, count('dirt') - 16) +
-    Math.max(0, countAny(LOGS) - 12) + Math.max(0, countAny(PLANKS) - 24) +
-    Math.max(0, count('coal') - 16) + Math.max(0, count('charcoal') - 16) + Math.max(0, count('torch') - 16) +
-    countAny(['gravel','granite','andesite','diorite','tuff']) + Math.max(0, count('raw_iron') - 6) +
-    Math.max(0, count('raw_copper') - 16) + Math.max(0, count('copper_ingot') - 16) + // ORGANIZE_NIGHT_CHEST_V1:粗銅100不計超額,存箱觸發低估
-    Math.max(0, count('iron_ingot') - 6) + Math.max(0, countAny(RAW_FOOD_ITEMS) - 4) +
-    Math.max(0, count('wheat_seeds') - 16) + Math.max(0, count('stick') - 16) +
-    countAny(['diamond','emerald','gold_ingot','raw_gold','lapis_lazuli','redstone','ancient_debris','netherite_ingot','ender_pearl','blaze_rod','enchanted_book']) * 4
+function storageExcess () { // MATERIAL_INFO_V1: carried bulk + death-drop value, continuous and log-scaled (each extra stack matters less than the last); no per-material carry quota. ORGANIZE_V2 duplicate gear/workstations/valuables still count.
+  const bulk = [[countAny(['cobblestone', 'cobbled_deepslate']), 0.8], [count('dirt'), 0.5],
+    [countAny(LOGS), 1.6], [countAny(PLANKS), 1.0], [count('coal') + count('charcoal'), 1.2],
+    [count('torch'), 1.2], [count('raw_iron') + count('iron_ingot'), 2.2],
+    [count('raw_copper') + count('copper_ingot'), 0.9], [countAny(RAW_FOOD_ITEMS), 1.0],
+    [count('wheat_seeds'), 0.7], [count('stick'), 0.7],
+    [countAny(['gravel', 'granite', 'andesite', 'diorite', 'tuff']), 0.35]]
+  let excess = bulk.reduce((a, [n, v]) => a + v * Math.log1p(Math.max(0, n)), 0)
+  excess += countAny(['diamond','emerald','gold_ingot','raw_gold','lapis_lazuli','redstone','ancient_debris','netherite_ingot','ender_pearl','blaze_rod','enchanted_book']) * 4
   try {
     const fam = {}
     for (const it of inv()) {
@@ -2312,61 +2314,95 @@ function storageExcess () { // 身上多餘物資量:超過保留量就該存箱
     }
     for (const [f, n] of Object.entries(fam)) excess += Math.max(0, n - (f === 'wool' ? 6 : 1)) * 4
   } catch {}
-  return excess
+  return Math.round(excess * 10) / 10
 }
-function needsStorage () { const r = foodReserve(); return storageExcess() >= 16 || r.stock.depositScore >= 7 || r.stock.retrieveScore >= 7 || (typeof freeSlots === 'function' && freeSlots() <= 4 && storageExcess() > 0) || (typeof reserveStock === 'function' && reserveStock().depositScore >= 18) } // FOOD_INFO_V1 deposit/retrieve priced by slot pressure + marginal value, no carry quota
+function needsStorage () { const r = foodReserve(); return storageExcess() >= 15 || r.stock.depositScore >= 7 || r.stock.retrieveScore >= 7 || (typeof freeSlots === 'function' && freeSlots() <= 4 && storageExcess() >= 5) || (typeof reserveStock === 'function' && reserveStock().depositScore >= 18) } // FOOD_INFO_V1+MATERIAL_INFO_V1: these cut points only compare a deposit trip's session effort against the slot/death-drop value it moves; they are not stock quotas
 
-// RESERVE_STOCK_V1 (2026-12-15 使用者:木材石材礦物等資源多備,避免消耗後重製沒素材)
-// 安全庫存是參考水位不是01門檻:總庫存=身上+箱子,缺口比例+近期消耗(burn)連續評分,
-// agent 依評分決定多採/順路加權/存箱調節;囤滿降權不擋主線,缺料時順路看到就多拿。
-const RESERVE_TARGETS = {
-  wood: { label: 'wood (log-equivalent)', target: 24, carry: 12, task: 'gatherWood' },
-  stone: { label: 'stone (cobblestone)', target: 64, carry: 32, task: 'mineStone' },
-  coal: { label: 'coal/charcoal', target: 32, carry: 16, task: 'mineCoal' },
-  iron: { label: 'iron (raw+ingots)', target: 24, carry: 6, task: 'mineIron' },
-  torch: { label: 'torches', target: 32, carry: 16, task: 'craftTorches' },
-  // FOOD_INFO_V1: cooked food removed from material reserve targets;
-  // food stock has no required number, priced by foodStockDecision instead.
-  blocks: { label: 'building blocks (cobblestone+dirt)', target: 64, carry: 32, task: 'mineStone' },
-  stick: { label: 'sticks', target: 16, carry: 8, task: 'craftChain' }
+// MATERIAL_INFO_V1 (2026-12-16 user principle, same as FOOD_INFO_V1: no
+// stocking requirement number for materials either -- just let it know how
+// much it has): wood/stone/coal/iron/torches/blocks/sticks are information,
+// not quotas. Carry/chest/total counts, recent burn, what the stock can
+// actually make or do (real recipe costs -- mechanism facts, not stocking
+// requirements), marginal value decaying exponentially as stock grows,
+// pack-slot pressure, chest distance and death-drop value are reported and
+// priced; the agent judges whether more stock is worth time/risk/slots.
+// decayScale only sets how fast marginal value falls; it is not a target to
+// reach, and marginal value never hits a hard "full" point.
+const MATERIAL_STOCK_INFO = {
+  wood: { label: 'wood (log-equivalent)', task: 'gatherWood', decayScale: 10, unitValue: 2.2, depositValue: 2 },
+  stone: { label: 'stone (cobblestone)', task: 'mineStone', decayScale: 26, unitValue: 0.9, depositValue: 1.2 },
+  coal: { label: 'coal/charcoal', task: 'mineCoal', decayScale: 14, unitValue: 1.6, depositValue: 2 },
+  iron: { label: 'iron (raw+ingots)', task: 'mineIron', decayScale: 9, unitValue: 3.4, depositValue: 3 },
+  torch: { label: 'torches', task: 'craftTorches', decayScale: 13, unitValue: 1.7, depositValue: 1.5 },
+  // FOOD_INFO_V1: cooked food is not a material kind; food stock has no
+  // required number and is priced by foodStockDecision instead.
+  blocks: { label: 'building blocks (cobblestone+dirt)', task: 'mineStone', decayScale: 26, unitValue: 0.7, depositValue: 0 },
+  stick: { label: 'sticks', task: 'craftChain', decayScale: 9, unitValue: 0.9, depositValue: 0.8 }
 }
-function reserveStockDecision (snap = {}) { // 純函式:缺口/消耗連續評分,無硬門檻
-  const items = {}; const need = {}; const deficits = []
-  let depositScore = 0
-  for (const [key, t] of Object.entries(RESERVE_TARGETS)) {
+function materialUses (key, total, carry) { // what the stock can do, from real recipe costs (mechanism facts, not requirements)
+  const t = Math.floor(total); const c = Math.floor(carry)
+  if (key === 'wood') { const planks = Math.floor(total * 4); return '~' + planks + ' planks = ' + Math.floor(planks / 8) + ' chests (recipe cost 8 planks) or ' + Math.floor(planks / 2) * 4 + ' sticks (2 planks -> 4 sticks) or ' + Math.floor(planks / 6) + ' shields (6 planks + 1 iron)' }
+  if (key === 'stone') return Math.floor(t / 3) + ' stone pickaxes (3 cobble + 2 sticks) or ' + Math.floor(t / 8) + ' furnaces (8 cobble) or ' + Math.floor(t / 2) + ' stone swords (2 cobble + 1 stick)'
+  if (key === 'coal') return 'smelts ' + t * 8 + ' items (1 coal = 8 smelts) or ' + t * 4 + ' torches with sticks (1 coal + 1 stick = 4 torches)'
+  if (key === 'iron') { const afford = [['shield', 1], ['sword', 2], ['pickaxe', 3], ['bucket', 3], ['helmet', 5], ['boots', 4], ['leggings', 7], ['chestplate', 8], ['full armor', 24], ['anvil', 31]].filter(([, cost]) => t >= cost).map(([n, cost]) => n + '(' + cost + ')'); return 'recipe costs shield1 sword2 pickaxe3 bucket3 helmet5 boots4 leggings7 chestplate8 full-armor24 anvil31; stock covers ' + (afford.join(' ') || 'none yet') }
+  if (key === 'torch') return 'each placed torch is light 14, spawn-proof where block light > 0 (about 13 blocks); carried ' + c + ' lights that many spots, a held torch emits no light'
+  if (key === 'blocks') return 'carried ' + c + ' = pillar ' + c + ' blocks high or seal ' + c + ' holes; total ' + t + ' building blocks'
+  if (key === 'stick') return 'handles for ' + Math.floor(t / 2) + ' pickaxes (2 sticks each) or ' + t * 4 + ' torches with coal (1 stick + 1 coal = 4 torches)'
+  return ''
+}
+function materialStockDecision (snap = {}) { // pure: stock facts + continuous marginal value, no quota
+  const items = {}; const need = {}; const ranked = []
+  const freeSlots = snap.freeSlots == null ? 9 : Math.max(0, snap.freeSlots)
+  const slotPressure = 1 / (1 + freeSlots / 4) // fewer free slots -> carrying bulk costs more
+  const chestAccess = snap.chestKnown === false ? 0.25 : Math.exp(-Math.max(0, snap.chestDist ?? 24) / 160)
+  let depositBulk = 0
+  for (const [key, t] of Object.entries(MATERIAL_STOCK_INFO)) {
     const v = snap[key] || {}
     const carry = Math.max(0, v.carry || 0); const chest = Math.max(0, v.chest || 0)
-    const burn = Math.max(0, v.burn || 0) // 近期消耗量:消耗越快,有效安全水位越高
-    const effTarget = Math.round(t.target * (1 + Math.min(1, burn / Math.max(1, t.target))))
+    const burn = Math.max(0, v.burn || 0) // recent consumption: faster burn raises the next unit's marginal value
     const total = carry + chest
-    const deficit = Math.max(0, effTarget - total)
-    const ratio = effTarget ? deficit / effTarget : 0
-    const carryDeficit = Math.max(0, t.carry - carry)
-    const carryExcess = Math.max(0, carry - t.carry)
-    // need 倍率給順路採集:全缺~2.0,半缺~1.1,囤滿0.15(仍可順手拿貴重/零繞路)
-    need[key] = +(0.15 + ratio * 1.85).toFixed(2)
-    const score = Math.round(ratio * 62 + (carryDeficit / Math.max(1, t.carry)) * 14 + Math.min(12, burn))
+    const accessible = carry + chest * chestAccess // chest stock counts, discounted by trip distance
+    const burnFactor = 1 + Math.min(1.5, burn / t.decayScale)
+    const marginalNorm = Math.min(1, Math.exp(-accessible / t.decayScale) * burnFactor)
+    const carryNorm = Math.min(1, Math.exp(-carry / (t.decayScale * 0.7)) * burnFactor)
+    const marginalValue = +(t.unitValue * marginalNorm).toFixed(6)
+    const marginalCarry = +(t.unitValue * carryNorm).toFixed(6)
+    // opportunistic multiplier: near 2.0 when stock is near zero, decaying
+    // toward a 0.15 floor (zero-detour pickup can still be worth it)
+    need[key] = +(0.15 + 1.85 * marginalNorm).toFixed(2)
+    const score = Math.round(62 * marginalNorm + 14 * carryNorm)
+    const retrieveScore = chest > 0 ? Math.round(20 * carryNorm * chestAccess * Math.min(1, Math.log1p(chest) / 3)) : 0
+    depositBulk += t.depositValue * Math.log1p(carry) // blocks overlap stone, depositValue 0 avoids double counting
     items[key] = { label: t.label, task: t.task, carry: +carry.toFixed(1), chest: +chest.toFixed(1), total: +total.toFixed(1),
-      target: t.target, effTarget, carryTarget: t.carry, deficit: +deficit.toFixed(1), ratio: +ratio.toFixed(2),
-      burn, need: need[key], score, carryDeficit: +carryDeficit.toFixed(1), carryExcess: +carryExcess.toFixed(1) }
-    if (deficit > 0) deficits.push({ key, ...items[key] })
-    // 身上超額且箱子未滿:存箱調節價值(死亡不全失,重製有素材)
-    if (carryExcess > 0 && chest < effTarget) depositScore += Math.min(18, carryExcess * 0.6)
+      burn, uses: materialUses(key, total, carry), marginalValue, marginalCarry,
+      need: need[key], score, retrieveScore,
+      deathDropValue: +(t.unitValue * Math.log1p(carry)).toFixed(1) }
+    ranked.push({ key, ...items[key] })
   }
-  deficits.sort((a, b) => b.score - a.score)
-  const top = deficits[0] || null
-  const summary = deficits.slice(0, 4).map(d => `${d.label} ${d.total}/${d.effTarget} (carry ${d.carry}+chest ${d.chest})`).join(', ') || 'safety stock full'
-  return { items, need, deficits, top, depositScore: Math.round(depositScore),
-    chestKnown: !!snap.chestKnown, summary,
-    reason: top ? `biggest gap: ${top.label} short ${top.deficit}, score ${top.score}, suggested ${top.task}; ${summary}` : summary }
+  ranked.sort((a, b) => b.marginalValue - a.marginalValue)
+  const top = ranked[0] || null
+  // deposit value: slot pressure + death-drop value of carried bulk, priced
+  // against chest access; no carried amount is "excess" by definition
+  const depositScore = Math.round(3 * slotPressure * (0.35 + 0.65 * chestAccess) * depositBulk)
+  const retrieveScore = ranked.reduce((a, d) => Math.max(a, d.retrieveScore), 0)
+  const summary = ranked.map(d => d.label + ' carry ' + d.carry + ' + chest ' + d.chest + ' = ' + d.total +
+    ' (burn ' + d.burn + '; ' + d.uses + '; marginal ' + d.marginalValue + ')').join(', ') +
+    '; no material quota exists, judge more stock vs time/risk/slots'
+  return { items, need, ranked, top, depositScore, retrieveScore,
+    freeSlots, slotPressure: +slotPressure.toFixed(2), chestKnown: !!snap.chestKnown,
+    chestDist: snap.chestDist ?? null, summary,
+    reason: top ? 'highest marginal value: ' + top.label + ' total ' + top.total + ' (carry ' + top.carry + ' + chest ' + top.chest + '), marginal ' + top.marginalValue + ', burn ' + top.burn + '; ' + top.uses + '; gathering via ' + top.task + ' is worth it only if the agent judges it beats other work (no quota)' : summary }
 }
+const reserveStockDecision = materialStockDecision // MATERIAL_INFO_V1 compat alias
 function _chestSum (names) { return names.reduce((a, n) => a + chestCount(n), 0) }
 function reserveSnapshot () {
   const woodCarry = countAny(LOGS) + countAny(PLANKS) / 4
   const woodChest = _chestSum(LOGS) + _chestSum(PLANKS) / 4
   const burn = (memory && memory.reserveBurn) || {}
   const mk = (carry, chest, key) => ({ carry, chest, burn: burn[key] || 0 })
-  return { chestKnown: !!(memory.chest && memory.chestAt),
+  let chestDist = null
+  try { if (memory.chest && bot.entity) chestDist = Math.round(bot.entity.position.distanceTo(new Vec3(memory.chest.x, memory.chest.y, memory.chest.z))) } catch {}
+  return { chestKnown: !!(memory.chest && memory.chestAt), chestDist, freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, // MATERIAL_INFO_V1
     wood: mk(woodCarry, woodChest, 'wood'),
     stone: mk(countAny(['cobblestone', 'cobbled_deepslate']), _chestSum(['cobblestone', 'cobbled_deepslate']), 'stone'),
     coal: mk(count('coal') + count('charcoal'), _chestSum(['coal', 'charcoal']), 'coal'),
@@ -2378,14 +2414,14 @@ function reserveSnapshot () {
 let _reserveSampleAt = 0; let _reserveLastTotals = null
 function reserveStock () {
   const snap = reserveSnapshot()
-  // 消耗追蹤:每60秒取樣總庫存,減少量累入 burn(衰減),讓常消耗的資源自動提高備料水位
+  // 消耗追蹤:每60秒取樣總庫存,減少量累入 burn(衰減);常消耗的材料邊際價值自動升高(MATERIAL_INFO_V1,不是提高配額)
   try {
     const now = Date.now()
     if (now - _reserveSampleAt >= 60000) {
-      const totals = {}; for (const k of Object.keys(RESERVE_TARGETS)) totals[k] = (snap[k].carry || 0) + (snap[k].chest || 0)
+      const totals = {}; for (const k of Object.keys(MATERIAL_STOCK_INFO)) totals[k] = (snap[k].carry || 0) + (snap[k].chest || 0)
       if (_reserveLastTotals && memory) {
         memory.reserveBurn = memory.reserveBurn || {}
-        for (const k of Object.keys(RESERVE_TARGETS)) {
+        for (const k of Object.keys(MATERIAL_STOCK_INFO)) {
           const used = Math.max(0, (_reserveLastTotals[k] || 0) - totals[k])
           memory.reserveBurn[k] = +(((memory.reserveBurn[k] || 0) * 0.7) + used).toFixed(1)
           snap[k].burn = memory.reserveBurn[k]
@@ -2395,7 +2431,7 @@ function reserveStock () {
       _reserveLastTotals = totals; _reserveSampleAt = now
     }
   } catch {}
-  return reserveStockDecision(snap)
+  return materialStockDecision(snap)
 }
 // audit-1425:無箱且木板<8/原木<2/附近無箱/舊箱>64時 chestStore 0秒必失敗,佇列卻反覆重排熔斷刷規劃觸發;先判可行才排存箱,不可行先砍樹補木板(同時供盾6木板)
 function chestFeasible () {
@@ -2420,14 +2456,13 @@ function beginnerChecklist () {
   const excess = typeof storageExcess === 'function' ? storageExcess() : 0
   let next = 'Main-line advance'
   if (!has('stone_pickaxe')) next = 'wooden pickaxe first -> 3 cobblestone -> stone pickaxe, do not queue iron mining'
-  else if (excess >= 32) next = 'Store excess supplies in chest before going out/mining'
-  else if (typeof freeSlots === 'function' && freeSlots() <= 6) next = 'organize inventory, keep at least 6 free slots'
+  else if (excess >= 22) next = 'Carried bulk/death-drop value ' + excess + ' is high; depositing in a chest before going out/mining is priced against the trip (no carry quota)' // MATERIAL_INFO_V1
+  else if (typeof freeSlots === 'function' && freeSlots() <= 6) next = 'organize inventory: free slots ' + freeSlots() + ', slot pressure raises the value of depositing bulk (no required free-slot count)' // MATERIAL_INFO_V1
   else if (!anchors.bed && !carryKit.bed && typeof bedOpportunity === 'function' && bedOpportunity().ok) next = 'Opportunistic bed:' + bedOpportunity().reason
   else if (!anchors.chest && !carryKit.chest) next = 'make chest from 8 planks beside bed/furnace to store supplies'
-  else if (carryKit.torch < 8) next = 'Burn charcoal, top torches up to 16'
-  else next = 'Food stock facts (no quota): carried cooked ' + carryKit.food + ', chest cooked ' + carryKit.chestFood + '; judge more stock by marginal value vs time/risk/slots' // FOOD_INFO_V1
+  else next = 'Stock facts (no quota): carried cooked ' + carryKit.food + ', chest cooked ' + carryKit.chestFood + '; materials: ' + (() => { try { return reserveStock().summary } catch { return 'unknown' } })() + '; judge more stock by marginal value vs time/risk/slots' // FOOD_INFO_V1+MATERIAL_INFO_V1
   return { anchors, carryKit, freeSlots: typeof freeSlots === 'function' ? freeSlots() : null,
-    storageExcess: excess, pickDurability: dur('stone_pickaxe') ?? dur('iron_pickaxe'),
+    storageExcess: excess, materialStock: (() => { try { return reserveStock() } catch { return null } })(), pickDurability: dur('stone_pickaxe') ?? dur('iron_pickaxe'),
     swordDurability: dur('stone_sword') ?? dur('iron_sword'), nextBasicAction: next,
     axes: 'X east+ Z south+ Y up, sunrise east, sunset west' }
 }
@@ -2526,7 +2561,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       if (_org && (_org.free <= 6 || _org.score >= 34)) push(needsStorage() ? 'chestStore' : 'organizeInventory',
         (needsStorage() ? 'stash in chest, organize supplies' : 'organize backpack') + ' fragmentation ' + _org.score + ': ' + _org.reason, []) }
     { const _rc = respawnChestInfo(); if (_rc.score >= 55) push('respawnChest', 'Respawn-point supply chest:' + _rc.reason, []) } // RESPAWN_CHEST_V1 機會評分排入,agent/planner可改判,非許可門檻
-    { const _rs = reserveStock(); if (_rs.top && _rs.top.score >= 42 && has('stone_pickaxe')) push(_rs.top.task, 'material prep gap:' + _rs.reason, ['stone_pickaxe','stone_axe','stone_sword']); if (_rs.depositScore >= 24 && chestFeasible()) push('chestStore', 'Material prep chest-storage adjustment:' + _rs.summary, []) } // RESERVE_STOCK_V1缺口評分排入佇列,非01門檻
+    { const _rs = reserveStock(); if (_rs.top && _rs.top.score >= 42 && has('stone_pickaxe')) push(_rs.top.task, 'material marginal value:' + _rs.reason, ['stone_pickaxe','stone_axe','stone_sword']); if (_rs.depositScore >= 24 && chestFeasible()) push('chestStore', 'Deposit carried bulk by slot/death-drop value:' + _rs.summary, []) } // MATERIAL_INFO_V1: score cut points compare session effort vs marginal value, they are not stock quotas
     if (!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) push('getWoolBed', 'has bed/wool: weigh returning to starterBase/home to place bed, sleep, set respawn, record places.bed', []) // BED_HOME_V1
     const hasPick = inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 any tier counts
     if (!hasPick) { push('gatherWood', 'Chop tree', ['stone_axe']); push('craftChain', 'Craft wooden pickaxe', []); push('mineStone', 'Dig stone', ['wooden_pickaxe']); push('collectFood', 'Collect food opportunistically', ['stone_sword']) }
@@ -2553,7 +2588,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('farmStart', 'Build farm gradually, keep seeds', ['stone_hoe'])
       if (!memory.animalPen) push('animalPen', 'Gradually build animal pen and keep breeding stock', PLANKS.map(n => n.replace('_planks', '_fence')))
       else push('breedAnimals', 'Breed livestock (keep feed)', [])
-      if (reserve.stock.depositScore >= 7 || storageExcess() > 0) push('chestStore', 'Deposit by slot pressure/death-loss value: ' + reserve.stock.summary, []) // FOOD_INFO_V1
+      if (reserve.stock.depositScore >= 7 || storageExcess() >= 10) push('chestStore', 'Deposit by slot pressure/death-loss value: ' + reserve.stock.summary, []) // FOOD_INFO_V1+MATERIAL_INFO_V1 effort cut, not a quota
     }
     else if (needsStorage() && bot.health >= 6) { push('chestStore', 'chest stores excess cobblestone, wood, food, tools', []); if (foodExpeditionOk('mine')) push('mineIron', 'Food check passed, open-air/staircase mine iron', ['stone_pickaxe']); push('smeltIron', 'Smelt raw iron to make shield', []) }
     else if (!ironGearDone() && ironReady()) { // BOLD 挖鐵不再被食物庫存門擋
@@ -4463,7 +4498,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material reserve stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -6146,11 +6181,11 @@ async function opportunisticCollect (context = '') {
       await collectDrops(10); did++
     }
     // 2) 方塊類:一次掃描全部候選
-    const _reserve = reserveStock() // RESERVE_STOCK_V1:順路加權看總庫存(身上+箱子)+消耗,不只看身上
+    const _reserve = reserveStock() // MATERIAL_INFO_V1:順路加權看邊際價值(身上+箱子存量+消耗),不看配額缺口
     const needLog = _reserve.need.wood
     const needStone = _reserve.need.stone
-    const needFood = _reserve.need.food
-    log('[prepare materials]', context, _reserve.reason, 'Chest deposit score', _reserve.depositScore)
+    const needFood = +(0.15 + 1.85 * Math.min(1, foodReserve().stock.marginalValue)).toFixed(2) // FOOD_INFO_V1 marginal value, no food quota
+    log('[material stock]', context, _reserve.reason, 'Chest deposit score', _reserve.depositScore)
     const candNames = [...Object.keys(OPP_ORES), ...LOGS, ...Object.keys(OPP_CROPS), ...Object.keys(OPP_SALVAGE),
       'sweet_berry_bush','sugar_cane','melon','pumpkin','hay_block','stone','sand','clay','bamboo','spawner']
     const pts = findBlocks(candNames, 18, 96)
@@ -6161,7 +6196,7 @@ async function opportunisticCollect (context = '') {
       if (dy > 6) continue
       if (__oppFailed.get(pt.toString()) > Date.now()) continue
       let value = 0; let need = 1; let kind = ''; var salvageReason = ''
-      if (OPP_ORES[b.name]) { value = OPP_ORES[b.name]; kind = 'ore'; need = /coal/.test(b.name) ? _reserve.need.coal : /iron/.test(b.name) ? _reserve.need.iron : /copper/.test(b.name) ? Math.max(0.4, _reserve.need.iron * 0.6) : 1 } // RESERVE_STOCK_V1煤鐵缺口加權
+      if (OPP_ORES[b.name]) { value = OPP_ORES[b.name]; kind = 'ore'; need = /coal/.test(b.name) ? _reserve.need.coal : /iron/.test(b.name) ? _reserve.need.iron : /copper/.test(b.name) ? Math.max(0.4, _reserve.need.iron * 0.6) : 1 } // MATERIAL_INFO_V1煤鐵邊際價值加權
       else if (LOGS.includes(b.name)) { value = 32; need = needLog; kind = 'log' }
       else if (OPP_CROPS[b.name] != null) {
         const age = b.getProperties ? Number(b.getProperties().age) : b.metadata
@@ -6173,7 +6208,7 @@ async function opportunisticCollect (context = '') {
       else if (b.name === 'melon' || b.name === 'pumpkin') { value = 40; need = needFood; kind = 'crop' }
       else if (b.name === 'hay_block') { value = 48; need = needFood; kind = 'hay' }
       else if (b.name === 'stone') { value = 22; need = needStone; kind = 'stone' }
-      else if (b.name === 'sand' || b.name === 'clay') { value = 20; need = _reserve.need.blocks; kind = 'material' } // RESERVE_STOCK_V1
+      else if (b.name === 'sand' || b.name === 'clay') { value = 20; need = _reserve.need.blocks; kind = 'material' } // MATERIAL_INFO_V1
       else if (b.name === 'bamboo') { value = 24; need = Math.max(0.3, needLog * 0.7); kind = 'cane' }
       else if (b.name === 'spawner') { recordPlaceMemory('danger', 'spawner', pt); continue } // 刷怪籠只記錄不拆(經驗農場/危險)
       else if (OPP_SALVAGE[b.name]) { // SALVAGE_V2:路邊物資物盡其用
@@ -6236,8 +6271,8 @@ async function opportunisticCollect (context = '') {
         }
       } else __oppFailed.set(c.pt.toString(), Date.now() + 180000)
     }
-    // 3) 近身動物:有武器+食物不足+順路才打,不遠追
-    if (did < 8 && Date.now() - t0 < budgetMs && _reserve.items.food.deficit > 0 && inv().some(i => /_sword$|_axe$/.test(i.name))) { // RESERVE_STOCK_V1熟食總庫存缺口才順路打獵
+    // 3) 近身動物:有武器+順路才打,不遠追;食物邊際價值定價(存量高時 need 低,opportunisticDecision 自然不打)
+    if (did < 8 && Date.now() - t0 < budgetMs && inv().some(i => /_sword$|_axe$/.test(i.name))) { // FOOD_INFO_V1+MATERIAL_INFO_V1
       const animal = Object.values(bot.entities).filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && p.distanceTo(e.position) <= 12 && Math.abs(e.position.y - p.y) <= 3)
         .sort((a, b) => p.distanceTo(a.position) - p.distanceTo(b.position))[0]
       if (animal && opportunisticDecision({ value: 55, dist: p.distanceTo(animal.position), hostileDist, hp: bot.health, need: needFood }).take) {
@@ -6707,6 +6742,13 @@ function organizeTransferPlan (carry = {}, chest = {}, opts = {}) {
   const addWd = (name, n, pri) => { n = Math.min(Math.floor(n || 0), k(name)); if (n > 0) wd.push({ name, count: n, pri }) }
   const total = names => names.reduce((a, n) => a + c(n), 0)
   const chestTotal = names => names.reduce((a, n) => a + k(n), 0)
+  // MATERIAL_INFO_V1: how much of a material stays carried is priced, not a
+  // fixed keep number: keepAmt rises with the material's marginal value and
+  // with free pack slots, and falls as slot pressure grows. Deposit and
+  // withdraw amounts both derive from it, so they vary with the situation.
+  const _freeSlots0 = opts.freeSlots == null ? 9 : Math.max(0, opts.freeSlots)
+  const _slotCost = 0.18 + Math.exp(-_freeSlots0 / 5)
+  const keepAmt = (scale, value) => Math.round(scale * Math.log(1 + value / _slotCost))
   // 1) 貴重全存(死亡不失),垃圾永不存
   for (const n of ['diamond','emerald','gold_ingot','raw_gold','lapis_lazuli','redstone','ancient_debris','netherite_ingot','ender_pearl','blaze_rod','ghast_tear','name_tag','saddle','enchanted_book','nether_star','dragon_egg','heart_of_the_sea']) addDep(n, c(n), 100)
   // 2) 重複裝備:每家族身上留最佳1件,其餘存箱當備份
@@ -6724,7 +6766,7 @@ function organizeTransferPlan (carry = {}, chest = {}, opts = {}) {
   for (const n of ['shield','bow','crossbow','fishing_rod','shears','flint_and_steel','totem_of_undying','elytra','trident']) {
     addDep(n, c(n) - 1, 90); if (!c(n)) addWd(n, 1, 95)
   }
-  addDep('arrow', c('arrow') - 32, 60); if (c('bow') + k('bow') > 0 && c('arrow') < 16) addWd('arrow', 16 - c('arrow'), 70)
+  addDep('arrow', c('arrow') - keepAmt(18, 1.2), 60); if (c('bow') + k('bow') > 0) addWd('arrow', keepAmt(18, 1.2) - c('arrow'), 70) // MATERIAL_INFO_V1
   // 3) FOOD_INFO_V1 food balance by information, no required carried count:
   // deposit cooked food only for slot pressure / death-loss value beyond
   // near-term eating value; withdraw enough satiety value for the current
@@ -6750,7 +6792,7 @@ function organizeTransferPlan (carry = {}, chest = {}, opts = {}) {
       const m = Math.min(c(n), Math.ceil(excessValue / unit)); addDep(n, m, 85); excessValue -= m * unit
     }
   }
-  let rawExcess = Math.max(0, total(RAW_FOOD_ITEMS) - 4)
+  let rawExcess = Math.max(0, total(RAW_FOOD_ITEMS) - keepAmt(3, 1)) // MATERIAL_INFO_V1 raw-food carry priced by slot pressure
   for (const n of RAW_FOOD_ITEMS) { const m = Math.min(rawExcess, c(n)); addDep(n, m, 55); rawExcess -= m }
   if (_stock.carryValue < _eatValue && chestTotal(COOKED_FOODS.concat(RAW_FOOD_ITEMS)) > 0) {
     let needValue = _eatValue - _stock.carryValue
@@ -6775,41 +6817,50 @@ function organizeTransferPlan (carry = {}, chest = {}, opts = {}) {
     for (const n of names) { const keep = Math.min(keepLeft, c(n)); keepLeft -= keep; addDep(n, c(n) - keep, 75) }
     if (!names.length) { const cn = Object.keys(chest).find(n => n.endsWith(suffix) && k(n) > 0); if (cn) addWd(cn, 1, 72) }
   }
-  // 5) 材料保留水位(身上夠用即可,超額存箱;缺料從箱補,不重採)
-  const keepMap = { raw_iron: 6, iron_ingot: 6, raw_copper: 16, copper_ingot: 16, coal: 16, charcoal: 16,
-    torch: 16, stick: 16, cobblestone: 32, cobbled_deepslate: 32, dirt: 16, sand: 16, red_sand: 16,
-    stone: 16, deepslate: 16, netherrack: 16, end_stone: 16, obsidian: 4, flint: 8, gravel: 0,
-    granite: 0, andesite: 0, diorite: 0, tuff: 0, wheat: 8, egg: 8, sugar_cane: 8, bamboo: 16,
-    leather: 16, string: 16, bone: 16, feather: 16, gunpowder: 16, slime_ball: 16, quartz: 16,
-    wheat_seeds: 16, beetroot_seeds: 8, melon_seeds: 8, pumpkin_seeds: 8, carrot: 8, potato: 8, beetroot: 8,
-    bone_meal: 16, honeycomb: 8, ink_sac: 8, glow_ink_sac: 8, prismarine_shard: 16, amethyst_shard: 16 }
-  for (const [n, keep] of Object.entries(keepMap)) addDep(n, c(n) - keep, n === 'iron_ingot' || n === 'raw_iron' ? 82 : 50)
-  // 木材總量調節(從數量最多的種類存出)
-  let logExcess = Math.max(0, total(LOGS) - 12)
+  // 5) MATERIAL_INFO_V1 material balance by marginal value, no keep quota:
+  // each kind has a decay scale + unit value (how fast carrying more stops
+  // mattering); keepAmt prices slot pressure against that value. Deposit
+  // moves carried stock above the priced amount, withdraw tops up below it
+  // from the chest instead of re-gathering. Amounts vary with free slots.
+  const matParams = { raw_iron: [4, 3], iron_ingot: [4, 3], raw_copper: [9, 1.2], copper_ingot: [9, 1.2],
+    coal: [9, 1.6], charcoal: [9, 1.6], torch: [9, 1.7], stick: [9, 0.9],
+    cobblestone: [18, 0.8], cobbled_deepslate: [18, 0.8], dirt: [12, 0.6], sand: [12, 0.6],
+    red_sand: [12, 0.6], stone: [12, 0.6], deepslate: [12, 0.6], netherrack: [12, 0.6],
+    end_stone: [12, 0.6], obsidian: [3, 2], flint: [6, 0.8], gravel: [9, 0], granite: [9, 0],
+    andesite: [9, 0], diorite: [9, 0], tuff: [9, 0], wheat: [6, 0.8], egg: [6, 0.8],
+    sugar_cane: [6, 0.8], bamboo: [9, 0.8], leather: [9, 1], string: [9, 1], bone: [9, 1],
+    feather: [9, 1], gunpowder: [9, 1], slime_ball: [9, 1], quartz: [9, 1],
+    wheat_seeds: [9, 0.7], beetroot_seeds: [6, 0.7], melon_seeds: [6, 0.7], pumpkin_seeds: [6, 0.7],
+    carrot: [6, 0.8], potato: [6, 0.8], beetroot: [6, 0.8], bone_meal: [9, 1],
+    honeycomb: [6, 0.8], ink_sac: [6, 0.8], glow_ink_sac: [6, 0.8], prismarine_shard: [6, 0.8], amethyst_shard: [6, 0.8] }
+  for (const [n, [scale, value]] of Object.entries(matParams)) addDep(n, c(n) - keepAmt(scale, value), n === 'iron_ingot' || n === 'raw_iron' ? 82 : 50)
+  // wood/wool totals priced the same way (deposit from the largest stacks)
+  let logExcess = Math.max(0, total(LOGS) - keepAmt(7, 2.2))
   for (const n of [...LOGS].sort((a, b) => c(b) - c(a))) { const m = Math.min(logExcess, c(n)); addDep(n, m, 52); logExcess -= m }
-  let plankExcess = Math.max(0, total(PLANKS) - 24)
+  let plankExcess = Math.max(0, total(PLANKS) - keepAmt(14, 1))
   for (const n of [...PLANKS].sort((a, b) => c(b) - c(a))) { const m = Math.min(plankExcess, c(n)); addDep(n, m, 52); plankExcess -= m }
-  let woolExcess = Math.max(0, Object.keys(carry).filter(n => n.endsWith('_wool')).reduce((a, n) => a + c(n), 0) - 6)
+  let woolExcess = Math.max(0, Object.keys(carry).filter(n => n.endsWith('_wool')).reduce((a, n) => a + c(n), 0) - keepAmt(4, 1.2))
   for (const n of Object.keys(carry).filter(n => n.endsWith('_wool')).sort((a, b) => c(b) - c(a))) { const m = Math.min(woolExcess, c(n)); addDep(n, m, 48); woolExcess -= m }
-  for (const n of Object.keys(carry).filter(n => n.endsWith('_sapling'))) addDep(n, c(n) - 4, 40)
-  for (const [suffix, keep] of [['_door',1],['_fence',8],['_fence_gate',2],['_trapdoor',2],['_sign',4],['_hanging_sign',2],['_dye',8]]) {
-    let excess = Math.max(0, Object.keys(carry).filter(n => n.endsWith(suffix)).reduce((a, n) => a + c(n), 0) - keep)
+  for (const n of Object.keys(carry).filter(n => n.endsWith('_sapling'))) addDep(n, c(n) - keepAmt(3, 0.8), 40)
+  for (const [suffix, scale, value] of [['_door', 1, 1.5], ['_fence', 6, 0.8], ['_fence_gate', 2, 1], ['_trapdoor', 2, 1], ['_sign', 3, 0.8], ['_hanging_sign', 2, 0.8], ['_dye', 6, 0.7]]) {
+    let excess = Math.max(0, Object.keys(carry).filter(n => n.endsWith(suffix)).reduce((a, n) => a + c(n), 0) - keepAmt(scale, value))
     for (const n of Object.keys(carry).filter(n => n.endsWith(suffix)).sort((a, b) => c(b) - c(a))) { const m = Math.min(excess, c(n)); addDep(n, m, 42); excess -= m }
   }
-  addDep('ladder', c('ladder') - 8, 42); addDep('rail', c('rail') - 16, 42)
+  addDep('ladder', c('ladder') - keepAmt(6, 0.8), 42); addDep('rail', c('rail') - keepAmt(9, 0.9), 42)
   // 裝飾/低價值:存箱不丟(花/葉/珊瑚等),釋放背包格
-  for (const n of Object.keys(carry)) if (itemCategory(n) === 10 && !(n in keepMap)) addDep(n, c(n), 30)
-  // 取回補給水位
-  if (c('torch') < 16) addWd('torch', 16 - c('torch'), 78)
-  if (c('cobblestone') + c('dirt') < 32) { let need = 32 - c('cobblestone') - c('dirt'); for (const n of ['cobblestone','dirt','cobbled_deepslate']) { const m = Math.min(need, k(n)); addWd(n, m, 65); need -= m; if (!need) break } }
-  if (c('stick') < 8) addWd('stick', 8 - c('stick'), 62)
-  if (total(LOGS) + total(PLANKS) / 4 < 8) { const n = LOGS.find(x => k(x) > 0); if (n) addWd(n, Math.min(8, k(n)), 62) }
-  if (c('coal') + c('charcoal') < 8) { let need = 8 - c('coal') - c('charcoal'); for (const n of ['coal','charcoal']) { const m = Math.min(need, k(n)); addWd(n, m, 68); need -= m; if (!need) break } }
-  if (c('iron_ingot') < 6 && (!Object.keys(carry).some(n => n.endsWith('_pickaxe')) || !c('shield'))) addWd('iron_ingot', 6 - c('iron_ingot'), 76)
-  for (const [n, keep] of [['wheat_seeds',16],['carrot',8],['potato',8],['beetroot_seeds',8],['bone',8],['string',8],['leather',8],['flint',8]]) if (c(n) < keep) addWd(n, keep - c(n), 45)
+  for (const n of Object.keys(carry)) if (itemCategory(n) === 10 && !(n in matParams)) addDep(n, c(n), 30)
+  // withdraw: top up toward the priced carry amount from chest stock
+  // (marginal value of carried stock vs slot cost), never to a fixed level
+  addWd('torch', keepAmt(9, 1.7) - c('torch'), 78)
+  { let need = keepAmt(18, 0.8) - c('cobblestone') - c('dirt'); for (const n of ['cobblestone','dirt','cobbled_deepslate']) { const m = Math.min(Math.max(0, need), k(n)); addWd(n, m, 65); need -= m; if (need <= 0) break } }
+  addWd('stick', keepAmt(9, 0.9) - c('stick'), 62)
+  if (total(LOGS) + total(PLANKS) / 4 < keepAmt(7, 2.2)) { const n = LOGS.find(x => k(x) > 0); if (n) addWd(n, Math.min(keepAmt(7, 2.2), k(n)), 62) }
+  { let need = keepAmt(9, 1.6) - c('coal') - c('charcoal'); for (const n of ['coal','charcoal']) { const m = Math.min(Math.max(0, need), k(n)); addWd(n, m, 68); need -= m; if (need <= 0) break } }
+  if (!Object.keys(carry).some(n => n.endsWith('_pickaxe')) || !c('shield')) addWd('iron_ingot', keepAmt(4, 3) - c('iron_ingot'), 76)
+  for (const [n, scale, value] of [['wheat_seeds', 9, 0.7], ['carrot', 6, 0.8], ['potato', 6, 0.8], ['beetroot_seeds', 6, 0.7], ['bone', 9, 1], ['string', 9, 1], ['leather', 9, 1], ['flint', 6, 0.8]]) addWd(n, keepAmt(scale, value) - c(n), 45)
   const woolCarry = Object.keys(carry).filter(n => n.endsWith('_wool')).reduce((a, n) => a + c(n), 0)
   const hasBed = Object.keys(carry).some(n => n.endsWith('_bed') && c(n) > 0)
-  if (!hasBed && woolCarry < 3) { let need = 3 - woolCarry; for (const n of Object.keys(chest).filter(x => x.endsWith('_wool'))) { const m = Math.min(need, k(n)); addWd(n, m, 58); need -= m; if (!need) break } }
+  if (!hasBed && woolCarry < 3) { let need = 3 - woolCarry; for (const n of Object.keys(chest).filter(x => x.endsWith('_wool'))) { const m = Math.min(need, k(n)); addWd(n, m, 58); need -= m; if (!need) break } } // bed recipe cost is 3 same-color wool (mechanism fact, not a stocking quota)
   // 箱內垃圾清理:箱快滿才清出(取出後丟棄),不為了垃圾專程開箱搬運
   const cleanup = []
   if ((opts.chestFreeSlots == null ? 27 : opts.chestFreeSlots) <= 3 && !opts.enclosed && (opts.freeSlots == null ? 9 : opts.freeSlots) >= 2) {
@@ -7150,7 +7201,7 @@ async function findBaseChest () {
   if (memory.chest) {
     const pos = new Vec3(memory.chest.x, memory.chest.y, memory.chest.z)
     if (bot.entity.position.distanceTo(pos) < 24) { // 生存硬化:回床後箱子約6-10格也要能取備份
-      if (bot.entity.position.distanceTo(pos) > 6 && nightRisk().mustShelter && canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 32)) { // ORGANIZE_NIGHT_CHEST_V1b:實證沒帶箱、舊箱19格、organize Chest access false,圓石/粗銅只增不減
+      if (bot.entity.position.distanceTo(pos) > 6 && nightRisk().mustShelter && canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 20)) { // ORGANIZE_NIGHT_CHEST_V1b:實證沒帶箱、舊箱19格、organize Chest access false,圓石/粗銅只增不減
         if (await craftLocalChest()) { const placed = await placeCarriedChest('night shelter local chest (crafted), old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess()); if (placed) return placed }
       }
       const b = bot.blockAt(pos)
@@ -7161,7 +7212,7 @@ async function findBaseChest () {
       // ORGANIZE_NIGHT_CHEST_V1:10:58彈幕實證帶chest、圓石328/粗銅100、舊箱45格,
       // mustShelter先return null使就地放箱永遠輪不到,整理只能丟了撿回。帶箱且超額/空格少
       // 先在庇護所就地放箱存(不外出),舊箱內容仍在places清單不遺失;放不了才依夜間權衡延後。
-      if (canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 32)) {
+      if (canCraftLocalChest() && (freeSlots() <= 8 || storageExcess() >= 20)) {
         if (await craftLocalChest()) { const placed = await placeCarriedChest('old chest ' + Math.round(bot.entity.position.distanceTo(pos)) + ' blocks away, excess ' + storageExcess() + ', free ' + freeSlots() + (_r.mustShelter ? ', night shelter local chest' : ''))
         if (placed) return placed }
       }
@@ -8529,7 +8580,11 @@ function exploreGate (purpose = 'filler', reason = '', toolsExempt = false) {
 // 床價值=重生點+睡覺跳夜,但封閉庇護+火把可過夜,床不是開局阻塞項。
 // 只有羊<=32格順手/同色羊毛>=3/已有床物品/村莊床<=32格才做床;禁止遠征找羊、禁止為床停下食物/基地/鐵。
 function bedOpportunityDecision (s) { // NO_THRESHOLD:床門刪除,距離/羊毛只供評分
-  if (s.hasBed) return { ok: false, done: true, reason: 'Already have bed/respawn point' }
+  // BED_RELOCATE_V1: a respawn bed far from every base anchor is not "done";
+  // its keep value decays with anchor distance (bedValueDecision), so a
+  // known far bed stays a retrieve/relocate opportunity priced by distance.
+  if (s.hasBed && (s.placedBedAnchorDist == null || s.placedBedAnchorDist <= 24)) return { ok: false, done: true, reason: 'Already have bed/respawn point at a base anchor' }
+  if (s.hasBed) return { ok: true, via: 'retrieveKnownBed', reason: 'Respawn bed is ' + Math.round(s.placedBedAnchorDist) + ' blocks from base anchors; retrieving/relocating a known bed is priced against keeping it' }
   const via = s.bedItem ? 'bedItem' : s.woolSameColor >= 3 ? 'wool' : s.villageBedDist <= 48 ? 'villageBed' : 'sheep'
   return { ok: true, via, reason: 'NO_THRESHOLD bed opportunity info: sheep' + (s.sheepDist >= 999 ? 'Not seen' : Math.round(s.sheepDist) + ' blocks') + ' wool' + s.woolSameColor + ' village bed' + (s.villageBedDist >= 999 ? 'Not seen' : Math.round(s.villageBedDist) + ' blocks') }
 }
@@ -8539,13 +8594,13 @@ function envTaskScoreDecision (s) {
   const rows = [
     { id: 'collectFood', score: Math.round((s.foodAcquireScore != null ? s.foodAcquireScore * 3.2 : 58 * Math.exp(-Math.max(0, s.cooked) / 5)) + (s.animalsDist <= 32 ? 20 : 0) + (s.rawFood > 0 ? 25 : 0) + (s.farm ? 15 : 0) - outdoorPenalty), reason: 'Cooked carried ' + s.cooked + ' chest ' + (s.chestCooked ?? '?') + ' marginal acquire score ' + (s.foodAcquireScore ?? '?') + ' (no quota) animals' + (s.animalsDist >= 999 ? 'none' : Math.round(s.animalsDist) + ' blocks') }, // FOOD_INFO_V1
     { id: 'starterBase', score: s.homeBuild ? s.homeBuild.score : ((s.starterDone ? -20 : 40) + (s.buildOk ? 20 : -30) - outdoorPenalty), reason: s.homeBuild ? ('house-building tradeoff:' + s.homeBuild.reason) : (s.starterDone ? 'Base complete' : 'Small base unfinished') }, // HOME_BUILD_V1
-    { id: 'chestStore', score: (s.needsStorage ? 45 : 0) + (s.chestKnown ? 10 : 0) + (s.reserve ? s.reserve.depositScore : 0), reason: s.reserve ? ('Material prep chest-storage adjustment' + s.reserve.depositScore + ' ' + s.reserve.summary) : (s.needsStorage ? 'Deposit surplus supplies in chest' : 'no storage pressure') }, // RESERVE_STOCK_V1
+    { id: 'chestStore', score: (s.needsStorage ? 45 : 0) + (s.chestKnown ? 10 : 0) + (s.reserve ? s.reserve.depositScore : 0), reason: s.reserve ? ('Deposit carried bulk by slot/death-drop value, score ' + s.reserve.depositScore + ' ' + s.reserve.summary) : (s.needsStorage ? 'Deposit surplus supplies in chest' : 'no storage pressure') }, // MATERIAL_INFO_V1
     { id: 'respawnChest', score: s.respawnChest ? s.respawnChest.score : 0, reason: s.respawnChest ? s.respawnChest.reason : 'respawn anchor not learned' }, // RESPAWN_CHEST_V1
-    { id: 'mineIron', score: (s.ironDone ? -20 : s.ironReady ? 65 : 15) + (s.ironDist <= 24 ? 25 : 0) + (s.reserve ? s.reserve.items.iron.score * 0.5 : 0) - outdoorPenalty, reason: s.reserve ? ('Iron material prep' + s.reserve.items.iron.total + '/' + s.reserve.items.iron.effTarget) : (s.ironDone ? 'Iron gear complete' : 'Iron shield/iron armor main line') }, // RESERVE_STOCK_V1
-    { id: 'mineStone', score: (s.reserve ? s.reserve.items.stone.score : 0) - outdoorPenalty, reason: s.reserve ? ('Stone material prep' + s.reserve.items.stone.total + '/' + s.reserve.items.stone.effTarget) : 'Stone' }, // RESERVE_STOCK_V1
-    { id: 'craftTorches', score: (s.reserve ? s.reserve.items.torch.score * 0.8 : 0) - outdoorPenalty * 0.5, reason: s.reserve ? ('Torch material prep' + s.reserve.items.torch.total + '/' + s.reserve.items.torch.effTarget) : 'torch' }, // RESERVE_STOCK_V1
-    { id: 'mineCoal', score: (s.torches < 8 ? 35 : 0) + (s.reserve ? s.reserve.items.coal.score * 0.7 : 0) - outdoorPenalty, reason: s.reserve ? ('Coal supplies' + s.reserve.items.coal.total + '/' + s.reserve.items.coal.effTarget + ' torch' + s.torches) : 'torch' + s.torches }, // RESERVE_STOCK_V1
-    { id: 'gatherWood', score: (s.planks < 8 ? 30 : 5) + (s.reserve ? s.reserve.items.wood.score * 0.8 : 0) - outdoorPenalty, reason: s.reserve ? ('Wood material prep' + s.reserve.items.wood.total + '/' + s.reserve.items.wood.effTarget + ' planks' + s.planks) : 'Planks' + s.planks }, // RESERVE_STOCK_V1
+    { id: 'mineIron', score: (s.ironDone ? -20 : s.ironReady ? 65 : 15) + (s.ironDist <= 24 ? 25 : 0) + (s.reserve ? s.reserve.items.iron.score * 0.5 : 0) - outdoorPenalty, reason: s.reserve ? ('Iron stock total ' + s.reserve.items.iron.total + ' marginal ' + s.reserve.items.iron.marginalValue + ' (' + s.reserve.items.iron.uses + ')') : (s.ironDone ? 'Iron gear complete' : 'Iron shield/iron armor main line') }, // MATERIAL_INFO_V1
+    { id: 'mineStone', score: (s.reserve ? s.reserve.items.stone.score : 0) - outdoorPenalty, reason: s.reserve ? ('Stone stock total ' + s.reserve.items.stone.total + ' marginal ' + s.reserve.items.stone.marginalValue + ' (' + s.reserve.items.stone.uses + ')') : 'Stone' }, // MATERIAL_INFO_V1
+    { id: 'craftTorches', score: (s.reserve ? s.reserve.items.torch.score * 0.8 : 0) - outdoorPenalty * 0.5, reason: s.reserve ? ('Torch stock total ' + s.reserve.items.torch.total + ' marginal ' + s.reserve.items.torch.marginalValue + ' (' + s.reserve.items.torch.uses + ')') : 'torch' }, // MATERIAL_INFO_V1
+    { id: 'mineCoal', score: Math.round(35 * Math.exp(-Math.max(0, s.torches) / 8)) + (s.reserve ? s.reserve.items.coal.score * 0.7 : 0) - outdoorPenalty, reason: s.reserve ? ('Coal stock total ' + s.reserve.items.coal.total + ' marginal ' + s.reserve.items.coal.marginalValue + ' torches carried ' + s.torches + ' (' + s.reserve.items.coal.uses + ')') : 'torch' + s.torches }, // MATERIAL_INFO_V1 torch bonus decays with carried torches, no <8 cliff
+    { id: 'gatherWood', score: Math.round(5 + 25 * Math.exp(-Math.max(0, s.planks) / 8)) + (s.reserve ? s.reserve.items.wood.score * 0.8 : 0) - outdoorPenalty, reason: s.reserve ? ('Wood stock total ' + s.reserve.items.wood.total + ' log-equivalent marginal ' + s.reserve.items.wood.marginalValue + ' planks ' + s.planks + ' (' + s.reserve.items.wood.uses + ')') : 'Planks' + s.planks }, // MATERIAL_INFO_V1 plank bonus decays continuously
     { id: 'getWoolBed', score: bed.done ? -20 : bedHomeDecision(s).score, reason: bedHomeDecision(s).reason }, // BED_HOME_V1
     { id: 'explore', score: 20 - outdoorPenalty, reason: 'NO_THRESHOLD exploration scoring participation' }
   ]
@@ -8559,16 +8614,34 @@ function bedOpportunitySnapshot () {
   if (Date.now() - (globalThis.__villageBedScanAt || 0) > 15000) { globalThis.__villageBedScanAt = Date.now(); globalThis.__villageBedDist = 999
     try { const ids = Object.keys(bot.registry.blocksByName).filter(n => n.endsWith('_bed')).map(n => bot.registry.blocksByName[n].id); const found = bot.findBlocks({ matching: ids, maxDistance: 48, count: 1 }); if (found && found[0]) { globalThis.__villageBedDist = bot.entity.position.distanceTo(found[0]); globalThis.__villageBedPos = { x: found[0].x, y: found[0].y, z: found[0].z } } else globalThis.__villageBedPos = null } catch {} }
   const r = nightRisk(); const reserve = foodReserve()
+  // BED_RELOCATE_V1: known beds (respawn + observed, halves merged) with
+  // distance from bot and from base anchors, so a far respawn bed can be
+  // priced for retrieval instead of counting as a secured base bed.
+  const _anchors = bedAnchors()
+  const _anchorDistOf = p => _anchors.length ? Math.min(..._anchors.map(a => Math.hypot(p.x - a.pos.x, p.y - a.pos.y, p.z - a.pos.z))) : 999
+  const _knownBeds = []
+  const _addKnownBed = (p, isRespawn) => { if (!p || !Number.isFinite(p.x)) return
+    const pos = { x: Math.floor(p.x), y: Math.floor(p.y || 0), z: Math.floor(p.z) }
+    const g = _knownBeds.find(k => k.pos.y === pos.y && Math.abs(k.pos.x - pos.x) + Math.abs(k.pos.z - pos.z) <= 1)
+    if (g) { if (isRespawn) { g.pos = pos; g.isRespawn = true } return }
+    _knownBeds.push({ pos, isRespawn: !!isRespawn,
+      dist: bot.entity ? Math.round(bot.entity.position.distanceTo(new Vec3(pos.x, pos.y, pos.z))) : 999,
+      anchorDist: Math.round(_anchorDistOf(pos)) }) }
+  for (const e of ((memory.places && memory.places.beds) || [])) _addKnownBed(e && (e.pos && Array.isArray(e.pos) ? { x: e.pos[0], y: e.pos[1], z: e.pos[2] } : e), false)
+  _addKnownBed(memory.bed, true)
+  for (const k of _knownBeds) { k.dist = bot.entity ? Math.round(bot.entity.position.distanceTo(new Vec3(k.pos.x, k.pos.y, k.pos.z))) : 999; k.anchorDist = Math.round(_anchorDistOf(k.pos)) }
+  const _placedBed = _knownBeds.find(k => k.isRespawn) || null
   return { hasBed: inv().some(i => i.name.endsWith('_bed')) && !!memory.bed || !!memory.bed, bedItem: inv().some(i => i.name.endsWith('_bed')),
+    knownBeds: _knownBeds, placedBedAnchorDist: _placedBed ? _placedBed.anchorDist : null, placedBedDist: _placedBed ? _placedBed.dist : null,
     woolSameColor: Math.max(0, ...Object.values(woolByColor)), sheepDist, animalsDist, villageBedDist: globalThis.__villageBedDist ?? 999,
     hp: bot.health, food: bot.food, secondsToSpawn: r.secondsToSpawn, hostileDist: (() => { const h = nearestHostile(32); return h ? bot.entity.position.distanceTo(h.position) : 999 })(),
     inWater: physicallyInWater(), cooked: reserve.carryCooked, chestCooked: reserve.chestCooked, foodAcquireScore: reserve.stock.acquireScore, rawFood: reserve.carryRaw, farm: !!memory.farm, // FOOD_INFO_V1
     starterDone: !!(memory.starterBase && memory.starterBase.done), buildOk: bot.health >= 10 && r.canWork && r.secondsToSpawn > 60, // BOLD 基地施工hp15->10
     needsStorage: typeof needsStorage === 'function' && needsStorage(), chestKnown: has('chest') || !!memory.chest, homeBuild: (() => { try { return homeBuildInfo() } catch { return null } })(), // HOME_BUILD_V1 respawnChest: (typeof respawnChestInfo === 'function' ? respawnChestInfo() : null), // RESPAWN_CHEST_V1
     ironDone: ironGearDone(), ironReady: typeof ironReady === 'function' && ironReady(), ironDist: 999,
-    torches: count('torch'), planks: countAny(PLANKS), reserve: (typeof reserveStock === 'function' ? reserveStock() : null), // RESERVE_STOCK_V1
+    torches: count('torch'), planks: countAny(PLANKS), reserve: (typeof reserveStock === 'function' ? reserveStock() : null), // MATERIAL_INFO_V1
     hasPlacedBed: !!memory.bed, isNight: isNight(), villageBedPos: globalThis.__villageBedPos || null,
-    anchors: bedAnchors() }
+    anchors: _anchors }
 }
 function bedOpportunity () { return bedOpportunityDecision(bedOpportunitySnapshot()) }
 // BED_HOME_V1(2026-12-15):有床物品/同色羊毛>=3合成床後,不再只等夜間身旁放床。
@@ -8619,7 +8692,9 @@ function bedHomeDecision (s) { // 純函式:候選評分取最高,成本連續�
   if (s.hostileDist <= 12) risks.push('Hostile' + Math.round(s.hostileDist) + ' blocks')
   if (s.hp <= 8) risks.push('hp' + Math.round(s.hp))
   if (s.secondsToSpawn < 180) risks.push('from mob spawning' + Math.round(s.secondsToSpawn) + 's')
-  if (s.hasPlacedBed) return { action: 'done', score: 100, risks, candidates: [], reason: 'Already have placed bed/respawn point' }
+  // BED_RELOCATE_V1: a placed bed is only "done" at the value its anchor
+  // distance earns; a far village respawn bed (keepValue ~0) must compete
+  // against retrieving a known bed and relocating it to a base anchor.
   const riskPenalty = (s.inWater ? 45 : 0) + (s.hostileDist <= 12 ? (12 - s.hostileDist) * 3 : 0) + (s.hp <= 8 ? 18 : 0)
   const anchors = (s.anchors || []).map(a => {
     const travelSec = a.dist / 4 // 步行/疾跑混合約4格/s,只是成本估計
@@ -8628,6 +8703,25 @@ function bedHomeDecision (s) { // 純函式:候選評分取最高,成本連續�
   }).sort((a, b) => b.score - a.score)
   const best = anchors[0] || null
   const cand = []
+  if (s.hasPlacedBed) {
+    const keep = bedValueDecision({ anchorDist: s.placedBedAnchorDist ?? 0, distFromBot: 0, isRespawn: true,
+      hp: s.hp, food: s.food ?? 20, hostileDist: s.hostileDist, carriedBeds: s.bedItem ? 1 : 0,
+      woolSameColor: s.woolSameColor, isNight: s.isNight })
+    cand.push({ action: 'done', score: Math.round(keep.keepValue),
+      reason: 'Placed respawn bed ' + Math.round(s.placedBedAnchorDist ?? 0) + ' blocks from base anchors, keepValue ' + keep.keepValue })
+  }
+  if (!s.bedItem) for (const kb of (s.knownBeds || [])) {
+    if (!kb || !kb.pos || !Number.isFinite(kb.dist)) continue
+    const v = bedValueDecision({ anchorDist: kb.anchorDist ?? 999, distFromBot: kb.dist, isRespawn: !!kb.isRespawn,
+      hp: s.hp, food: s.food ?? 20, hostileDist: s.hostileDist, carriedBeds: 0,
+      woolSameColor: s.woolSameColor, isNight: s.isNight })
+    const travelSec = kb.dist / 4
+    const nightPenalty = s.isNight ? Math.min(45, kb.dist * 0.35) : Math.max(0, travelSec + 30 - (s.secondsToSpawn ?? 600)) * 0.5
+    cand.push({ action: 'retrieve_known_bed', knownBedPos: kb.pos, knownBedDist: kb.dist, knownBedAnchorDist: kb.anchorDist,
+      score: Math.round(v.retrieveValue - nightPenalty - riskPenalty * 0.5),
+      reason: 'Retrieve known bed at ' + kb.pos.x + ',' + kb.pos.y + ',' + kb.pos.z + ' (' + kb.dist + ' blocks away, ' +
+        Math.round(kb.anchorDist ?? 999) + ' from anchors; retrieveValue ' + v.retrieveValue + ' vs keepValue ' + v.keepValue + ')' })
+  }
   if (s.bedItem && best) cand.push({ action: 'place_at_anchor', anchorKind: best.kind, anchorDist: best.dist, score: best.score, reason: 'Have bed item, return to' + best.kind + '(' + best.dist + 'blocks) place to set respawn' })
   if (s.bedItem) cand.push({ action: 'sleep_here', score: Math.round((s.isNight ? 72 : 24) - riskPenalty), reason: s.isNight ? 'place bed in place at night, sleep to skip night' : 'Place bed in daytime to set respawn (when base too far/risk high)' })
   if (!s.bedItem && s.woolSameColor >= 3 && best) cand.push({ action: 'craft_then_place', anchorKind: best.kind, anchorDist: best.dist, score: best.score - 4, reason: 'Same-color wool' + s.woolSameColor + 'After crafting bed return' + best.kind + 'Place' })
@@ -8872,15 +8966,30 @@ async function placeBedBeside (source) {
   return false
 }
 async function ensureBedHome (context) { // BED_HOME_V1 主入口:getWoolBed/mainLoop 共用
-  if (memory.bed) { if (!(memory.places && memory.places.bed)) recordBed(memory.bed, 'sync'); return true }
+  // BED_RELOCATE_V1: memory.bed alone no longer short-circuits; a far bed
+  // goes through the same scored decision (done only wins at anchor value).
+  if (memory.bed && !(memory.places && memory.places.bed)) recordBed(memory.bed, 'sync')
   if (Date.now() < (globalThis.__bedHomeFailUntil || 0)) { globalThis.__policyCancel = true; return false }
-  for (let round = 0; round < 3 && !memory.bed; round++) {
+  for (let round = 0; round < 4; round++) {
     const snap = bedOpportunitySnapshot()
     const dec = bedHomeDecision(snap)
     log('[bed placement decision]', context || '', dec.action, 'Score', dec.score, dec.reason,
       'Candidate', dec.candidates.map(c => c.action + ':' + c.score).join(','))
     if (dec.action === 'done') return true
     if (dec.action === 'defer') { globalThis.__policyCancel = true; return false }
+    if (dec.action === 'retrieve_known_bed' && dec.knownBedPos) { // BED_RELOCATE_V1
+      const t = new Vec3(dec.knownBedPos.x, dec.knownBedPos.y, dec.knownBedPos.z)
+      setGoal('Retrieve known bed ' + dec.knownBedDist + ' blocks away')
+      log('[bed retrieve] travelling to known bed', t.toString(), dec.reason)
+      if (typeof ensureSurfaceAccess === 'function') await ensureSurfaceAccess('getWoolBed')
+      await gotoNear(t, 2, Math.max(60000, Math.min(240000, (dec.knownBedDist || 60) * 2000)))
+      const near = findBlocks(Object.keys(bot.registry.blocksByName).filter(n => n.endsWith('_bed')), 8, 4)
+        .map(pt => bot.blockAt(pt)).find(b => b && b.name.endsWith('_bed'))
+      const got = near ? await reclaimRoadsideBed(near, 'retrieve-known') : false
+      if (got || inv().some(i => i.name.endsWith('_bed'))) { log('[bed retrieve] known bed carried, re-weighing placement'); continue }
+      log('[bed retrieve] known bed not recovered at', t.toString(), 'remaining distance', Math.round(bot.entity.position.distanceTo(t)))
+      globalThis.__bedHomeFailUntil = Date.now() + 180000; globalThis.__policyCancel = true; return false
+    }
     if (dec.action === 'craft_then_place' && !snap.bedItem) {
       await ensureBasics() // 同色羊毛3+木板3合成床(ensureBasics既有配方路徑)
       if (!inv().some(i => i.name.endsWith('_bed'))) { log('[bed placement] wool bed crafting failed (missing planks/crafting table), replenishing materials first'); globalThis.__bedHomeFailUntil = Date.now() + 120000; globalThis.__policyCancel = true; return false }
@@ -12175,11 +12284,12 @@ async function mainLoop () {
         continue
       }
       // BED_HOME_V1:身上有床物品/同色羊毛可合成床且未安放,先權衡回基地安放設重生(不拖到夜間身旁亂放)
-      if (!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) {
+      if (((!memory.bed && (inv().some(i => i.name.endsWith('_bed')) || bedHomeInfo().action === 'craft_then_place')) ||
+          bedHomeInfo().action === 'retrieve_known_bed') && Date.now() >= (globalThis.__bedHomeFailUntil || 0)) { // BED_RELOCATE_V1 far bed retrieval enters main loop when it wins scoring
         const _bhMain = bedHomeInfo()
         log('[bed placement judgment] mainLoop', _bhMain.action, _bhMain.score, _bhMain.reason)
         if (_bhMain.action !== 'defer') {
-          const _bedOk = await runSkill('getWoolBed', () => ensureBedHome('mainLoop'), () => !!memory.bed)
+          const _bedOk = await runSkill('getWoolBed', () => ensureBedHome('mainLoop'), () => !!memory.bed || inv().some(i => i.name.endsWith('_bed')))
           if (_bedOk || memory.bed) continue
           log('[bed placement] not placed this round, fallthrough to other tasks, no idle')
         }

@@ -6,7 +6,7 @@ assert(src.includes('ORGANIZE_V2'))
 assert(src.includes('ORGANIZE_NIGHT_CHEST_V1'))
 assert(src.indexOf("placeCarriedChest('old chest '") < src.indexOf("night tradeoff chooses shelter, do not go"),
   'carried-chest placement must precede mustShelter return null')
-assert(src.includes("count('raw_copper') - 16"), 'raw copper excess counts toward storage trigger')
+assert(src.includes("count('raw_copper') + count('copper_ingot'), 0.9"), 'MATERIAL_INFO_V1 raw copper bulk value counts toward storage trigger, no carry quota')
 assert(src.includes("!canCraftLocalChest() /* ORGANIZE_NIGHT_CHEST_V1b"), 'organize may deposit locally at night when carrying or able to craft a chest')
 assert(src.includes('night shelter local chest (crafted)'), 'crafted local chest path exists for no-carried-chest night excess')
 for (const k of ['placeCarriedChest', 'keep bulk underground for chest storage', 'chest tidy', 'chest organize plan'])
@@ -75,13 +75,16 @@ const dep = Object.fromEntries(plan.deposit); const wd = Object.fromEntries(plan
 assert.strictEqual(dep.diamond, 3)
 assert.strictEqual(dep.stone_pickaxe, 2); assert.strictEqual(dep.wooden_pickaxe, 1); assert(!dep.iron_pickaxe)
 assert(dep.cooked_beef >= 4 && dep.cooked_beef <= 9, 'FOOD_INFO_V1 deposit by slot/death-loss value, got ' + dep.cooked_beef)
-assert.strictEqual(dep.beef, 5) // raw keep 4
+assert(dep.beef >= 4 && dep.beef <= 8, 'MATERIAL_INFO_V1 raw-food deposit priced by slot pressure, got ' + dep.beef)
 assert.strictEqual(dep.crafting_table, 1); assert(!dep.furnace)
-assert.strictEqual((dep.oak_log || 0) + (dep.birch_log || 0), 12) // logs total keep 12
-assert.strictEqual(dep.oak_planks, 6); assert.strictEqual(dep.wheat_seeds, 24)
-assert.strictEqual(dep.cobblestone, 48); assert.strictEqual(dep.dirt, 4); assert.strictEqual(dep.gravel, 12)
+assert((dep.oak_log || 0) + (dep.birch_log || 0) >= 8 && (dep.oak_log || 0) + (dep.birch_log || 0) <= 16, 'MATERIAL_INFO_V1 log deposit priced, got ' + ((dep.oak_log||0)+(dep.birch_log||0)))
+assert(dep.oak_planks >= 4 && dep.oak_planks <= 20, 'plank deposit priced, got ' + dep.oak_planks)
+assert(dep.wheat_seeds >= 16 && dep.wheat_seeds <= 36, 'seed deposit priced, got ' + dep.wheat_seeds)
+assert(dep.cobblestone >= 32 && dep.cobblestone <= 72, 'cobble deposit priced, got ' + dep.cobblestone)
+assert(dep.dirt >= 2 && dep.dirt <= 16, 'dirt deposit priced, got ' + dep.dirt)
+assert.strictEqual(dep.gravel, 12) // zero marginal value: all deposited
 assert(!dep.rotten_flesh, 'junk never deposited')
-assert.strictEqual(dep.white_wool, 4); assert.strictEqual(dep.torch, 4); assert.strictEqual(dep.coal, 4)
+assert(dep.white_wool >= 2 && dep.white_wool <= 8, 'wool deposit priced'); assert(dep.torch >= 2 && dep.torch <= 12, 'torch deposit priced, got ' + dep.torch); assert(dep.coal >= 2 && dep.coal <= 12, 'coal deposit priced, got ' + dep.coal)
 assert.strictEqual(wd.shield, 1); assert.strictEqual(wd.iron_sword, 1); assert(!wd.stone_sword, 'best sword only')
 assert.strictEqual(wd.white_bed, 1); assert.strictEqual(wd.oak_boat, 1)
 assert(!wd.cooked_porkchop, 'carried food value already covers eating need')
@@ -92,7 +95,7 @@ const plan2 = organizeTransferPlan({ cobblestone: 10 },
   { chestFreeSlots: 2, freeSlots: 10 })
 const wd2 = Object.fromEntries(plan2.withdraw)
 assert((wd2.cooked_beef || 0) + (wd2.bread || 0) >= 1, 'FOOD_INFO_V1 withdraw by hunger-value need, got ' + JSON.stringify(wd2))
-assert.strictEqual(wd2.stone_pickaxe, 1); assert.strictEqual(wd2.torch, 16)
+assert.strictEqual(wd2.stone_pickaxe, 1); assert(wd2.torch >= 10 && wd2.torch <= 20, 'MATERIAL_INFO_V1 torch withdraw priced by slot room, got ' + wd2.torch)
 assert.deepStrictEqual(plan2.cleanupWithdraw, [['rotten_flesh', 9]])
 const plan3 = organizeTransferPlan({}, { rotten_flesh: 9 }, { chestFreeSlots: 20, freeSlots: 10 })
 assert.strictEqual(plan3.cleanupWithdraw.length, 0, 'no junk搬运 when chest has room')
@@ -124,5 +127,10 @@ assert(plan4.depositSkipped.length >= 1, 'overflow reported, not silently droppe
   const names = simSlots.filter(Boolean).map(i => i.name)
   assert.deepStrictEqual(names, ['diamond', 'iron_pickaxe', 'cooked_beef', 'cobblestone', 'rotten_flesh'], names.join(','))
   assert(moves > 0)
-  console.log('test-organize-v2 PASS')
+  // MATERIAL_INFO_V1: amounts move with slot pressure, no fixed keep level
+const torchWd = free => Object.fromEntries(organizeTransferPlan({ cobblestone: 10 }, { torch: 40 }, { chestFreeSlots: 20, freeSlots: free }).withdraw).torch || 0
+assert(torchWd(20) > torchWd(2), 'more free slots -> withdraw more torches: ' + torchWd(20) + ' vs ' + torchWd(2))
+const cobDep = free => Object.fromEntries(organizeTransferPlan({ cobblestone: 80 }, {}, { chestFreeSlots: 27, freeSlots: free }).deposit).cobblestone || 0
+assert(cobDep(2) > cobDep(20), 'tighter pack -> deposit more cobble: ' + cobDep(2) + ' vs ' + cobDep(20))
+console.log('test-organize-v2 PASS')
 })().catch(e => { console.error(e); process.exit(1) })

@@ -9,7 +9,10 @@ const src = fs.readFileSync(_cand.find(c => fs.existsSync(c)), 'utf8')
 
 const decM = src.match(/function bedHomeDecision[\s\S]*?\n}/)
 assert.ok(decM, 'bedHomeDecision exists')
-const decide = eval('(' + decM[0].replace('function bedHomeDecision', 'function') + ')')
+const _valM0 = src.match(/function bedValueDecision[\s\S]*?\n}/)
+assert.ok(_valM0, 'bedValueDecision exists for bedHomeDecision pricing')
+const _bedValue0 = eval('(' + _valM0[0].replace('function bedValueDecision', 'function') + ')')
+const decide = eval('(function (bedValueDecision) { return ' + decM[0].replace('function bedHomeDecision', 'function') + ' })')(_bedValue0)
 const base = { hasPlacedBed: false, bedItem: false, woolSameColor: 0, sheepDist: 999, villageBedDist: 999,
   isNight: false, secondsToSpawn: 600, hp: 20, cooked: 8, hostileDist: 999, inWater: false,
   anchors: [{ kind: 'starterBase', pos: { x: 26, y: 69, z: 871 }, value: 92, dist: 30 },
@@ -29,6 +32,21 @@ d = decide({ ...base, woolSameColor: 3 })
 assert.strictEqual(d.action, 'craft_then_place'); assert.strictEqual(d.anchorKind, 'starterBase')
 // placed bed already -> done
 assert.strictEqual(decide({ ...base, hasPlacedBed: true, bedItem: true }).action, 'done')
+// BED_RELOCATE_V1: respawn bed far from anchors is not done; daytime the
+// known bed is retrieved for relocation, at night travel cost defers it,
+// and a bed at the anchor still counts as done.
+const farKnown = [{ pos: { x: -99, y: 117, z: 835 }, dist: 101, anchorDist: 138, isRespawn: true },
+                  { pos: { x: -70, y: 69, z: 957 }, dist: 92, anchorDist: 129, isRespawn: false }]
+d = decide({ ...base, hasPlacedBed: true, placedBedAnchorDist: 138, knownBeds: farKnown, woolSameColor: 1, cooked: 1 })
+assert.strictEqual(d.action, 'retrieve_known_bed', 'far respawn bed retrieved in daytime: ' + JSON.stringify(d.candidates))
+assert.ok(d.knownBedPos && Number.isFinite(d.knownBedPos.x), 'retrieve candidate carries known bed position')
+d = decide({ ...base, hasPlacedBed: true, placedBedAnchorDist: 138, knownBeds: farKnown, woolSameColor: 1, cooked: 1, isNight: true, secondsToSpawn: 0 })
+assert.strictEqual(d.action, 'defer', 'far bed retrieval deferred at night: ' + JSON.stringify(d.candidates))
+d = decide({ ...base, hasPlacedBed: true, placedBedAnchorDist: 2, knownBeds: [{ pos: { x: 27, y: 69, z: 871 }, dist: 30, anchorDist: 2, isRespawn: true }] })
+assert.strictEqual(d.action, 'done', 'anchor bed stays done: ' + JSON.stringify(d.candidates))
+assert.ok(src.includes("dec.action === 'retrieve_known_bed'"), 'ensureBedHome executes retrieve_known_bed')
+assert.ok(src.includes("reclaimRoadsideBed(near, 'retrieve-known')"), 'retrieve reuses reclaim primitive')
+assert.ok(src.includes("bedHomeInfo().action === 'retrieve_known_bed'"), 'mainLoop enters far-bed retrieval when it wins scoring')
 // far sheep (68) loses to food/defer: no expedition
 d = decide({ ...base, sheepDist: 68, cooked: 0 })
 assert.notStrictEqual(d.action, 'sheep_opportunistic', 'far sheep not chased')
