@@ -11,6 +11,31 @@
   let botMeshYaw = 0; let camFrame = { dist: 4.2, az: null, el: 0.32, at: 0, clear: true }
   let humanoidCache = []; let humanoidCacheAt = 0; let camCenter = null; let lastCamFrameAt = 0 // THIRD_FULL_V1
   let crackMesh = null; let crackTexs = []; let crackState = { key: '', since: 0, stage: -1, target: null, rayAt: 0, rayTarget: null, rayHit: null }
+  // CRACK_PARTICLES_V2（回歸守衛，勿在平行前端批次移除/改壞；build.py 有標記+斷言檢查）：
+  // 破壞粒子與裂紋是獨立段落。歷史回歸：白棋盤裂紋(12-13)、goal 猜測誤顯示(12-14)、
+  // 註解吃括號整段 SyntaxError(12-14)、PERF_SMOOTH_V1 用 !lowFps 把低 FPS 裝置粒子全關(12-15)。
+  // 原則：低 FPS 只降生成率不全關；生成率以 dt 計不以幀數計；顏色對應方塊材質；
+  // 裂紋 stage 對同一方塊單調不倒退；挖掘結束粒子自然消散，破壞瞬間有爆發。
+  const CRACK_PARTICLE_COLORS = [
+    [/deepslate|tuff|basalt|blackstone/, 0x4a4a52], [/obsidian|bedrock/, 0x241a33],
+    [/coal_ore|iron_ore|copper_ore|gold_ore|redstone_ore|lapis_ore|diamond_ore|emerald_ore|_ore\b/, 0x8a8578],
+    [/stone|cobble|andesite|diorite|granite|brick|concrete|terracotta/, 0x7d7d7d],
+    [/snow|ice|quartz|calcite|dripstone/, 0xe8f0f2], [/sand|gravel/, 0xdcd29b],
+    [/leaves|grass_block|moss|vine|fern|grass|flower|sapling|crop|wheat|carrot|potato|beetroot/, 0x5d8a3c],
+    [/netherrack|nether|magma|crimson/, 0x7a2e28], [/end_stone|purpur/, 0xd8d29a],
+    [/glass/, 0xcfe8ec], [/log|planks|wood|stem|hyphae|bamboo/, 0xa0824f],
+    [/dirt|podzol|mycelium|mud|clay/, 0x8a5f3c]
+  ]
+  function crackParticleColor (name) {
+    const bn = String(name || '')
+    for (const [re, col] of CRACK_PARTICLE_COLORS) if (re.test(bn)) return col
+    return 0x8a5f3c
+  }
+  function crackStageFor (progress) { return Math.max(0, Math.min(9, Math.floor(progress * 10))) }
+  // 生成率（顆/秒）：正常 ~90，低 FPS 降到 ~36 但永不為 0（效能工程參數，非策略門檻）
+  function crackSpawnRate (lowFps) { return lowFps ? 36 : 90 }
+  let crackSpawnAcc = 0; let crackLast = null // {hit,name,progress,at} 供破壞爆發
+  window.__duetCrackParticles = { version: 'CRACK_PARTICLES_V2', colorFor: crackParticleColor, stageFor: crackStageFor, spawnRate: crackSpawnRate }
   let steveDebug = {}; let landDipAt = 0; let prevVy = 0
   let offhandWorldMesh = null; let offhandWorldName = null
   let heldWorldMesh = null; let heldWorldName = null; let botArmRot = { la: 0, ra: 0 } // THIRD_ANIM_V1
@@ -21,13 +46,13 @@
   let zoomTarget = 4.3; let zoomSmooth = 4.3
   try { const z = parseFloat(localStorage.getItem('duet_third_zoom')); if (Number.isFinite(z)) zoomTarget = zoomSmooth = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) } catch (e) {}
   let zoomHintEl = null; let zoomHintTimer = 0
-  function showZoomHint () {
+  function showZoomHint (text) {
     if (!zoomHintEl) {
       zoomHintEl = document.createElement('div'); zoomHintEl.id = 'third-zoom-hint'
       zoomHintEl.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:10055;padding:5px 14px;border-radius:999px;background:rgba(10,16,20,.78);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:13px;pointer-events:none;opacity:0;transition:opacity .25s'
       document.body.appendChild(zoomHintEl)
     }
-    zoomHintEl.textContent = 'Third-person distance ' + zoomTarget.toFixed(1)
+    zoomHintEl.textContent = text || ('Third-person distance ' + zoomTarget.toFixed(1))
     zoomHintEl.style.opacity = '1'
     clearTimeout(zoomHintTimer); zoomHintTimer = setTimeout(() => { zoomHintEl.style.opacity = '0' }, 1100)
   }
@@ -65,6 +90,80 @@
   window.__duetThirdZoom = (dist) => {
     if (Number.isFinite(dist)) setZoom(dist, false)
     return { target: +zoomTarget.toFixed(2), smooth: +zoomSmooth.toFixed(2), min: ZOOM_MIN, max: ZOOM_MAX, dist: +camFrame.dist.toFixed(2), wantDist: camFrame.wantDist || null }
+  }
+  // THIRD_ORBIT_V1：第三人稱拖曳（滑鼠/單指觸控）旋轉觀察角度，與滾輪縮放共存。
+  // 設計：yaw 是相對 bot 背後的 offset、pitch 是絕對仰角。拖曳後保持使用者角度
+  // （bot 轉頭時相機維持相對方位跟隨，不跟 bot 朝向打架、不自動回正搶控制）；
+  // 雙擊/雙點回正到背後跟隨。遮擋評分以使用者角度為中心，牆擋住時縮距/微偏，不穿牆。
+  // 第一人稱、按鈕、留言/HUD 面板不攔截；雙指捏合縮放時取消拖曳。
+  const ORBIT_EL_MIN = -0.18; const ORBIT_EL_MAX = 1.35
+  const orbit = { yawOff: 0, el: 0.3, userSet: false, dragging: false, lastAt: 0 }
+  try {
+    const o = JSON.parse(localStorage.getItem('duet_third_orbit') || 'null')
+    if (o && Number.isFinite(o.yawOff) && Number.isFinite(o.el)) {
+      orbit.yawOff = o.yawOff; orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, o.el)); orbit.userSet = !!o.userSet
+    }
+  } catch (e) {}
+  function saveOrbit () {
+    try { localStorage.setItem('duet_third_orbit', JSON.stringify({ yawOff: +orbit.yawOff.toFixed(3), el: +orbit.el.toFixed(3), userSet: orbit.userSet })) } catch (e) {}
+  }
+  function orbitableEvent (e) {
+    if (!zoomableEvent(e)) return false
+    const t = e.target
+    if (t && t.closest && t.closest('button,a,#dm-bar,#dm-layer,#goal-bar,#bottom-hud,#info-panel,#duet-buttons-unified,#view-switch,#adv-overlay,#inv-overlay,#loading,#conn-banner')) return false
+    return true
+  }
+  const orbitPointers = new Map()
+  let orbitLastX = 0; let orbitLastY = 0; let orbitMoved = 0; let orbitLastTapAt = 0; let orbitHintShown = false
+  function resetOrbit () {
+    orbit.yawOff = 0; orbit.el = 0.3; orbit.userSet = false; orbit.lastAt = performance.now()
+    camFrame.orbitDirty = true; saveOrbit(); showZoomHint('Third-person view reset')
+  }
+  window.addEventListener('pointerdown', e => {
+    if (!orbitableEvent(e)) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    orbitPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (orbitPointers.size > 1) { orbit.dragging = false; return } // 雙指交給捏合縮放
+    orbit.dragging = true; orbitLastX = e.clientX; orbitLastY = e.clientY; orbitMoved = 0
+    document.body.style.cursor = 'grabbing'
+  })
+  window.addEventListener('pointermove', e => {
+    if (!orbit.dragging || !orbitPointers.has(e.pointerId) || orbitPointers.size !== 1) return
+    if (!window.__duetViewMode || window.__duetViewMode() !== 'third') { orbit.dragging = false; return }
+    const dx = e.clientX - orbitLastX; const dy = e.clientY - orbitLastY
+    orbitLastX = e.clientX; orbitLastY = e.clientY
+    if (!dx && !dy) return
+    e.preventDefault()
+    orbitMoved += Math.abs(dx) + Math.abs(dy)
+    orbit.yawOff -= dx * 0.0055 // 拖右：畫面內容跟著右移（相機繞到另一側）
+    orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, orbit.el + dy * 0.0045)) // 拖下：相機抬高俯視
+    orbit.userSet = true; orbit.lastAt = performance.now()
+    camFrame.orbitDirty = true
+    if (!orbitHintShown && orbitMoved > 24) { orbitHintShown = true; showZoomHint('Drag to orbit · Scroll to zoom · Double-click to reset') }
+  }, { passive: false })
+  function orbitPointerEnd (e) {
+    const wasDragging = orbit.dragging && orbitPointers.has(e.pointerId)
+    orbitPointers.delete(e.pointerId)
+    if (orbitPointers.size === 0) {
+      orbit.dragging = false; document.body.style.cursor = ''
+      if (wasDragging && orbitMoved > 4) saveOrbit()
+      // 雙點（觸控/滑鼠皆可）回正；有拖曳移動不算點按
+      if (wasDragging && orbitMoved <= 4 && orbitableEvent(e)) {
+        const now = performance.now()
+        if (now - orbitLastTapAt < 350) { resetOrbit(); orbitLastTapAt = 0 } else orbitLastTapAt = now
+      }
+    }
+  }
+  window.addEventListener('pointerup', orbitPointerEnd)
+  window.addEventListener('pointercancel', orbitPointerEnd)
+  window.__duetThirdOrbit = (yawOffDeg, elDeg) => {
+    if (Number.isFinite(yawOffDeg)) { orbit.yawOff = yawOffDeg * Math.PI / 180; orbit.userSet = true; camFrame.orbitDirty = true }
+    if (Number.isFinite(elDeg)) { orbit.el = Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, elDeg * Math.PI / 180)); orbit.userSet = true; camFrame.orbitDirty = true }
+    if (yawOffDeg === null && elDeg === null) resetOrbit()
+    return { yawOffDeg: +(orbit.yawOff * 180 / Math.PI).toFixed(1), elDeg: +(orbit.el * 180 / Math.PI).toFixed(1),
+      userSet: orbit.userSet, dragging: orbit.dragging,
+      camAz: camFrame.az != null ? +camFrame.az.toFixed(3) : null, camEl: +camFrame.el.toFixed(3),
+      behindDev: camFrame.behindDev != null ? camFrame.behindDev : null, dist: +camFrame.dist.toFixed(2) }
   }
   function shieldCanvas () {
     const c = document.createElement('canvas'); c.width = 48; c.height = 64
@@ -219,12 +318,20 @@
     heldWorldMesh.rotation.order = 'YXZ'
     scene.add(heldWorldMesh)
 
-    // 挖掘粒子池
+    // CRACK_PARTICLES_V2 挖掘粒子池：逐粒子顏色（vertexColors）+ 碎片貼圖（非純色方點），
+    // 初始位置藏在 -999（舊版全在原點 0,0,0，路過原點會看到一團點）。
     const N = 260
     const pGeo = new THREE.BufferGeometry()
-    pGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(N * 3), 3))
-    particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x9a7b55, size: 0.09, transparent: true, opacity: 0.95 }))
-    particles.frustumCulled = false
+    const pPos = new Float32Array(N * 3); for (let i = 0; i < N; i++) pPos[i * 3 + 1] = -999
+    pGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3))
+    pGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(N * 3).fill(1), 3))
+    const fragCanvas = document.createElement('canvas'); fragCanvas.width = fragCanvas.height = 8
+    const fg = fragCanvas.getContext('2d')
+    fg.fillStyle = '#ffffff'; fg.fillRect(1, 1, 6, 6); fg.clearRect(1, 1, 2, 2); fg.clearRect(5, 5, 2, 2); fg.clearRect(6, 1, 1, 2)
+    fg.fillStyle = 'rgba(0,0,0,0.35)'; fg.fillRect(3, 4, 3, 3)
+    const fragTex = new THREE.CanvasTexture(fragCanvas); fragTex.magFilter = THREE.NearestFilter
+    particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, map: fragTex, vertexColors: true, transparent: true, opacity: 0.98, alphaTest: 0.4, depthWrite: false }))
+    particles.frustumCulled = false; particles.renderOrder = 7
     particleData = Array.from({ length: N }, () => ({ life: 0, vx: 0, vy: 0, vz: 0 }))
     scene.add(particles)
 
@@ -404,6 +511,105 @@
     const mat = h.mesh.material
     if (mat && mat.emissive) mat.emissive.setHex(hurt ? 0xaa1111 : 0x000000)
     return { swing, amp, bodyYaw }
+  }
+
+
+  // WORLD_ARMOR_V1：第三人稱世界 Steve 防具渲染（2026-12-16 使用者：穿上防具要看得到）。
+  // 舊版只有背包預覽有盔甲，世界模型（prismarine-viewer skinned mesh）不渲染裝備，
+  // 鐵靴穿了也看不到。作法：防具盒直接掛 bot 骨骼（head/waist/arms/legs），
+  // 跟骨骼動畫走；骨骼世界 scale=1/16，所以幾何用像素單位。
+  // 裝備來源 status.slots[5..8]（與背包預覽同一份），副手盾/主手平面不受影響。
+  // 防具材質是 64x32（不是 skin 的 64x64），UV 必須用 texH=32，否則取樣錯位。
+  let worldArmor = null // { meshUuid, parts:{helmet:[],chest:[],legs:[],boots:[]}, key }
+  const worldArmorTexCache = {}
+  const WORLD_ARMOR_COLORS = { leather: 0x8a5a33, chainmail: 0x9a9a9a, iron: 0xd8d8d8, golden: 0xf2c832, diamond: 0x4fe3d0, netherite: 0x4a3a3f, turtle: 0x5a9a4a }
+  function worldArmorMatName (name) {
+    if (!name) return null
+    if (name === 'turtle_helmet') return 'turtle_scute' // 1.21.4 equipment 材質名
+    return name.split('_')[0].replace('golden', 'gold')
+  }
+  function worldArmorFallbackMat (name) {
+    const THREE = window.THREE
+    const key = Object.keys(WORLD_ARMOR_COLORS).find(k => name && name.startsWith(k)) || 'iron'
+    return new THREE.MeshLambertMaterial({ color: WORLD_ARMOR_COLORS[key] })
+  }
+  function applyWorldArmorTex (part, name) {
+    const THREE = window.THREE
+    const mat0 = worldArmorMatName(name)
+    const leggings = part.userData.armorUV.leggings
+    const url = TEX + 'entity/equipment/' + (leggings ? 'humanoid_leggings/' : 'humanoid/') + mat0 + '.png'
+    const build = t => {
+      const { w, h, d, uv } = part.userData.armorUV
+      const textured = skinBox(THREE, t, w, h, d, uv, Math.floor(w), Math.floor(h), Math.floor(d), 32, 1)
+      // 皮革材質是灰階，靠染色（原版預設 #A06540）；其他材質已帶色
+      if (mat0 === 'leather') for (const m of textured.material) m.color.setHex(0xa06540)
+      part.material = textured.material; part.geometry = textured.geometry
+    }
+    if (worldArmorTexCache[url]) { build(worldArmorTexCache[url]); return }
+    const img = new Image()
+    img.onload = () => {
+      const t = new THREE.Texture(img); t.needsUpdate = true
+      t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter
+      worldArmorTexCache[url] = t; build(t)
+    }
+    img.onerror = () => { part.material = worldArmorFallbackMat(name) }
+    img.src = url
+  }
+  function buildWorldArmor (h) {
+    const THREE = window.THREE
+    const b = h.bones
+    const parts = { helmet: [], chest: [], legs: [], boots: [] }
+    function armorBox (bone, w, hh, d, uv, cy, leggings) {
+      if (!bone) return
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), worldArmorFallbackMat('iron'))
+      m.visible = false; m.frustumCulled = false; m.renderOrder = 2
+      m.userData.armorUV = { w, h: hh, d, uv, leggings: !!leggings }
+      m.position.y = cy
+      bone.add(m)
+      return m
+    }
+    // 頭：head 骨骼 pivot 在頸（y24），頭盒中心 +4
+    parts.helmet.push(armorBox(b.head, 9.2, 9.2, 9.2, [0, 0], 4))
+    // 軀幹：掛 waist（lean 骨骼），中心對齊軀幹中心 y18（依骨骼實際高度換算）
+    const torsoBone = b.waist || b.body || b.root
+    let torsoCy = 6
+    try {
+      const rp = new THREE.Vector3(); const tp = new THREE.Vector3()
+      b.root.getWorldPosition(rp); torsoBone.getWorldPosition(tp)
+      torsoCy = 18 - (tp.y - rp.y) * 16
+    } catch (e) {}
+    parts.chest.push(armorBox(torsoBone, 8.7, 12.4, 4.7, [16, 16], torsoCy))
+    // 袖子跟手臂骨骼（pivot 肩 y22，盒中心 -4）；左臂 UV [32,48]、右臂 [40,16]
+    parts.chest.push(armorBox(b.leftArm, 4.7, 12.4, 4.7, [32, 48], -4))
+    parts.chest.push(armorBox(b.rightArm, 4.7, 12.4, 4.7, [40, 16], -4))
+    // 護腿（humanoid_leggings 層）與靴（humanoid 層下段）跟腿骨骼（pivot y12，中心 -6）
+    for (const [leg, uv] of [[b.leftLeg, [20, 48]], [b.rightLeg, [4, 16]]]) {
+      parts.legs.push(armorBox(leg, 4.6, 12.3, 4.6, uv, -6, true))
+      parts.boots.push(armorBox(leg, 4.8, 12.5, 4.8, uv, -6))
+    }
+    for (const k of Object.keys(parts)) parts[k] = parts[k].filter(Boolean)
+    return { meshUuid: h.mesh.uuid, parts, key: '' }
+  }
+  function updateWorldArmor () {
+    if (!botHumanoid || !status || !status.slots) return
+    if (!worldArmor || worldArmor.meshUuid !== botHumanoid.mesh.uuid) {
+      worldArmor = buildWorldArmor(botHumanoid) // 重生/換 mesh 時重掛骨骼
+    }
+    const third = window.__duetViewMode && window.__duetViewMode() === 'third'
+    const key = [5, 6, 7, 8].map(i => status.slots[i] && status.slots[i].name).join('|') + '|' + (third ? '3' : '1')
+    if (key === worldArmor.key) return
+    worldArmor.key = key
+    const groups = [[5, worldArmor.parts.helmet], [6, worldArmor.parts.chest], [7, worldArmor.parts.legs], [8, worldArmor.parts.boots]]
+    for (const [slot, parts] of groups) {
+      const it = status.slots[slot]
+      for (const part of parts) { part.visible = !!it && third; if (it) applyWorldArmorTex(part, it.name) }
+    }
+    window.__duetWorldArmor = () => ({
+      key: worldArmor.key,
+      slots: [5, 6, 7, 8].map(i => status && status.slots && status.slots[i] ? status.slots[i].name : null),
+      visible: Object.fromEntries(Object.entries(worldArmor.parts).map(([k, v]) => [k, v.map(m => m.visible)])),
+      textured: Object.fromEntries(Object.entries(worldArmor.parts).map(([k, v]) => [k, v.map(m => Array.isArray(m.material))]))
+    })
   }
 
   let lastFrame = performance.now(); let fpsAvg = 60
@@ -693,6 +899,8 @@
         rot: [heldWorldMesh.rotation.x, heldWorldMesh.rotation.y, heldWorldMesh.rotation.z].map(v => +v.toFixed(2)) })
     }
 
+    updateWorldArmor() // WORLD_ARMOR_V1 第三人稱防具跟骨骼
+
     // 方塊破壞裂紋貼面 + 粒子：只認 status.digging 的實際 progress。
     // 不依 goal/揮手 raycast 猜測；左鍵攻擊、狩獵、戰鬥都不顯示裂紋或破壞粒子。
     let crackTarget = null; let crackHit = null
@@ -706,7 +914,11 @@
       // 輪詢間隔內用估計總時長推進,stage 連續漸進不跳格；未收到完成狀態前不假裝已破壞
       const dur = /dirt|sand|gravel|snow|leaves|grass/.test(sd.name || '') ? 600 : /log|planks|wood/.test(sd.name || '') ? 1800 : 1500
       const shown = Math.min(0.99, sd.progress + Math.max(0, now - statusAt) / dur)
-      crackState.stage = Math.max(0, Math.min(9, Math.floor(shown * 10)))
+      const key0 = sd.x + ',' + sd.y + ',' + sd.z
+      const rawStage = crackStageFor(shown)
+      // CRACK_PARTICLES_V2 同一方塊 stage 單調不倒退（輪詢 jitter 不讓裂紋跳回淺 stage）
+      crackState.stage = key0 === crackState.key ? Math.max(crackState.stage, rawStage) : rawStage
+      crackLast = { hit: crackHit.clone(), name: sd.name || '', progress: shown, at: now }
     }
     if (crackTarget && crackMesh) {
       const key = crackTarget.x + ',' + crackTarget.y + ',' + crackTarget.z
@@ -718,34 +930,55 @@
         crackMesh.material.map = crackTexs[crackState.stage]
         crackMesh.material.needsUpdate = true
       }
-      if (!lowFps && crackHit) {
-        const bn = sd.name || ''
-        particles.material.color.set(/stone|cobble|andesite|diorite|granite|deepslate/.test(bn) ? 0x7d7d7d : /leaves|grass_block/.test(bn) ? 0x5d8a3c : /sand/.test(bn) ? 0xdcd29b : /log|planks|wood/.test(bn) ? 0xa0824f : 0x8a5f3c)
+      if (crackHit) {
+        // CRACK_PARTICLES_V2：dt 累積生成率，低 FPS 降率不全關（PERF 回歸修正）；
+        // 每顆粒子寫自己的材質色（±明暗變化），不再整池單色。
+        crackSpawnAcc += crackSpawnRate(lowFps) * Math.min(dt || 0.016, 0.1)
+        let want = Math.floor(crackSpawnAcc); crackSpawnAcc -= want
+        const base = new THREE.Color(crackParticleColor(sd.name))
         const posAttr0 = particles.geometry.getAttribute('position')
-        let spawned = 0
-        for (let i = 0; i < particleData.length && spawned < 3; i++) {
+        const colAttr0 = particles.geometry.getAttribute('color')
+        for (let i = 0; i < particleData.length && want > 0; i++) {
           const pd = particleData[i]
           if (pd.life <= 0) {
             pd.life = 0.45 + Math.random() * 0.3
             posAttr0.setXYZ(i, crackHit.x + (Math.random() - 0.5) * 0.6, crackHit.y + (Math.random() - 0.5) * 0.6, crackHit.z + (Math.random() - 0.5) * 0.6)
+            const shade = 0.75 + Math.random() * 0.45
+            colAttr0.setXYZ(i, Math.min(1, base.r * shade), Math.min(1, base.g * shade), Math.min(1, base.b * shade))
             pd.vx = (Math.random() - 0.5) * 1.8; pd.vy = Math.random() * 1.6; pd.vz = (Math.random() - 0.5) * 1.8
-            spawned++
+            want--
           }
         }
+        colAttr0.needsUpdate = true
       }
     } else if (crackMesh) {
       crackMesh.visible = false; crackState.key = ''; crackState.target = null; crackState.stage = -1
-      // 挖掘一結束就清掉殘留粒子，避免緊接著揮手攻擊時仍看見破壞粒子
-      if (particles && particleData) {
+      crackSpawnAcc = 0
+      // CRACK_PARTICLES_V2：挖掘在高進度結束＝方塊破壞，噴一波碎片爆發（原版行為）；
+      // 既有粒子自然消散（<0.75s）不瞬間全清。低進度取消則只停生成，不爆發。
+      if (crackLast && crackLast.progress >= 0.55 && now - crackLast.at < 1200 && particles && particleData) {
+        const base = new THREE.Color(crackParticleColor(crackLast.name))
         const posAttr0 = particles.geometry.getAttribute('position')
-        for (let i = 0; i < particleData.length; i++) {
-          if (particleData[i].life > 0) { particleData[i].life = 0; posAttr0.setXYZ(i, 0, -999, 0) }
+        const colAttr0 = particles.geometry.getAttribute('color')
+        let burst = lowFps ? 14 : 26
+        for (let i = 0; i < particleData.length && burst > 0; i++) {
+          const pd = particleData[i]
+          if (pd.life <= 0) {
+            pd.life = 0.5 + Math.random() * 0.4
+            posAttr0.setXYZ(i, crackLast.hit.x + (Math.random() - 0.5) * 0.8, crackLast.hit.y + (Math.random() - 0.5) * 0.8, crackLast.hit.z + (Math.random() - 0.5) * 0.8)
+            const shade = 0.7 + Math.random() * 0.5
+            colAttr0.setXYZ(i, Math.min(1, base.r * shade), Math.min(1, base.g * shade), Math.min(1, base.b * shade))
+            pd.vx = (Math.random() - 0.5) * 3.2; pd.vy = Math.random() * 2.6; pd.vz = (Math.random() - 0.5) * 3.2
+            burst--
+          }
         }
+        colAttr0.needsUpdate = true
       }
+      crackLast = null
     }
     if (prevVy < -4.5 && botVel.y > -1) landDipAt = now
     prevVy = botVel.y
-    steveDebug = { humanoids: humanoidsNow.length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0 }, digging }
+    steveDebug = { humanoids: humanoidsNow.length, bot: botAnim, cam: { ...camFrame }, crack: { target: crackState.target, stage: crackState.stage, visible: !!(crackMesh && crackMesh.visible), diggingActive, particlesAlive: particleData ? particleData.filter(pd => pd.life > 0).length : 0, spawnRate: crackSpawnRate(lowFps), lowFps, color: sd ? crackParticleColor(sd.name) : null, version: 'CRACK_PARTICLES_V2' }, digging }
     window.__duetSteve = () => steveDebug
     const posAttr = particles.geometry.getAttribute('position')
     let particlesDirty = false
@@ -808,9 +1041,15 @@
         zoomSmooth += (zoomTarget - zoomSmooth) * 0.35
         if (Math.abs(zoomTarget - zoomSmooth) < 0.01) zoomSmooth = zoomTarget
         const wantDist = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoomSmooth))
+        // THIRD_ORBIT_V1：使用者拖曳角度（相對背後 yaw offset + 絕對 pitch）是評分中心；
+        // 未拖曳時 desired = 背後/0.3，與舊行為一致。保持角度不回正，雙擊才回正。
+        const desiredAz = behindAz + orbit.yawOff
+        const desiredEl = orbit.el
+        const orbitSig = orbit.yawOff.toFixed(3) + '/' + orbit.el.toFixed(3)
         const camMoved = !camFrame.evalCenter || camFrame.evalCenter.distanceTo(center) > 0.4 ||
-          Math.abs(wrapAngle(behindAz - (camFrame.evalAz || 0))) > 0.06
-        if (now - camFrame.at > 260 && worldMeshes.length && (camMoved || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
+          Math.abs(wrapAngle(behindAz - (camFrame.evalAz || 0))) > 0.06 || camFrame.evalOrbit !== orbitSig
+        const evalGap = orbit.dragging ? 120 : 260 // 拖曳中較快重評遮擋，仍節流保效能
+        if (now - camFrame.at > evalGap && worldMeshes.length && (camMoved || camFrame.orbitDirty || now - camFrame.at > 900)) { // PERF_SMOOTH_V1 站定不重算射線
           const rayT0 = performance.now()
           camFrame.at = now
           const mats = [...new Set(worldMeshes.map(m => m.material))]
@@ -833,20 +1072,25 @@
           // PERF_SMOOTH_V1 兩段式:先102候選只打中心射線,前6名才補4條偏移射線
           // (舊版510條射線打地形mesh,three逐三角形檢測,是第三人稱主執行緒卡頓主因)
           const azCands = []
-          for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.15, -1.15, 1.55, -1.55, 2.0, -2.0, 2.5, -2.5, Math.PI]) azCands.push(behindAz + off)
+          for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.15, -1.15, 1.55, -1.55, 2.0, -2.0, 2.5, -2.5, Math.PI]) azCands.push(desiredAz + off)
           if (camFrame.tAz != null) azCands.push(camFrame.tAz)
+          // THIRD_ORBIT_V1：pitch 候選以使用者仰角為中心，含舊預設階梯作遮擋備援
+          const elCands = [...new Set([desiredEl, desiredEl + 0.15, desiredEl - 0.15, desiredEl + 0.35, desiredEl - 0.35, 0.3, 0.65, 0.9, 1.2]
+            .map(v => Math.min(ORBIT_EL_MAX, Math.max(ORBIT_EL_MIN, +v.toFixed(3)))))]
           const scored = []
           const scoreOf = (az2, e2, hit) => {
             const dist2 = Math.max(0.7, Math.min(wantDist, hit - 0.4))
-            const azDev = Math.abs(wrapAngle(az2 - behindAz))
+            const azDev = Math.abs(wrapAngle(az2 - desiredAz))
+            // 使用者明確拖的角度權重更高：寧可縮距也不擅自甩到別的方位；牆全擋時才微偏
+            const azW = orbit.userSet ? 3.4 : 1.6; const elW = orbit.userSet ? 2.6 : 1.1
             return { az: az2, el: e2, dist: dist2, hit,
               // THIRD_ZOOM_V1：距離不足罰分改相對比例，拉遠到 12 時不為湊距離大幅甩方位穿牆找空曠
-              score: azDev * 1.6 + Math.abs(e2 - 0.3) * 1.1 + Math.max(0, 1 - dist2 / wantDist) * 2.2 +
+              score: azDev * azW + Math.abs(e2 - desiredEl) * elW + Math.max(0, 1 - dist2 / wantDist) * 2.2 +
                 (camFrame.tAz != null && Math.abs(wrapAngle(az2 - camFrame.tAz)) < 0.01 ? -0.25 : 0) +
                 (dist2 < 1.4 ? 2.5 : dist2 < 2.4 ? 1.2 : 0) }
           }
           for (const az2 of azCands) {
-            for (const e2 of [0.3, 0.15, 0.45, 0.65, 0.9, 1.2]) {
+            for (const e2 of elCands) {
               const dir2 = new THREE.Vector3(Math.sin(az2) * Math.cos(e2), Math.sin(e2), Math.cos(az2) * Math.cos(e2))
               scored.push(scoreOf(az2, e2, rayHit(center, dir2, wantDist + 0.4)))
             }
@@ -860,7 +1104,7 @@
             if (!best || full.score < best.score) best = full
           }
           perfStats.rayMs += performance.now() - rayT0; perfStats.rayEvals++
-          camFrame.evalCenter = center.clone(); camFrame.evalAz = behindAz
+          camFrame.evalCenter = center.clone(); camFrame.evalAz = behindAz; camFrame.evalOrbit = orbitSig; camFrame.orbitDirty = false
           mats.forEach(m => { m.side = THREE.FrontSide })
           if (best) {
             camFrame.tAz = best.az; camFrame.tEl = best.el; camFrame.tDist = best.dist; camFrame.clear = best.clear
@@ -869,7 +1113,8 @@
         }
         if (camFrame.tAz != null) {
           const jump = Math.abs(wrapAngle(camFrame.tAz - camFrame.az))
-          const k = jump > 1.1 ? 1 : Math.min(1, 0.16 + jump * 0.25) // 大切換跳過,不旋轉穿牆;小修正平滑跟隨背後
+          // THIRD_ORBIT_V1：拖曳中跟隨加快（手感跟手），放開後回到平滑跟隨
+          const k = jump > 1.1 ? 1 : orbit.dragging ? Math.min(1, 0.5 + jump * 0.3) : Math.min(1, 0.16 + jump * 0.25) // 大切換跳過,不旋轉穿牆;小修正平滑跟隨背後
           camFrame.az += wrapAngle(camFrame.tAz - camFrame.az) * k
           camFrame.el += ((camFrame.tEl != null ? camFrame.tEl : 0.3) - camFrame.el) * Math.max(k, 0.25)
           camFrame.dist += ((camFrame.tDist != null ? camFrame.tDist : wantDist) - camFrame.dist) * Math.max(k, 0.3)
@@ -884,6 +1129,7 @@
         camFrame.pos = c.position.toArray().map(v => +v.toFixed(2))
         camFrame.center = center.toArray().map(v => +v.toFixed(2))
         camFrame.behindDev = +Math.abs(wrapAngle(camFrame.az - behindAz)).toFixed(2)
+        camFrame.orbitYawOff = +orbit.yawOff.toFixed(3); camFrame.orbitEl = +orbit.el.toFixed(3); camFrame.orbitUserSet = orbit.userSet
         if (botHumanoid && botHumanoid.mesh) botHumanoid.mesh.visible = camFrame.dist >= 1.05
         if (offhandWorldMesh && camFrame.dist < 1.05) offhandWorldMesh.visible = false
         if (heldWorldMesh && camFrame.dist < 1.05) heldWorldMesh.visible = false
@@ -915,10 +1161,11 @@
     mouseX = (t.clientX / window.innerWidth - 0.5) * 2
     mouseY = (t.clientY / window.innerHeight - 0.5) * 2
   }, { passive: true })
-  function skinBox (THREE, tex, w, h, d, uv, uvW, uvH, uvD) {
+  function skinBox (THREE, tex, w, h, d, uv, uvW, uvH, uvD, texH, geoDiv) {
     const uw = uvW || w; const uh = uvH || h; const ud = uvD || d
+    const th = texH || 64; const gd = geoDiv || 16 // WORLD_ARMOR_V1 防具材質 64x32；世界骨骼子物件幾何用像素（gd=1）
     // uv: [u,v] 左上角（64x64 skin 佈局），回傳 BoxGeometry 材質陣列順序 +x,-x,+y,-y,+z,-z
-    const geo = new THREE.BoxGeometry(w / 16, h / 16, d / 16)
+    const geo = new THREE.BoxGeometry(w / gd, h / gd, d / gd)
     const regions = [
       [uv[0] + ud + uw, uv[1] + ud, ud, uh],
       [uv[0], uv[1] + ud, ud, uh],
@@ -929,7 +1176,7 @@
     ]
     const mats = regions.map(([u, v, rw, rh]) => {
       const t = tex.clone(); t.needsUpdate = true
-      t.repeat.set(rw / 64, rh / 64); t.offset.set(u / 64, 1 - (v + rh) / 64)
+      t.repeat.set(rw / 64, rh / th); t.offset.set(u / 64, 1 - (v + rh) / th)
       t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter
       return new THREE.MeshLambertMaterial({ map: t, transparent: true, alphaTest: 0.1 })
     })
@@ -1002,12 +1249,13 @@
       const boot = armorBox(4.8, 12.5, 4.8, uv); boot.position.y = -6 * S; leg.add(boot); armorParts.boots.push(boot)
     }
     function applyArmorTex (part, name) {
-      const mat0 = (name || '').split('_')[0].replace('golden', 'gold').replace('chainmail', 'chainmail')
+      const mat0 = name === 'turtle_helmet' ? 'turtle_scute' : (name || '').split('_')[0].replace('golden', 'gold').replace('chainmail', 'chainmail')
       const leggings = part.userData.armorUV.leggings
       const url = TEX + 'entity/equipment/' + (leggings ? 'humanoid_leggings/' : 'humanoid/') + mat0 + '.png'
       const build = t => {
         const { w, h, d, uv } = part.userData.armorUV
-        const textured = skinBox(THREE, t, w, h, d, uv, Math.floor(w), Math.floor(h), Math.floor(d))
+        const textured = skinBox(THREE, t, w, h, d, uv, Math.floor(w), Math.floor(h), Math.floor(d), 32) // WORLD_ARMOR_V1 防具材質 64x32
+        if (mat0 === 'leather') for (const m of textured.material) m.color.setHex(0xa06540)
         part.material = textured.material; part.geometry = textured.geometry
       }
       if (armorTexCache[url]) { build(armorTexCache[url]); return }

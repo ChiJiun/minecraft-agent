@@ -16,9 +16,22 @@ for path in manifest:
 html = out.decode("utf-8", "replace")
 
 # 關鍵功能標記：被覆蓋/刪掉就擋 build
-for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-buttons-unified", "gamma-btn", "THIRD_ZOOM_V1", "__duetThirdZoom"]:
+for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-buttons-unified", "gamma-btn", "THIRD_ZOOM_V1", "__duetThirdZoom", "THIRD_ORBIT_V1", "__duetThirdOrbit",
+               # CRACK_PARTICLES_V2 破壞粒子/裂紋回歸守衛（2026-12-16 使用者：常常被改壞）
+               "CRACK_PARTICLES_V2", "__duetCrackParticles", "crackParticleColor", "crackSpawnRate",
+               "destroy_stage_", "vertexColors: true",
+               # WORLD_ARMOR_V1 第三人稱防具渲染回歸守衛（2026-12-16 使用者：穿防具要看得到）
+               "WORLD_ARMOR_V1", "__duetWorldArmor", "updateWorldArmor"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
+
+# CRACK_PARTICLES_V2 禁止回歸寫法：低 FPS 全關粒子、整池單色
+for banned, why in [("if (!lowFps && crackHit)", "lowFps 全關破壞粒子（PERF_SMOOTH_V1 回歸）"),
+                    ("particles.material.color.set", "整池單色粒子（應逐粒子 vertexColors）")]:
+    if banned in html:
+        sys.exit(f"BUILD FAIL: crack particles regression {banned!r}: {why}")
+if "crackSpawnRate(lowFps)" not in html or "alphaTest: 0.5" not in html:
+    sys.exit("BUILD FAIL: crack particles spawn-rate/alphaTest guard missing")
 
 scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
 for i, js in enumerate(scripts):

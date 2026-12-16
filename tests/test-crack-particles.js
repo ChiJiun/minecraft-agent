@@ -1,0 +1,28 @@
+// CRACK_PARTICLES_V2 regression test: extract pure helpers from fidelity module, assert behavior + banned patterns.
+const fs = require('fs'); const assert = require('assert')
+const roots = [__dirname + '/..', __dirname + '/../src/frontend']
+const root = roots.find(r => fs.existsSync(r + '/src/js/70-fidelity-steve.js.html') || fs.existsSync(r + '/js/70-fidelity-steve.js.html'))
+const mod = fs.existsSync(root + '/src/js/70-fidelity-steve.js.html') ? root + '/src/js/70-fidelity-steve.js.html' : root + '/js/70-fidelity-steve.js.html'
+const src = fs.readFileSync(mod, 'utf8')
+const build = fs.readFileSync(root + '/build.py', 'utf8')
+assert(src.includes('CRACK_PARTICLES_V2'), 'marker missing')
+assert(!src.includes('if (!lowFps && crackHit)'), 'lowFps must not disable particles entirely')
+assert(!src.includes('particles.material.color.set'), 'single pool color regression')
+assert(src.includes('vertexColors: true') && src.includes('destroy_stage_') && src.includes('alphaTest: 0.5'))
+assert(build.includes('CRACK_PARTICLES_V2') && build.includes('if (!lowFps && crackHit)'), 'build guard must ban regression')
+const m = src.match(/const CRACK_PARTICLE_COLORS = \[[\s\S]*?window\.__duetCrackParticles = \{[^}]*\}/)
+assert(m, 'helper block not found')
+const window = {}; eval(m[0].replace('let crackSpawnAcc = 0; let crackLast = null // {hit,name,progress,at} 供破壞爆發', ''))
+const cp = window.__duetCrackParticles
+assert.strictEqual(cp.colorFor('stone'), 0x7d7d7d)
+assert.strictEqual(cp.colorFor('deepslate_iron_ore'), 0x4a4a52)
+assert.strictEqual(cp.colorFor('iron_ore'), 0x8a8578)
+assert.strictEqual(cp.colorFor('oak_log'), 0xa0824f)
+assert.strictEqual(cp.colorFor('grass_block'), 0x5d8a3c)
+assert.strictEqual(cp.colorFor('sand'), 0xdcd29b)
+assert.strictEqual(cp.colorFor('snow'), 0xe8f0f2)
+assert.strictEqual(cp.colorFor('obsidian'), 0x241a33)
+assert.strictEqual(cp.colorFor('dirt'), 0x8a5f3c)
+assert.strictEqual(cp.stageFor(0), 0); assert.strictEqual(cp.stageFor(0.55), 5); assert.strictEqual(cp.stageFor(0.99), 9); assert.strictEqual(cp.stageFor(1), 9)
+assert(cp.spawnRate(true) > 0 && cp.spawnRate(true) < cp.spawnRate(false), 'lowFps reduces but never disables')
+console.log('test-crack-particles PASS')
