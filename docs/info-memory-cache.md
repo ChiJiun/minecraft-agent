@@ -19,6 +19,7 @@ what is missing, what is dangerous.
 | structures/villages | spawner/portal/temple-ruin clues, villager+bell clustering | 90 d / 30 d | clue inference, confirm on site |
 | animals/dangers/unreachable | herd points, hostile/lava danger, failed goals | 1 h / 1 d / 15 min | entity scan; retry after expiry |
 | stock/food | cross-chest totals, known-contents count, food reserve | with chests | reopen stale chests |
+| death | DEATH_INFO_CACHE_V1 last death: pos/dimension, cause/detail/message, goal/skill, vitalsBefore, drops+recoverBy, nearby hostiles/animals/NPCs, enclosed/water/lava, feet/eye/ground blocks, light, biome, world, compact pre-death trail, respawn pos+distance; compact recent<=5 + causeCounts; decision scores (age/dist/dy, dropsState/expire, recoveryScore, hazardScore decaying 24h, confidence) | 7 d (drops ~5 min) | death-event snapshot; verify drops/hazard on arrival |
 | recentEffects | just-completed action effects, one entry per domain (food/storage/inventory/gear/shelter/base/farm/mining/resources/exploration/scan/travel/safety/village/portal) | per-domain 30 min–30 d | re-derive on arrival; volatile domains cleared on death |
 | tombstones | removed name+coordinate+removedAt (last 200) | — | blocks phantom resurrection |
 
@@ -108,3 +109,36 @@ Self also carries enclosed/inWater/onGround/freeSlots/effects/
 pendingFurnace/discardZones. Known limits: chest contents only as fresh as
 last open (12/17 known live), exhaustion may be null (not exposed by the
 client), far facts stay hypotheses until verified on arrival.
+
+## Death facts (DEATH_INFO_CACHE_V1)
+
+The cache also records where death happened, why, and the nearby state.
+Before this, info-memory only had `anchors.death` (bare coordinates); cause
+lived in `death-review-queue.json` and nearby state only in the 90 s context
+ring, so respawn/planner decisions could not cite them from the cache.
+
+- Capture: at the death event, while position/entities/blocks are still the
+  death scene — pos/dimension, classified cause/detail + fresh death message
+  (stale messages from a previous death are ignored), goal/skill,
+  vitalsBefore (hp/food/saturation/oxygen from the last context sample),
+  xp/held/offhand, dropped items + `recoverBy` (~5 min), nearby
+  hostiles/animals/NPCs within 32 blocks, enclosed/inWater/inLava,
+  feet/eye/ground blocks, light/skyLight, biome, time/weather, and a compact
+  pre-death trail (hp/food/oxygen/hostile every ~10 s, capped 6 samples).
+  Strategy deaths are recorded too, marked `strategy:true` /
+  `dropsState:'stored-not-dropped'`.
+- Anti-stacking: `memory.deathInfo` holds one full `last` entry replaced each
+  death, a compact `recent` list capped at 5, and `causeCounts`; 7 d TTL.
+  Experience/lessons stay in `memory.json`; root-cause repair stays in the
+  death-review queue.
+- Dynamic updates: respawn fills `last.respawn` (pos, dist/dy to death);
+  `collectDrops` completing within 16 blocks during the drops window marks
+  `recovery.retrievedAt`. Age, distance, drops expiry/state,
+  `recoveryScore` and `hazardScore` (nearby hostiles/night/water/lava/cause,
+  decaying over 24 h) are computed at read time, never stored stale.
+- Decision use: exposed as info-memory `death`, in `state.infoMemory`, and as
+  a planner-brief "Last death" line, so drops recovery vs hazard/cause is
+  weighed before returning and the same cause is not repeated blindly.
+- Legacy deaths before this feature are backfilled from `memory.lastDeath` +
+  `memory.deathReviews` with `source:'legacy-backfill'`, `nearby:null`
+  (honest unknown) and lower confidence.

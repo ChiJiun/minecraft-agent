@@ -757,7 +757,8 @@ const INFO_CACHE_POLICY = {
   structures:{ttlMs:7776000000,verify:'clue inference, confirm on site'}, villages:{ttlMs:2592000000,verify:'villager/bell clustering'},
   resources:{ttlMs:604800000,verify:'block check; mined-out points pruned nearby'}, crops:{ttlMs:259200000,verify:'growth state on arrival'},
   water:{ttlMs:2592000000,verify:'block check'}, animals:{ttlMs:3600000,verify:'entity scan; herds move'}, dangers:{ttlMs:86400000,verify:'entity scan'},
-  unreachable:{ttlMs:900000,verify:'retry after expiry'}, progress:{ttlMs:60000,verify:'advancement file'}
+  unreachable:{ttlMs:900000,verify:'retry after expiry'}, progress:{ttlMs:60000,verify:'advancement file'},
+  death:{ttlMs:604800000,verify:'death-event snapshot; drops expire ~5min, nearby state is at-death only, verify on arrival'} // DEATH_INFO_CACHE_V1
 }
 function _infoFreshness(seenAt,ttl,now){ if(!seenAt) return {freshness:'unknown',confidence:0.3,expiresAt:null}; const age=now-seenAt; const confidence=Math.max(0.05,Math.min(1,1-age/(ttl*2))); return {freshness:age<=ttl?'fresh':(age<=ttl*2?'stale':'expired'),confidence:+confidence.toFixed(2),expiresAt:new Date(seenAt+ttl).toISOString()} }
 
@@ -904,6 +905,7 @@ function actionInfoFacts (key) {
 // without a flush. Never throws into the skill path.
 function recordActionInfo (name, delta, gained = 0) {
   try {
+    try { markDeathDropsRetrieved(name) } catch {} // DEATH_INFO_CACHE_V1
     const key = actionInfoKeyForTask(name)
     if (!key || !bot.entity) return false
     const p = bot.entity.position
@@ -922,6 +924,163 @@ function actionInfoSummary (now = Date.now()) {
   return Object.entries(store.effects)
     .sort((a, b) => (+b[1].at) - (+a[1].at))
     .map(([key, e]) => ({ key, task: e.task, ageSecs: Math.round((now - (+e.at)) / 1000), pos: e.pos, delta: e.delta, facts: e.facts, count: e.count || 1 }))
+}
+
+// DEATH_INFO_CACHE_V1 (2026-12-16 user: info cache should also record where
+// death happened, why, and the nearby state). Before this, info-memory only
+// had anchors.death (bare coordinates from memory.lastDeath); cause lived in
+// death-review-queue.json and nearby state only in the 90s context ring, so
+// planner/respawn decisions could not cite cause/drops/hazard from the cache.
+// Design mirrors ACTION_INFO_CACHE_V1 (cache, not history): memory.deathInfo
+// holds ONE full last-death entry (replaced each death) + a compact recent
+// list capped at 5 + cause counts; 7d TTL; drops window (~5 min) and hazard
+// relevance decay are computed dynamically in the summary, never stored stale.
+// Captured at the death event (position/entities/blocks still loaded), then
+// respawn position/distance is filled in on respawn, and collectDrops near
+// the spot marks recovery. Legacy deaths (before this) are backfilled from
+// memory.lastDeath + memory.deathReviews with source:'legacy-backfill' and
+// nearby:null (honest unknown, not fabricated).
+const DEATH_INFO_TTL_MS = 7 * 86400000
+const DEATH_INFO_RECENT_MAX = 5
+const DEATH_DROPS_WINDOW_MS = 5 * 60 * 1000
+function pruneDeathInfo (store, now = Date.now()) {
+  const out = { version: 1, last: null, recent: [], causeCounts: {} }
+  if (!store || typeof store !== 'object') return out
+  if (store.last && Number.isFinite(+store.last.atMs) && now - (+store.last.atMs) <= DEATH_INFO_TTL_MS) out.last = store.last
+  out.recent = (Array.isArray(store.recent) ? store.recent : []).filter(e => e && Number.isFinite(+e.atMs) && now - (+e.atMs) <= DEATH_INFO_TTL_MS).slice(0, DEATH_INFO_RECENT_MAX)
+  if (store.causeCounts && typeof store.causeCounts === 'object') for (const [k, v] of Object.entries(store.causeCounts)) if (Number.isFinite(+v) && +v > 0) out.causeCounts[k] = +v
+  return out
+}
+function upsertDeathInfo (store, entry, now = Date.now()) {
+  const next = pruneDeathInfo(store, now)
+  if (!entry || !Number.isFinite(+entry.atMs)) return next
+  next.last = entry
+  const compact = { at: entry.at, atMs: entry.atMs, deaths: entry.deaths ?? null, pos: entry.pos || null, cause: entry.cause || 'unknown', detail: entry.detail || null, strategy: !!entry.strategy, goal: entry.goal || null, skill: entry.skill || null }
+  next.recent = [compact, ...next.recent.filter(e => e.atMs !== entry.atMs)].slice(0, DEATH_INFO_RECENT_MAX)
+  const c = entry.cause || 'unknown'
+  next.causeCounts[c] = (next.causeCounts[c] || 0) + 1
+  return next
+}
+// Continuous decision facts from a stored entry: how old, how far, are the
+// drops still recoverable, how hazardous was/is the spot. No binary gates;
+// the agent weighs recoveryScore vs hazardScore and its current state.
+function deathInfoDecision (entry, now = Date.now(), curPos = null) {
+  if (!entry || !Number.isFinite(+entry.atMs)) return null
+  const ageSecs = Math.max(0, Math.round((now - (+entry.atMs)) / 1000))
+  const pos = entry.pos || null
+  const dist = (pos && curPos && Number.isFinite(+curPos.x)) ? Math.round(Math.hypot(pos.x - curPos.x, pos.y - curPos.y, pos.z - curPos.z)) : null
+  const dy = (pos && curPos && Number.isFinite(+curPos.y)) ? Math.round(pos.y - curPos.y) : null
+  const dropsExpireInSecs = entry.strategy ? null : Math.round((+entry.atMs + DEATH_DROPS_WINDOW_MS - now) / 1000)
+  const dropsState = entry.strategy ? 'stored-not-dropped' : (entry.recovery && entry.recovery.retrievedAt ? 'retrieved' : (dropsExpireInSecs > 0 ? 'recoverable-window' : 'expired'))
+  const hostiles = (entry.nearby && Array.isArray(entry.nearby.hostiles)) ? entry.nearby.hostiles : []
+  const nearestHostile = hostiles.length ? hostiles[0] : null
+  // hazard decays over 24h (matches awareness death-spot hazard); nearby
+  // hostiles at death + night + water/lava raise it, distance is separate.
+  const hazardDecay = Math.max(0, 1 - ageSecs / 86400)
+  const hazardScore = +((hostiles.length * 1.5 + (nearestHostile && nearestHostile.dist <= 4 ? 3 : nearestHostile && nearestHostile.dist <= 12 ? 1.5 : 0) + (entry.world && entry.world.isNight ? 1.5 : 0) + (entry.nearby && (entry.nearby.inWater || entry.nearby.inLava) ? 2 : 0) + (entry.cause === 'creeper' || entry.cause === 'lava_fire' ? 2 : 0)) * hazardDecay).toFixed(2)
+  const itemCount = (entry.drops && entry.drops.itemCount) || 0
+  const recoveryScore = dropsState !== 'recoverable-window' ? 0 : +Math.max(0, Math.min(10, itemCount * 0.08 + (dropsExpireInSecs / 60) - (dist == null ? 2 : dist * 0.03) - hazardScore * 0.4)).toFixed(2)
+  const confidence = entry.source === 'legacy-backfill' ? 0.4 : +Math.max(0.1, 1 - ageSecs / (DEATH_INFO_TTL_MS / 1000)).toFixed(2)
+  return { ageSecs, dist, dy, dropsState, dropsExpireInSecs, recoveryScore, hazardScore, nearestHostileAtDeath: nearestHostile, confidence, freshness: ageSecs < 300 ? 'fresh' : ageSecs < 86400 ? 'recent' : 'stale' }
+}
+function deathInfoSummaryFrom (store, legacy, reviews, now = Date.now(), curPos = null) {
+  const pruned = pruneDeathInfo(store, now)
+  let last = pruned.last
+  if (!last && legacy && legacy.pos && legacy.at) {
+    const atMs = Date.parse(legacy.at)
+    if (Number.isFinite(atMs) && now - atMs <= DEATH_INFO_TTL_MS) {
+      const rev = (Array.isArray(reviews) ? reviews : []).slice().reverse().find(r => r && Math.abs(Date.parse(r.at) - atMs) < 120000) || null
+      last = { at: legacy.at, atMs, deaths: rev ? (rev.deaths ?? null) : null, pos: legacy.pos, cause: legacy.cause || (rev && rev.cause) || 'unknown', detail: legacy.detail || (rev && rev.detail) || null, message: null, strategy: !!legacy.strategy, goal: legacy.goal || null, skill: (rev && rev.skill) || null, drops: { items: Array.isArray(legacy.items) ? legacy.items.slice(0, 24) : [], itemCount: (Array.isArray(legacy.items) ? legacy.items : []).reduce((a, i) => a + (i.count || 0), 0), recoverBy: legacy.recoverBy || null }, nearby: null, vitalsBefore: null, world: null, respawn: null, recovery: null, source: 'legacy-backfill' }
+    }
+  }
+  if (!last) return { last: null, recent: pruned.recent, causeCounts: pruned.causeCounts }
+  return { last: { ...last, decision: deathInfoDecision(last, now, curPos) }, recent: pruned.recent, causeCounts: pruned.causeCounts }
+}
+function deathInfoSummary (now = Date.now(), curPos = null) {
+  try { return deathInfoSummaryFrom(memory.deathInfo, memory.lastDeath, memory.deathReviews, now, curPos) } catch { return { last: null, recent: [], causeCounts: {} } }
+}
+function freshDeathMessage (now = Date.now()) {
+  // Death message must be fresh; a stale one from a previous death must not
+  // misclassify this one (message usually precedes the death event by <2s).
+  try { return (typeof __lastDeathMessage !== 'undefined' && __lastDeathMessage && typeof __lastDeathMessageAt !== 'undefined' && now - __lastDeathMessageAt < 10000) ? __lastDeathMessage : '' } catch { return '' }
+}
+// Snapshot at the death event, while position/entities/blocks are still the
+// death scene. Never throws into the death handler.
+function captureDeathInfo (isStrategy) {
+  try {
+    const now = Date.now()
+    const p = bot.entity ? bot.entity.position : null
+    const pos = p ? { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) } : null
+    const ctx = (typeof __deathCtx !== 'undefined' && Array.isArray(__deathCtx)) ? __deathCtx.slice(-45) : []
+    const msg = freshDeathMessage(now)
+    const classified = (typeof classifyDeathCause === 'function') ? classifyDeathCause(msg, ctx) : { cause: isStrategy ? 'strategy' : 'unknown', detail: null }
+    const cause = isStrategy ? 'strategy' : classified.cause
+    const detail = isStrategy ? 'intentional reset (supplies stored first)' : classified.detail
+    const ents = p ? Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity && e.name !== 'item').map(e => ({ name: e.name || e.type, dist: +e.position.distanceTo(p).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] })).filter(e => e.dist <= 32).sort((a, b) => a.dist - b.dist) : []
+    const blockName = (dx, dy, dz) => { try { const b = p && bot.blockAt(p.offset(dx, dy, dz)); return b ? b.name : null } catch { return null } }
+    const feet = blockName(0, 0, 0); const eye = blockName(0, 1.62, 0); const ground = blockName(0, -1, 0)
+    let light = null; let skyLight = null
+    try { const b = p && bot.blockAt(p); if (b) { light = b.light ?? null; skyLight = b.skyLight ?? null } } catch {}
+    const items = inv().map(i => ({ name: i.name, count: i.count }))
+    const lastCtx = ctx.length ? ctx[ctx.length - 1] : null
+    const entry = {
+      id: 'death-' + now, at: new Date(now).toISOString(), atMs: now, deaths: memory.metrics ? memory.metrics.deaths : null,
+      pos, dimension: bot.game ? bot.game.dimension : null, cause, detail, message: msg || null, strategy: !!isStrategy,
+      goal: currentGoal || null, skill: (typeof currentSkill !== 'undefined' ? currentSkill : null) || null,
+      vitalsBefore: lastCtx ? { hp: lastCtx.hp ?? null, food: lastCtx.food ?? null, saturation: lastCtx.saturation ?? null, oxygen: lastCtx.oxygen ?? null, sampledSecsBefore: Math.max(0, Math.round((now - Date.parse(lastCtx.t)) / 1000)) } : null,
+      xpLevelBefore: bot.experience ? bot.experience.level : null,
+      heldItem: bot.heldItem ? bot.heldItem.name : null,
+      offHand: (() => { try { const o = bot.inventory.slots[45]; return o ? o.name : null } catch { return null } })(),
+      drops: { items: items.slice(0, 24), itemCount: items.reduce((a, i) => a + i.count, 0), recoverBy: new Date(now + DEATH_DROPS_WINDOW_MS).toISOString() },
+      nearby: {
+        hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 8),
+        animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 5),
+        npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 3),
+        enclosed: (() => { try { return isEnclosedNow() } catch { return null } })(),
+        inWater: ['water', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant'].includes(feet) || eye === 'water',
+        inLava: feet === 'lava' || eye === 'lava',
+        feetBlock: feet, eyeBlock: eye, groundBlock: ground, light, skyLight,
+        biome: (() => { try { const b = p && bot.blockAt(p); return b && b.biome ? (b.biome.name || null) : null } catch { return null } })()
+      },
+      world: { timeOfDay: bot.time ? bot.time.timeOfDay : null, isNight: (() => { try { return isNight() } catch { return null } })(), raining: !!bot.isRaining, thunder: !!bot.thunderState },
+      // compact pre-death trail (bounded, not a log): hp/food/oxygen/hostile
+      // every ~10s over the last ~40s, so the planner sees how it went wrong.
+      trail: ctx.filter((_, i) => i % 5 === 0 || i === ctx.length - 1).slice(-6).map(c => ({ secsBefore: Math.max(0, Math.round((now - Date.parse(c.t)) / 1000)), hp: c.hp ?? null, food: c.food ?? null, oxygen: c.oxygen ?? null, hostile: c.hostile || null, hostileDist: c.hostileDist ?? null, inWater: !!c.inWater })),
+      respawn: null, recovery: null, source: 'death-event'
+    }
+    memory.deathInfo = upsertDeathInfo(memory.deathInfo, entry, now)
+    if (memory.lastDeath) Object.assign(memory.lastDeath, { cause, detail, strategy: !!isStrategy, nearbyHostiles: entry.nearby.hostiles.slice(0, 4), inWater: entry.nearby.inWater, enclosed: entry.nearby.enclosed, isNight: entry.world.isNight })
+    log('[death info] DEATH_INFO_CACHE_V1', cause, detail || '', 'at', pos ? pos.x + ',' + pos.y + ',' + pos.z : '?', 'hostiles', entry.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') || 'none', 'drops', entry.drops.itemCount, 'items recoverBy', entry.drops.recoverBy)
+    try { touchInfoMemory('death-info', true) } catch {}
+    return entry
+  } catch (e) { try { log('[death info] capture failed', e.message) } catch {}; return null }
+}
+function markDeathRespawn () {
+  try {
+    const store = pruneDeathInfo(memory.deathInfo)
+    if (!store.last || !bot.entity) return
+    const p = bot.entity.position
+    const dp = store.last.pos
+    store.last.respawn = { at: new Date().toISOString(), pos: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }, distToDeath: dp ? Math.round(Math.hypot(dp.x - p.x, dp.y - p.y, dp.z - p.z)) : null, dyToDeath: dp ? Math.round(dp.y - p.y) : null }
+    memory.deathInfo = store
+    log('[death info] respawn', store.last.respawn.pos.x + ',' + store.last.respawn.pos.y + ',' + store.last.respawn.pos.z, 'distToDeath', store.last.respawn.distToDeath)
+    try { touchInfoMemory('death-respawn', true) } catch {}
+  } catch {}
+}
+function markDeathDropsRetrieved (taskName) {
+  try {
+    if (taskName !== 'collectDrops' || !bot.entity) return
+    const store = pruneDeathInfo(memory.deathInfo)
+    const last = store.last
+    if (!last || last.strategy || !last.pos || (last.recovery && last.recovery.retrievedAt)) return
+    if (Date.now() - (+last.atMs) > DEATH_DROPS_WINDOW_MS + 60000) return
+    const p = bot.entity.position
+    if (Math.hypot(last.pos.x - p.x, last.pos.y - p.y, last.pos.z - p.z) > 16) return
+    last.recovery = { retrievedAt: new Date().toISOString(), atPos: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) } }
+    memory.deathInfo = store
+    log('[death info] drops retrieved near death spot', last.pos.x + ',' + last.pos.y + ',' + last.pos.z)
+    try { touchInfoMemory('death-recovery', true) } catch {}
+  } catch {}
 }
 
 // STATUS_KNOWLEDGE_V1 (2026-12-16 user: does the agent know what satiety /
@@ -1286,7 +1445,7 @@ function buildInfoMemory (now = Date.now()) {
   // INFO_MEMORY_V3 schema 設計(我自行分類):self自己狀態/inventory背包/equipment裝備耐久/progress進度成就/
   // world時間天氣生物群系/anchors地點錨點/chests箱子內容/resources資源點/animals動物群/villages村莊/
   // dangers危險點/unreachable不可達/stock庫存總量/nearby周邊即時/tasks當前任務/food食物儲備
-  let nearby = null; let tasks = null; let food = null
+  let nearby = null; let tasks = null; let food = null; let death = null // DEATH_INFO_CACHE_V1
   try {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
@@ -1294,12 +1453,13 @@ function buildInfoMemory (now = Date.now()) {
       nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 10), entities: ents.filter(e => e.name !== 'item').slice(0, 16), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null } // ENTITY_PERCEPTION_V1
       tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, skill: typeof currentSkill !== 'undefined' ? currentSkill : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [], commit: (typeof taskCommit !== 'undefined' && taskCommit) ? { id: taskCommit.id || null, label: taskCommit.label || null, attempt: taskCommit.attempt || null } : null } // INFO_CACHE_V1
       food = typeof foodReserve === 'function' ? foodReserve() : null
+      death = deathInfoSummary(now, pos) // DEATH_INFO_CACHE_V1 last death pos/cause/nearby/drops/respawn + decision scores
       for (const a of Object.values(anchors)) a.dist = Math.round(Math.hypot(a.x - pos.x, a.y - pos.y, a.z - pos.z))
     }
   } catch {}
   const _out = { version: 5, kind: 'info-memory', updatedAt: new Date(now).toISOString(), cache: { architecture: 'INFO_CACHE_ARCH_V1', model: 'write-through events + 20s nearby scan reconciliation + signature diff; atomic file + bak; coalesced flush 250ms/1s, urgent immediate', consistency: 'read-your-writes in-process; newest timestamp wins per coordinate; tombstones block phantom facts; far/unloaded facts kept stale, nearby mismatches pruned; verify on arrival before relying', policy: INFO_CACHE_POLICY, tombstones: ((pl.tombstones)||[]).slice(-50) },
-    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log' },
-    nearby, tasks, food, recentEffects: actionInfoSummary(now), // ACTION_INFO_CACHE_V1
+    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log', death: 'DEATH_INFO_CACHE_V1 last death (pos/dimension/cause/detail/message/goal/skill/vitalsBefore/drops+recoverBy/nearby hostiles-animals-npcs/enclosed/water/lava/blocks/light/biome/world/trail/respawn pos+dist) + compact recent<=5 + causeCounts; decision={ageSecs,dist,dy,dropsState,dropsExpireInSecs,recoveryScore,hazardScore,confidence}; 7d TTL, replaced each death, legacy backfill marked source=legacy-backfill with nearby=null' },
+    nearby, tasks, food, death: death || deathInfoSummary(now, null), recentEffects: actionInfoSummary(now), // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
     anchors, chests,
@@ -1316,7 +1476,7 @@ function buildInfoMemory (now = Date.now()) {
     unreachable: list(pl.unreachable, 900000),
     stock: { chestContents: (typeof allChestContents === 'function' ? allChestContents() : memory.chestContents) || null, chestAt: memory.chestAt || null, chestKnownContents: chests.filter(c => c.contents).length, chestTotal: chests.length },
     counts: {} }
-  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length, recentEffects: _out.recentEffects.length } // INFO_CACHE_V1
+  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length, recentEffects: _out.recentEffects.length, deathRecent: (_out.death && _out.death.recent ? _out.death.recent.length : 0) } // INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
   return _out
 }
 function syncInfoMemory (force = false) {
@@ -1404,7 +1564,7 @@ try {
   bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
   bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8) } } // ACTION_INFO_CACHE_V1
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8), death: i.death || null } } // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
@@ -4065,7 +4225,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -11704,6 +11864,7 @@ if (EMBEDDED && bot.entity) setTimeout(onSpawnInit, 100); else bot.once('spawn',
 const DEATH_REVIEW_FILE = path.join(__dirname, 'death-review-queue.json')
 const __deathCtx = []
 let __lastDeathMessage = ''
+let __lastDeathMessageAt = 0 // DEATH_INFO_CACHE_V1 freshness guard
 function classifyDeathCause (msg, ctx) {
   const m = String(msg || '').toLowerCase()
   const last = (ctx && ctx[ctx.length - 1]) || {}
@@ -11732,10 +11893,10 @@ function queueDeathReview (isStrategy) {
   if (isStrategy) { log('[death review] strategy death, no review task (intentional reset)'); return }
   try {
     const ctx = __deathCtx.slice(-45)
-    const { cause, detail } = classifyDeathCause(__lastDeathMessage, ctx)
+    const { cause, detail } = classifyDeathCause(freshDeathMessage(), ctx) // DEATH_INFO_CACHE_V1 stale message must not misclassify
     const entry = {
       id: 'death-' + Date.now(), at: new Date().toISOString(), deaths: memory.metrics.deaths,
-      cause, detail, message: __lastDeathMessage || null,
+      cause, detail, message: freshDeathMessage() || null,
       pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null,
       goal: currentGoal, skill: currentSkill || null, inventory: invStr(),
       context: ctx, count: 1, acked: false
@@ -11769,11 +11930,11 @@ setInterval(() => {
       if (hostileDist == null || d < hostileDist) { hostile = e.name; hostileDist = +d.toFixed(1) }
     }
     const eye = bot.blockAt(bot.entity.position.offset(0, 1.62, 0))
-    __deathCtx.push({ t: new Date().toISOString(), hp: bot.health, food: bot.food, oxygen: bot.oxygenLevel, pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], goal: currentGoal, skill: currentSkill || null, inWater: !!(eye && eye.name === 'water'), hostile, hostileDist })
+    __deathCtx.push({ t: new Date().toISOString(), hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, oxygen: bot.oxygenLevel, pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)], goal: currentGoal, skill: currentSkill || null, inWater: !!(eye && eye.name === 'water'), hostile, hostileDist }) // DEATH_INFO_CACHE_V1 saturation in trail
     if (__deathCtx.length > 60) __deathCtx.splice(0, __deathCtx.length - 60)
   } catch {}
 }, 2000).unref?.()
-bot.on('messagestr', msg => { if (/\bmuse\b.*(drowned|was slain|was killed|blew up|fell|hit the ground|starved|burned|lava|suffocated|was shot)/i.test(String(msg))) __lastDeathMessage = String(msg).slice(0, 160) })
+bot.on('messagestr', msg => { if (/\bmuse\b.*(drowned|was slain|was killed|blew up|fell|hit the ground|starved|burned|lava|suffocated|was shot)/i.test(String(msg))) __lastDeathMessage = String(msg).slice(0, 160); __lastDeathMessageAt = Date.now() })
 
 bot.on('death', () => {
   globalThis.__lifeResetPending = true; try { resetLife('death') } catch {} // SURVIVED_CURRENT_LIFE_V1:死掉就重新算
@@ -11787,6 +11948,7 @@ bot.on('death', () => {
   memory.lastDeath = { at: new Date().toISOString(), pos: bot.entity ? { x: +bot.entity.position.x.toFixed(1), y: +bot.entity.position.y.toFixed(1), z: +bot.entity.position.z.toFixed(1) } : null, goal: currentGoal, inv: invStr(), items: inv().map(i=>({name:i.name,count:i.count})), recoverBy: new Date(Date.now() + 5 * 60 * 1000).toISOString() } // 新手攻略:掉落物約5分鐘消失,先拿恢復包且安全才撿屍
   memory.lessons.push({ at: new Date().toISOString(), pos: posStr(), goal: currentGoal, inv: invStr() })
   memory.lessons = memory.lessons.slice(-20); saveMemory()
+  try { captureDeathInfo(_isStrategy) } catch {} // DEATH_INFO_CACHE_V1 death pos/cause/nearby/drops into info cache (also strategy deaths, marked)
   queueDeathReview(_isStrategy) // DEATH_REVIEW_V1: every accidental death -> root-cause repair task
   sheltered = false; memory.nightsHp15 = 0; try { memory.actionInfo = invalidateActionInfo(memory.actionInfo, 'death') } catch {} // ACTION_INFO_CACHE_V1 volatile effects die with the inventory
   // 審計2155:死亡全掉裝後 recovery 任務(gatherWood/craftChain)被舊熔斷擋住整份計畫瞬間失敗;死亡重置失敗計數與熔斷
@@ -11794,7 +11956,7 @@ bot.on('death', () => {
   memory.failureBreaker = {}; log('[death reset] Task failure counts and circuit breakers cleared, recovery can start immediately after respawn')
   saveMemory(); setTimeout(() => { try { bot.respawn() } catch {} }, 1500)
 })
-bot.on('respawn', () => { if (globalThis.__lifeResetPending) { globalThis.__lifeResetPending = false; try { resetLife('respawn') } catch {} } memory.lastRespawnAtMs = Date.now(); if (!(memory.strategyDeath&&memory.strategyDeath.retrievePending)) memory.respawnRetrievePending = true; learnRespawnPosition(); saveMemory(); if (bot.vehicle) { log('[dismount] Respawn cleared residual vehicle state (server already dismounted on death)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? 'Dimension change →' + _dim : 'Respawn hp=' + bot.health + ' food=' + bot.food + ' inventory=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
+bot.on('respawn', () => { if (globalThis.__lifeResetPending) { globalThis.__lifeResetPending = false; try { resetLife('respawn') } catch {} } memory.lastRespawnAtMs = Date.now(); if (!(memory.strategyDeath&&memory.strategyDeath.retrievePending)) memory.respawnRetrievePending = true; learnRespawnPosition(); try { markDeathRespawn() } catch {}; saveMemory(); if (bot.vehicle) { log('[dismount] Respawn cleared residual vehicle state (server already dismounted on death)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? 'Dimension change →' + _dim : 'Respawn hp=' + bot.health + ' food=' + bot.food + ' inventory=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
   if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return

@@ -45,6 +45,16 @@
       "stale": false
     }
   ],
+  "crops": [
+    {
+      "name": "wheat",
+      "seenAt": 0,
+      "stale": false,
+      "x": 12,
+      "y": 64,
+      "z": 12
+    }
+  ],
   "dangers": [
     {
       "kind": "creeper",
@@ -56,6 +66,64 @@
       "seenAt": "2026-01-01T00:00:00Z"
     }
   ],
+  "death": {
+    "causeCounts": {
+      "hostile": 1
+    },
+    "last": {
+      "at": "2026-01-01T00:00:00Z",
+      "cause": "hostile",
+      "decision": {
+        "ageSecs": 60,
+        "confidence": 0.99,
+        "dist": 12,
+        "dropsExpireInSecs": 240,
+        "dropsState": "recoverable-window",
+        "dy": 0,
+        "hazardScore": 4.5,
+        "recoveryScore": 3.2
+      },
+      "detail": "zombie",
+      "drops": {
+        "itemCount": 3,
+        "items": [
+          {
+            "count": 3,
+            "name": "torch"
+          }
+        ],
+        "recoverBy": "2026-01-01T00:05:00Z"
+      },
+      "goal": "example goal",
+      "nearby": {
+        "animals": [],
+        "enclosed": false,
+        "groundBlock": "grass_block",
+        "hostiles": [
+          {
+            "dist": 2.8,
+            "name": "zombie",
+            "pos": [
+              2,
+              64,
+              0
+            ]
+          }
+        ],
+        "inLava": false,
+        "inWater": false,
+        "npcs": []
+      },
+      "pos": {
+        "x": 0,
+        "y": 64,
+        "z": 0
+      },
+      "skill": "collectFood",
+      "strategy": false
+    },
+    "recent": []
+  },
   "equipment": {
     "armor": {
       "boots": null,
@@ -129,6 +197,16 @@
     "torches": 0,
     "wood": 4
   },
+  "structures": [
+    {
+      "name": "mossy_cobblestone",
+      "seenAt": 0,
+      "stale": false,
+      "x": 20,
+      "y": 60,
+      "z": 20
+    }
+  ],
   "tasks": {
     "current": null,
     "queue": []
@@ -148,51 +226,31 @@
   "updatedAt": "2026-01-01T00:00:00Z",
   "version": 4,
   "villages": [],
+  "water": [
+    {
+      "name": "water",
+      "seenAt": 0,
+      "stale": false,
+      "x": 13,
+      "y": 63,
+      "z": 12
+    }
+  ],
+  "workstations": [
+    {
+      "name": "enchanting_table",
+      "seenAt": 0,
+      "stale": false,
+      "x": 10,
+      "y": 64,
+      "z": 10
+    }
+  ],
   "world": {
     "biome": "plains",
     "day": 1,
     "phase": "day",
     "timeOfDay": 1000,
     "weather": "clear"
-  },
-  "workstations": [
-    {
-      "name": "enchanting_table",
-      "x": 10,
-      "y": 64,
-      "z": 10,
-      "seenAt": 0,
-      "stale": false
-    }
-  ],
-  "structures": [
-    {
-      "name": "mossy_cobblestone",
-      "x": 20,
-      "y": 60,
-      "z": 20,
-      "seenAt": 0,
-      "stale": false
-    }
-  ],
-  "crops": [
-    {
-      "name": "wheat",
-      "x": 12,
-      "y": 64,
-      "z": 12,
-      "seenAt": 0,
-      "stale": false
-    }
-  ],
-  "water": [
-    {
-      "name": "water",
-      "x": 13,
-      "y": 63,
-      "z": 12,
-      "seenAt": 0,
-      "stale": false
-    }
-  ]
+  }
 }
