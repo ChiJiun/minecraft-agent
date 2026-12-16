@@ -24,9 +24,9 @@ const { Harness, validateTasks, isDuplicate, detectCommentLang, replyCharLimit }
   append({ ts: 4000, name: '觀眾2', text: '去挖鐵做盾！' }); // duplicate merged
   h.pollDanmaku();
   await new Promise(r => setTimeout(r, 50));
-  assert.strictEqual(replies.length, 0, 'strict FIFO: refusal queued behind earlier comment');
-  assert.ok(h.reviewerInFlight, 'first comment in flight (FIFO)');
-  assert.strictEqual(h.reviewerQueue.length, 1, 'malicious queued, duplicate not queued');
+  assert.strictEqual(replies.length, 0, 'strict FIFO reply posting: refusal waits behind earlier comment');
+  assert.ok(h.reviewerInFlight, 'first comment in flight');
+  assert.strictEqual(h.reviewerQueue.length, 0, 'DANMAKU_FASTLANE_V1: parallel dispatch, duplicate merged instantly');
 
   // Muse answers reviewer request -> reply posted + direct adoption queue
   const qdir = process.env.LLM_QUEUE_DIR;
