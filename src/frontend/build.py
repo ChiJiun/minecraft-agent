@@ -25,7 +25,7 @@ for marker in ["buildInvSteve", "inv-player", "steveImg", "token-banner", "duet-
                # THIRD_SURROUND_V2 第三人稱察看周遭回歸守衛
                "THIRD_SURROUND_V2", "__duetThirdSurround", "thirdCamScore", "__duetThirdFov", "third-inspecting",
                # HUD_GOAL_HIERARCHY_V1 goal card layers Main/Stage/Current/Step
-               "HUD_GOAL_HIERARCHY_V1", "goal-stage", "Main goal:"]:
+               "HUD_GOAL_HIERARCHY_V1", "goal-stage", "goal-pending", "goal-step", "Main goal:"]:
     if marker not in html:
         sys.exit(f"BUILD FAIL: missing marker {marker!r} (背包 Steve 預覽被蓋掉?)")
 
