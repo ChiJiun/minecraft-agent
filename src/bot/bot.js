@@ -58,6 +58,7 @@ const sleep = async ms => {
     if (currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
     try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
+    try { if (currentSkill && Date.now() - (globalThis.__restockDeferCheckAt || 0) > 2000) { globalThis.__restockDeferCheckAt = Date.now(); globalThis.__restockDeferHit = typeof restockDeferNow === 'function' && restockDeferNow(currentSkill) } if (currentSkill && globalThis.__restockDeferHit) { globalThis.__restockDeferHit = false; globalThis.__policyCancel = true; throw new Error('FOOD_RESTOCK_INTERRUPT') } } catch (e) { if (e.message === 'FOOD_RESTOCK_INTERRUPT') throw e } // FOOD_RESTOCK_DEFER_V2:已在跑的craftChain/挖礦跨入飢餓且箱中有熟食時中斷,回主迴圈先取食進食
     if (globalThis.__circleInterrupt && !globalThis.__strategyRetrieveBusy) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
     let _rb=false; try { _rb = reflexBusy } catch {} if (urgentInterrupt && (urgentInterrupt.direct ? DIRECT_INTERRUPTIBLE_TASKS : LOW_PRIORITY_TASKS).has(currentSkill) && !_rb) {
       globalThis.__policyCancel = true
@@ -1491,8 +1492,8 @@ function buildInfoMemory (now = Date.now()) {
     }
   } catch {}
   const _out = { version: 5, kind: 'info-memory', updatedAt: new Date(now).toISOString(), cache: { architecture: 'INFO_CACHE_ARCH_V1', model: 'write-through events + 20s nearby scan reconciliation + signature diff; atomic file + bak; coalesced flush 250ms/1s, urgent immediate', consistency: 'read-your-writes in-process; newest timestamp wins per coordinate; tombstones block phantom facts; far/unloaded facts kept stale, nearby mismatches pruned; verify on arrival before relying', policy: INFO_CACHE_POLICY, tombstones: ((pl.tombstones)||[]).slice(-50) },
-    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log', death: 'DEATH_INFO_CACHE_V1 last death (pos/dimension/cause/detail/message/goal/skill/vitalsBefore/drops+recoverBy/nearby hostiles-animals-npcs/enclosed/water/lava/blocks/light/biome/world/trail/respawn pos+dist) + compact recent<=5 + causeCounts; decision={ageSecs,dist,dy,dropsState,dropsExpireInSecs,recoveryScore,hazardScore,confidence}; 7d TTL, replaced each death, legacy backfill marked source=legacy-backfill with nearby=null' },
-    nearby, tasks, food, death: death || deathInfoSummary(now, null), recentEffects: actionInfoSummary(now), // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
+    _schema: { self: 'Position/health/hunger/saturation/exhaustion/oxygen/experience/held item/dimension/goal (VITALS_INFO_V1: live vitals, TTL 5s, signature/event refreshed)', inventory: 'Total backpack items', equipment: 'armor, main/offhand tool durability', progress: 'Advancements/deaths/base stage/milestones', world: 'Day count/time/day-night/weather/biome', anchors: 'home base bed farm mine shelter respawn death chest coordinates + distance', chests: 'Chest coordinates, contents, freshness', resources: 'Resource points such as ores and trees (expire in 7 days)', workstations: 'Workstation coordinates: crafting table/furnace/enchanting table/anvil/brewing stand etc.', structures: 'Coordinates of structure clues such as villages, temples, ruins, strongholds, portals, spawners', crops: 'Crops/berries/sugar cane/melon/pumpkin/hay and other food resource points', water: 'Water source and lava locations (farm/fishing/danger)', animals: 'Animal group locations (expire in 1 hour)', villages: 'Village location (inferred from clustering of villagers/bell/bed/workstations)', dangers: 'Danger points (expire in 1 day)', unreachable: 'Unreachable point (expires in 15 minutes)', stock: 'Total chest inventory', nearby: 'Real-time snapshot of surrounding hostiles, animals, NPCs (villager/wandering_trader/trader_llama/iron_golem), all entities, blocks', tasks: 'Current goal and queue', food: 'Food reserves', recentEffects: 'Just-completed action effects, one entry per domain (food/storage/gear/shelter/base/farm/mining/...), replaced on repeat, TTL-expired, volatile domains cleared on death; not a history log', bed: 'BED_INFO_CACHE_V1 known beds merged from both halves: name/color/pos/isRespawn+respawnConfirmed/source/placedAt/seenAt/age/dist/dy/anchorKind+anchorDist/placement/nearbyDanger/light + continuous keep/retrieve/replacement/travel/risk values; carriedBeds/wool/planks/canCraftBed/nearestSheepDist replacement facts; agent judges retrieve/keep/sleep/relocate', death: 'DEATH_INFO_CACHE_V1 last death (pos/dimension/cause/detail/message/goal/skill/vitalsBefore/drops+recoverBy/nearby hostiles-animals-npcs/enclosed/water/lava/blocks/light/biome/world/trail/respawn pos+dist) + compact recent<=5 + causeCounts; decision={ageSecs,dist,dy,dropsState,dropsExpireInSecs,recoveryScore,hazardScore,confidence}; 7d TTL, replaced each death, legacy backfill marked source=legacy-backfill with nearby=null' },
+    nearby, tasks, food, bed: (() => { try { return bedInfoSummary(now, (typeof bot !== 'undefined' && bot.entity) ? bot.entity.position : null) } catch { return null } })(), death: death || deathInfoSummary(now, null), recentEffects: actionInfoSummary(now), // BED_INFO_CACHE_V1 // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
     note: 'Info memory:what you have (inventory/gear durability), where things are (anchors/chest contents/resources/animals/dangers), progress/advancements, position, time/weather, updated dynamically; experience memory is in memory.json. stale=may be invalid, agent judges before citing.',
     self, inventory, equipment, progress, world,
     anchors, chests,
@@ -1509,7 +1510,7 @@ function buildInfoMemory (now = Date.now()) {
     unreachable: list(pl.unreachable, 900000),
     stock: { chestContents: (typeof allChestContents === 'function' ? allChestContents() : memory.chestContents) || null, chestAt: memory.chestAt || null, chestKnownContents: chests.filter(c => c.contents).length, chestTotal: chests.length },
     counts: {} }
-  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length, recentEffects: _out.recentEffects.length, deathRecent: (_out.death && _out.death.recent ? _out.death.recent.length : 0) } // INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
+  _out.counts = { anchors: Object.keys(anchors).length, chests: chests.length, chestsKnownContents: chests.filter(c => c.contents).length, resources: _out.resources.length, workstations: _out.workstations.length, structures: _out.structures.length, crops: _out.crops.length, water: _out.water.length, animals: _out.animals.length, villages: _out.villages.length, beds: (_out.bed && _out.bed.known ? _out.bed.known.length : _out.beds.length), bedsRaw: _out.beds.length, containers: _out.containers.length, dangers: _out.dangers.length, unreachable: _out.unreachable.length, structuresTotal: _out.structures.length, recentEffects: _out.recentEffects.length, deathRecent: (_out.death && _out.death.recent ? _out.death.recent.length : 0) } // INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
   return _out
 }
 function syncInfoMemory (force = false) {
@@ -1597,7 +1598,7 @@ try {
   bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
   bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
-function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8), death: i.death || null } } // ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
+function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8), death: i.death || null, bed: i.bed || null } } // BED_INFO_CACHE_V1 + ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
 
 // RENDER_FIX_V1:死亡數下限獨立持久檔,記憶遺失也不歸零;front 顯示取 max(memory,下限)
 const DEATHS_FLOOR_FILE = path.join(__dirname, 'deaths-floor.json')
@@ -2184,6 +2185,23 @@ function knownCookedChestNow () {
   } catch { return null }
 }
 const MINE_RESTOCK_TASKS = new Set(['staircaseMine', 'mineIron', 'mineCoal', 'mineStone'])
+// FOOD_RESTOCK_DEFER_V2 (danmaku arch 2026-12-16): MINE_RESTOCK_V1 only
+// deferred mining at dispatch, so while hunger was 0 with 7 cooked food in
+// the chest, craftChain (digging for stone/table) kept running and pending
+// resume re-dispatched it ahead of chestStore/eat. Same continuous restock
+// score now defers non-food long tasks too, and sleep() interrupts one
+// already running. Food-recovery/shelter/reflex tasks are exempt by
+// omission; craftChain/gatherWood stay runnable on the cook-raw path
+// (they may be making the furnace/fuel the cooking itself needs).
+const RESTOCK_DEFER_TASKS = new Set([...MINE_RESTOCK_TASKS, 'craftChain', 'gatherWood', 'explore', 'starterBase', 'farmStart', 'animalPen', 'getWoolBed', 'smeltIron', 'craftIronGear', 'craftTorches', 'organizeInventory', 'treehouse', 'buildNetherPortal', 'scanVillage', 'collectSeeds', 'breedAnimals'])
+function restockDeferDecision (name, dec) {
+  if (!dec || dec.action !== 'restock' || !RESTOCK_DEFER_TASKS.has(name)) return false
+  if (dec.pathKind === 'cook-raw' && (name === 'craftChain' || name === 'gatherWood')) return false
+  return true
+}
+function restockDeferNow (name) {
+  try { return restockDeferDecision(name, mineRestockDecisionNow()) } catch { return false }
+}
 function storageExcess () { // 身上多餘物資量:超過保留量就該存箱,死亡不全失;ORGANIZE_V2含重複裝備/工作站/種子/羊毛/生食/貴重
   let excess = Math.max(0, count('cobblestone') - 32) + Math.max(0, count('dirt') - 16) +
     Math.max(0, countAny(LOGS) - 12) + Math.max(0, countAny(PLANKS) - 24) +
@@ -3098,10 +3116,10 @@ async function runSkillInner (name, fn, verify) {
       }
     } catch {}
   }
-  if (MINE_RESTOCK_TASKS.has(name)) { // MINE_RESTOCK_V1: mining yields to a feasible restock/eat path when satiety pricing wins; pending kept 30s so the goal does not thrash back
+  if (RESTOCK_DEFER_TASKS.has(name)) { // MINE_RESTOCK_V1 + FOOD_RESTOCK_DEFER_V2: non-food long tasks yield to a feasible restock/eat path when satiety pricing wins; pending kept 30s so the goal does not thrash back
     try {
       const _mr = mineRestockDecisionNow()
-      if (_mr.action === 'restock') { earlyPolicyDefer(name); log('[mine restock defer] MINE_RESTOCK_V1 resumeIn30s', name, 'urgency=', _mr.urgency, 'carryCooked=', _mr.carryCooked, 'chestCooked=', _mr.chestCooked, 'chestDist=', _mr.chestDist, 'path=', _mr.pathKind, 'restockScore=', _mr.restockScore, 'mineScore=', _mr.mineScore, 'shelter/restock/eat first, mining resumes after'); globalThis.__policyCancel = true; return false }
+      if (restockDeferDecision(name, _mr)) { earlyPolicyDefer(name); log('[mine restock defer] MINE_RESTOCK_V1 FOOD_RESTOCK_DEFER_V2 resumeIn30s', name, 'urgency=', _mr.urgency, 'carryCooked=', _mr.carryCooked, 'chestCooked=', _mr.chestCooked, 'chestDist=', _mr.chestDist, 'path=', _mr.pathKind, 'restockScore=', _mr.restockScore, 'mineScore=', _mr.mineScore, 'shelter/restock/eat first, task resumes after'); globalThis.__policyCancel = true; return false }
     } catch {}
   }
   // GOAL_HYSTERESIS_V2: autopilot direct dispatch used to bypass cooling
@@ -4354,7 +4372,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Reserve safety stock (carry+chest, gap scored continuously, not a gate): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore}. Top up gaps opportunistically; full stock is deprioritized, never blocks the main line.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -5743,7 +5761,7 @@ function recordPlaceMemory (kind, what, pos) {
     const x = Math.floor(pos.x); const y = Math.floor(pos.y); const z = Math.floor(pos.z)
     const key = `${what}@${x},${y},${z}`
     const ex = list.find(e => e.key === key)
-    const dim = (typeof bot !== 'undefined' && bot.game && bot.game.dimension) || 'overworld'; if (Array.isArray(memory.places.tombstones)) memory.places.tombstones = memory.places.tombstones.filter(t => !(t.name === what && t.x === x && t.y === y && t.z === z)); if (ex) { ex.at = Date.now(); ex.seenAt = ex.at; ex.x = x; ex.y = y; ex.z = z; ex.name = what; ex.what = what; ex.pos = [x, y, z]; ex.source = 'observed'; ex.dimension = dim } else list.push({ key, what, name: what, x, y, z, pos: [x, y, z], at: Date.now(), seenAt: Date.now(), source: 'observed', dimension: dim }) // INFO_CACHE_ARCH_V1
+    const dim = (typeof bot !== 'undefined' && bot.game && bot.game.dimension) || 'overworld'; if (Array.isArray(memory.places.tombstones)) memory.places.tombstones = memory.places.tombstones.filter(t => !(t.name === what && t.x === x && t.y === y && t.z === z)); if (ex) { ex.at = Date.now(); ex.seenAt = ex.at; ex.x = x; ex.y = y; ex.z = z; ex.name = what; ex.what = what; ex.pos = [x, y, z]; if (!(kind === 'beds' && ex.source && ex.source !== 'observed')) ex.source = 'observed'; ex.dimension = dim } else list.push({ key, what, name: what, x, y, z, pos: [x, y, z], at: Date.now(), seenAt: Date.now(), source: 'observed', dimension: dim }) // INFO_CACHE_ARCH_V1
     if (list.length > 200) { // INFO_DECISION_V1: evict lowest value x freshness, not FIFO (live lists saturated at 200 with sand/kelp/bat spam evicting ores/logs)
       const _now = Date.now(); const _keep = e => infoFactValue(e.name || e.what) * (0.25 + 0.75 * Math.max(0, 1 - (_now - (e.seenAt || e.at || _now)) / 604800000))
       list.sort((a, b) => _keep(b) - _keep(a)); list.length = 200 }
@@ -5857,9 +5875,10 @@ function forgetPlaceMemory (name, pos) {
       const sd = memory.strategyDeath
       if (sd && _infoPosEq(sd.chest, x, y, z)) { sd.chest = null; sd.contents = null }
     }
-    if (/_bed$/.test(name || '')) {
-      if (_infoPosEq(memory.bed, x, y, z)) memory.bed = null
-      if (_infoPosEq(memory.places.bed, x, y, z)) memory.places.bed = null
+    if (/_bed$/.test(name || '')) { // BED_INFO_CACHE_V1 either half gone = bed gone
+      const nearBed = a => !!a && Math.abs(Math.floor(a.x) - x) + Math.abs(Math.floor(a.z) - z) <= 1 && Math.floor(a.y) === y
+      if (nearBed(memory.bed)) memory.bed = null
+      if (nearBed(memory.places.bed)) memory.places.bed = null
     }
     if (name === 'crafting_table') {
       if (_infoPosEq(memory.tableHome, x, y, z)) delete memory.tableHome
@@ -6093,8 +6112,8 @@ async function opportunisticCollect (context = '') {
           if (c.dist > 3) await gotoNear(c.pt, 2, 12000)
           const bedBlock = bot.blockAt(c.pt)
           if (bedBlock && bedBlock.name.endsWith('_bed')) {
-            recordBed(c.pt, 'salvage-village')
-            await withTimeout(bot.sleep(bedBlock), 15000, 'Sleep in roadside bed'); ok = true
+            recordBed(c.pt, 'salvage-village', c.name)
+            await withTimeout(bot.sleep(bedBlock), 15000, 'Sleep in roadside bed'); ok = true; confirmBedRespawn(c.pt, true) // BED_INFO_CACHE_V1
             log('[opportunistic recovery] sleep in roadside bed to set respawn', c.pt.toString())
             if (!isNight()) await reclaimRoadsideBed(bot.blockAt(c.pt), 'salvage-village') // BED_RETRIEVE_V1
           }
@@ -8381,20 +8400,35 @@ function bedAnchors () {
   add('base', memory.base, 72)
   return out.sort((a, b) => (b.value - b.dist * 0.55) - (a.value - a.dist * 0.55))
 }
-function recordBed (pos, source) { // BED_HOME_V1:memory.bed 與 places.bed 永遠同步
+function recordBed (pos, source, name) { // BED_HOME_V1:memory.bed 與 places.bed 永遠同步; BED_INFO_CACHE_V1 name/placedAt
   if (!pos || !Number.isFinite(pos.x)) return null
   const bed = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
   memory.bed = bed
   memory.places = memory.places || {}
-  memory.places.bed = { ...bed, seenAt: Date.now(), stale: false, source: source || 'placed' }
+  const prev = memory.places.bed
+  const sameSpot = prev && Math.abs(prev.x - bed.x) + Math.abs(prev.z - bed.z) <= 1 && prev.y === bed.y
+  memory.places.bed = { ...bed, name: name || (sameSpot && prev.name) || null,
+    seenAt: Date.now(), placedAt: (sameSpot && prev.placedAt) || Date.now(),
+    respawnSetAt: (sameSpot && prev.respawnSetAt) || null, lastSleptAt: (sameSpot && prev.lastSleptAt) || null,
+    stale: false, source: source || 'placed' }
   const site = memory.starterBase && memory.starterBase.site
   if (site && Math.abs(bed.x - site.x) <= 2 && Math.abs(bed.z - site.z) <= 2 && Math.abs(bed.y - site.y) <= 2) {
     memory.starterBase.checklist = memory.starterBase.checklist || {}
     memory.starterBase.checklist.bed = true
   }
   saveMemory()
+  try { touchInfoMemory('bed:record', true) } catch {} // BED_INFO_CACHE_V1
   log('[bed placement] record respawn bed', JSON.stringify(bed), 'Source', source || 'placed', 'places.bed synced')
   return bed
+}
+function confirmBedRespawn (pos, slept) { // BED_INFO_CACHE_V1: sleep/day-click actually set respawn
+  try {
+    if (!pos || !memory.places || !memory.places.bed) return
+    const b = memory.places.bed
+    if (Math.abs(b.x - Math.floor(pos.x)) + Math.abs(b.z - Math.floor(pos.z)) > 1 || b.y !== Math.floor(pos.y)) return
+    b.respawnSetAt = Date.now(); if (slept) b.lastSleptAt = Date.now(); b.seenAt = Date.now()
+    saveMemory(); try { touchInfoMemory('bed:respawn-confirmed', true) } catch {}
+  } catch {}
 }
 function bedHomeDecision (s) { // 純函式:候選評分取最高,成本連續計入不設門檻
   const risks = []
@@ -8432,12 +8466,134 @@ function bedHomeInfo () { // 2秒快取+背包簽名失效,避免planQueue/state
   globalThis.__bedHomeCache = { sig, at: Date.now(), dec }
   return dec
 }
-function bedRetrieveDecision (s = {}) { // BED_RETRIEVE_V1 (danmaku arch 2026-12-16): roadside bed left behind after sleeping; keep value decays with distance from base anchors, retrieve value grows, risk counted continuously
+// BED_INFO_CACHE_V1 (2026-12-16 user: is the placed bed position in the info
+// cache, and should the agent decide whether that spot's bed is retrieved?)
+// Information-first: the cache/brief present bed facts and continuous
+// keep-vs-carry values (respawn value decays with distance from base anchors,
+// replacement cost from carried beds/wool, travel + risk costs); the agent
+// judges retrieve / keep / relocate from those facts. No prescribed option:
+// bedRetrieveDecision below only prices the local wake-up primitive, whose
+// scores are information the planner may override with a different sequence.
+function bedValueDecision (s = {}) {
   const anchorDist = Number.isFinite(s.anchorDist) ? s.anchorDist : 999
-  const keep = 90 * Math.exp(-anchorDist / 24)
-  const retrieve = 55 + Math.min(35, anchorDist * 0.25) - ((s.hostileDist ?? 999) <= 8 ? 25 : 0) - ((s.hp ?? 20) <= 6 ? 15 : 0)
-  return { action: s.slept && retrieve > keep ? 'retrieve' : 'keep', keep: Math.round(keep), retrieve: Math.round(retrieve), anchorDist: Math.round(anchorDist),
-    reason: 'anchorDist=' + Math.round(anchorDist) + ' keep-as-respawn=' + Math.round(keep) + ' retrieve-and-carry=' + Math.round(retrieve) }
+  const distFromBot = Number.isFinite(s.distFromBot) ? s.distFromBot : 0
+  const hostileDist = Number.isFinite(s.hostileDist) ? s.hostileDist : 999
+  const hp = Number.isFinite(s.hp) ? s.hp : 20
+  const food = Number.isFinite(s.food) ? s.food : 20
+  const carriedBeds = s.carriedBeds || 0
+  const woolSameColor = s.woolSameColor || 0
+  const keepValue = (s.isRespawn ? 90 : 35) * Math.exp(-anchorDist / 24) + (s.isNight ? 8 : 0)
+  const replacementValue = carriedBeds > 0 ? 18 : (woolSameColor >= 3 ? 38 : 62)
+  const travelCost = Math.min(60, distFromBot * 0.35)
+  const riskCost = (hostileDist <= 8 ? 25 : hostileDist <= 16 ? (16 - hostileDist) * 1.2 : 0) +
+    (hp <= 6 ? 15 : hp <= 10 ? 7 : 0) + (food <= 2 ? 8 : 0) + (s.freeSlots === 0 ? 10 : 0)
+  const retrieveValue = 30 + Math.min(35, anchorDist * 0.25) + replacementValue * 0.5 - travelCost - riskCost
+  const r1 = v => Math.round(v * 10) / 10
+  return { keepValue: r1(keepValue), retrieveValue: r1(retrieveValue), valueDelta: r1(retrieveValue - keepValue),
+    replacementValue, travelCost: r1(travelCost), riskCost: r1(riskCost),
+    anchorDist: Math.round(anchorDist), distFromBot: Math.round(distFromBot),
+    reason: 'anchorDist=' + Math.round(anchorDist) + ' distFromBot=' + Math.round(distFromBot) +
+      ' keepValue=' + r1(keepValue) + ' retrieveValue=' + r1(retrieveValue) +
+      ' replacement=' + replacementValue + ' travelCost=' + r1(travelCost) + ' riskCost=' + r1(riskCost) }
+}
+function bedRetrieveDecision (s = {}) { // BED_RETRIEVE_V1 wake-up primitive priced by BED_INFO_CACHE_V1 values
+  const v = bedValueDecision({ ...s, isRespawn: true, distFromBot: s.distFromBot ?? 0 })
+  return { action: s.slept && v.retrieveValue > v.keepValue ? 'retrieve' : 'keep',
+    keep: Math.round(v.keepValue), retrieve: Math.round(v.retrieveValue), anchorDist: v.anchorDist, reason: v.reason }
+}
+function bedInfoSummary (now = Date.now(), pos = null) { // BED_INFO_CACHE_V1
+  try {
+    const pl = memory.places || {}
+    const botPos = pos || (typeof bot !== 'undefined' && bot.entity ? bot.entity.position : null)
+    const anchors = []
+    const addAnchor = (kind, a) => { if (a && Number.isFinite(a.x)) anchors.push({ kind, x: Math.floor(a.x), y: Math.floor(a.y || 0), z: Math.floor(a.z) }) }
+    addAnchor('starterBase', memory.starterBase && memory.starterBase.site)
+    addAnchor('home', pl.home); addAnchor('base', memory.base)
+    const woolByColor = {}; let carriedBeds = 0; const carriedNames = []; let planks = 0
+    try { for (const i of inv()) { if (i.name.endsWith('_wool')) woolByColor[i.name] = (woolByColor[i.name] || 0) + i.count; if (i.name.endsWith('_bed')) { carriedBeds += i.count; carriedNames.push(i.name) } if (/_planks$/.test(i.name)) planks += i.count } } catch {}
+    const woolSameColor = Math.max(0, ...Object.values(woolByColor))
+    let hostileDist = 999
+    try { const h = typeof nearestHostile === 'function' ? nearestHostile(32) : null; if (h && botPos) hostileDist = botPos.distanceTo(h.position) } catch {}
+    const dangers = (pl.dangers || []).map(e => ({ name: e.name || e.what, x: e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null), y: e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0), z: e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null), seenAt: e.seenAt || e.at || null })).filter(e => Number.isFinite(+e.x) && Number.isFinite(+e.z))
+    const raw = []
+    for (const e of (Array.isArray(pl.beds) ? pl.beds : [])) {
+      if (!e) continue
+      const x = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const y = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const z = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null)
+      if (!Number.isFinite(+x) || !Number.isFinite(+z)) continue
+      raw.push({ name: e.name || e.what || 'bed', x: Math.floor(x), y: Math.floor(y || 0), z: Math.floor(z),
+        seenAt: e.seenAt || e.at || null, placedAt: e.placedAt || null, respawnSetAt: e.respawnSetAt || null,
+        lastSleptAt: e.lastSleptAt || null, source: e.source || 'observed', dimension: e.dimension || 'overworld' })
+    }
+    const respawnPos = memory.bed || pl.bed || null
+    if (respawnPos && Number.isFinite(respawnPos.x)) {
+      raw.push({ name: (pl.bed && pl.bed.name) || 'bed', x: Math.floor(respawnPos.x), y: Math.floor(respawnPos.y || 0), z: Math.floor(respawnPos.z),
+        seenAt: (pl.bed && pl.bed.seenAt) || null, placedAt: (pl.bed && pl.bed.placedAt) || null,
+        respawnSetAt: (pl.bed && pl.bed.respawnSetAt) || null, lastSleptAt: (pl.bed && pl.bed.lastSleptAt) || null,
+        source: (pl.bed && pl.bed.source) || 'recorded', dimension: 'overworld', _respawn: true })
+    }
+    // a bed occupies two adjacent blocks; merge halves into one known bed,
+    // preferring the recorded respawn position as its coordinate
+    raw.sort((a, b) => (b._respawn ? 1 : 0) - (a._respawn ? 1 : 0) || (b.seenAt || 0) - (a.seenAt || 0))
+    const known = []
+    for (const e of raw) {
+      const g = known.find(k => k.y === e.y && Math.abs(k.x - e.x) + Math.abs(k.z - e.z) <= 1)
+      if (g) {
+        g.seenAt = Math.max(g.seenAt || 0, e.seenAt || 0) || null
+        g.placedAt = [g.placedAt, e.placedAt].filter(Boolean).sort((a, b) => a - b)[0] || null
+        g.respawnSetAt = Math.max(g.respawnSetAt || 0, e.respawnSetAt || 0) || null
+        g.lastSleptAt = Math.max(g.lastSleptAt || 0, e.lastSleptAt || 0) || null
+        if (g.source === 'observed' && e.source !== 'observed') g.source = e.source
+        if (g.name === 'bed' && e.name !== 'bed') g.name = e.name
+        g._respawn = g._respawn || e._respawn
+        continue
+      }
+      known.push({ ...e })
+    }
+    for (const b of known) {
+      b.color = b.name.endsWith('_bed') ? b.name.slice(0, -4) : null
+      b.isRespawn = !!b._respawn; delete b._respawn
+      b.respawnConfirmed = b.isRespawn ? (b.respawnSetAt ? true : null) : false
+      b.ageSecs = b.seenAt ? Math.max(0, Math.round((now - b.seenAt) / 1000)) : null
+      b.dist = botPos ? Math.round(Math.hypot(b.x - botPos.x, b.y - botPos.y, b.z - botPos.z)) : null
+      b.dy = botPos ? Math.round(b.y - botPos.y) : null
+      let best = null
+      for (const a of anchors) { const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z); if (!best || d < best.dist) best = { kind: a.kind, dist: Math.round(d) } }
+      b.anchorKind = best ? best.kind : null; b.anchorDist = best ? best.dist : null
+      b.placement = b.anchorDist == null ? 'no-anchor-known' : b.anchorDist <= 8 ? 'at-anchor' : b.anchorDist <= 24 ? 'near-anchor' : 'away-from-anchor'
+      const near = dangers.map(d => ({ name: d.name, dist: Math.round(Math.hypot(b.x - d.x, b.y - d.y, b.z - d.z)) })).filter(d => d.dist <= 32).sort((a, c) => a.dist - c.dist)
+      b.nearbyDanger = { count32: near.length, nearest: near[0] || null }
+      b.light = null; b.skyLight = null
+      try { if (botPos && b.dist != null && b.dist <= 32 && typeof bot !== 'undefined') { const blk = bot.blockAt({ x: b.x, y: b.y, z: b.z }); if (blk) { b.light = blk.light ?? null; b.skyLight = blk.skyLight ?? null } } } catch {}
+      b.value = bedValueDecision({ anchorDist: b.anchorDist ?? 999, distFromBot: b.dist ?? 0, isRespawn: b.isRespawn,
+        hp: typeof bot !== 'undefined' ? bot.health : 20, food: typeof bot !== 'undefined' ? bot.food : 20,
+        hostileDist, carriedBeds, woolSameColor, freeSlots: typeof freeSlots === 'function' ? freeSlots() : null,
+        isNight: typeof isNight === 'function' ? isNight() : false })
+    }
+    known.sort((a, b) => (b.isRespawn ? 1 : 0) - (a.isRespawn ? 1 : 0) || (a.dist ?? 9999) - (b.dist ?? 9999))
+    let nearestSheepDist = null
+    try { for (const e of (pl.animals || [])) { if ((e.name || e.what) !== 'sheep' || !botPos) continue; const x = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const z = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null); if (!Number.isFinite(+x)) continue; const d = Math.round(Math.hypot(x - botPos.x, z - botPos.z)); if (nearestSheepDist == null || d < nearestSheepDist) nearestSheepDist = d } } catch {}
+    return { respawn: known.find(b => b.isRespawn) || null, known, carriedBeds, carriedNames,
+      woolByColor, woolSameColor, planks, canCraftBed: woolSameColor >= 3 && planks >= 3, nearestSheepDist,
+      note: 'Bed facts and continuous keep/retrieve values only (BED_INFO_CACHE_V1): respawn value decays away from base anchors, replacement cost follows carried beds/wool, travel/risk price retrieval; the agent judges retrieve, keep, sleep, or relocate from these facts, not a prescribed option.' }
+  } catch { return { respawn: null, known: [], carriedBeds: 0, carriedNames: [], woolByColor: {}, woolSameColor: 0, planks: 0, canCraftBed: false, nearestSheepDist: null, note: 'bed info unavailable' } }
+}
+function bedBriefLine () { // BED_INFO_CACHE_V1 planner-brief facts
+  try {
+    const bi = bedInfoSummary()
+    const fmt = b => b.name + ' ' + b.x + ',' + b.y + ',' + b.z + ' dist=' + (b.dist ?? '?') + ' dy=' + (b.dy ?? '?') +
+      ' anchor=' + (b.anchorKind || 'none') + '@' + (b.anchorDist ?? '?') + ' placement=' + b.placement +
+      ' source=' + b.source + ' age=' + (b.ageSecs == null ? '?' : b.ageSecs + 's') +
+      (b.isRespawn ? ' RESPAWN' + (b.respawnConfirmed ? '(confirmed)' : '(legacy/unconfirmed)') : '') +
+      ' danger32=' + b.nearbyDanger.count32 + (b.nearbyDanger.nearest ? '(' + b.nearbyDanger.nearest.name + '@' + b.nearbyDanger.nearest.dist + ')' : '') +
+      (b.light != null ? ' light=' + b.light + '/' + b.skyLight : '') +
+      ' keepValue=' + b.value.keepValue + ' retrieveValue=' + b.value.retrieveValue + ' replacement=' + b.value.replacementValue
+    return '- Bed information (info cache BED_INFO_CACHE_V1, facts not a menu): known beds ' +
+      (bi.known.length ? bi.known.map(fmt).join(' | ') : 'none recorded') +
+      '; carried beds=' + bi.carriedBeds + ', woolSameColor=' + bi.woolSameColor + ', planks=' + bi.planks +
+      ', canCraftBed=' + bi.canCraftBed + ', nearestSheep=' + (bi.nearestSheepDist == null ? 'unknown' : bi.nearestSheepDist + ' blocks') +
+      '. A bed sets respawn when slept in or right-clicked by day; breaking it carries it but clears that respawn until placed/slept again. ' +
+      'Keep/retrieve values price anchor distance, replacement, travel and risk as information; judge retrieve, keep, sleep, or relocate from the facts.\n'
+  } catch { return '' }
 }
 async function reclaimRoadsideBed (bedBlock, source) { // BED_RETRIEVE_V1: after waking, break and carry a bed that is not a base respawn anchor; base beds stay
   try {
@@ -8446,7 +8602,12 @@ async function reclaimRoadsideBed (bedBlock, source) { // BED_RETRIEVE_V1: after
     const anchors = bedAnchors()
     const anchorDist = anchors.length ? Math.min(...anchors.map(a => Math.hypot(pos.x - a.pos.x, pos.y - a.pos.y, pos.z - a.pos.z))) : 999
     const hostile = typeof nearestHostile === 'function' ? nearestHostile(16) : null
-    const dec = bedRetrieveDecision({ anchorDist, slept: true, hp: bot.health, hostileDist: hostile ? bot.entity.position.distanceTo(hostile.position) : 999 })
+    const dec = bedRetrieveDecision({ anchorDist, slept: true, hp: bot.health, food: bot.food,
+      distFromBot: bot.entity.position.distanceTo(pos),
+      carriedBeds: inv().filter(i => i.name.endsWith('_bed')).length,
+      woolSameColor: Math.max(0, ...Object.values(inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => (a[i.name] = (a[i.name] || 0) + i.count, a), {}))),
+      freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, isNight: isNight(),
+      hostileDist: hostile ? bot.entity.position.distanceTo(hostile.position) : 999 }) // BED_INFO_CACHE_V1 values
     log('[bed retrieve decision]', source || '', dec.action, dec.reason, pos.toString())
     if (dec.action !== 'retrieve') return false
     const fresh = bot.blockAt(pos)
@@ -8455,9 +8616,10 @@ async function reclaimRoadsideBed (bedBlock, source) { // BED_RETRIEVE_V1: after
     if (ok) await collectDrops(8)
     const got = inv().some(i => i.name.endsWith('_bed'))
     if (got) {
-      if (memory.bed && Math.floor(memory.bed.x) === Math.floor(pos.x) && Math.floor(memory.bed.y) === Math.floor(pos.y) && Math.floor(memory.bed.z) === Math.floor(pos.z)) memory.bed = null
-      if (memory.places && memory.places.bed && Math.floor(memory.places.bed.x) === Math.floor(pos.x) && Math.floor(memory.places.bed.z) === Math.floor(pos.z)) memory.places.bed = null
-      saveMemory()
+      if (memory.bed && Math.abs(memory.bed.x - pos.x) + Math.abs(memory.bed.z - pos.z) <= 1 && Math.floor(memory.bed.y) === Math.floor(pos.y)) memory.bed = null
+      if (memory.places && memory.places.bed && Math.abs(memory.places.bed.x - pos.x) + Math.abs(memory.places.bed.z - pos.z) <= 1) memory.places.bed = null
+      try { for (const e of [...(((memory.places || {}).beds) || [])]) { const ex = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const ez = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null); if (ex != null && Math.abs(ex - pos.x) + Math.abs(ez - pos.z) <= 1) forgetPlaceMemory(e.name || e.what, { x: ex, y: pos.y, z: ez }) } } catch {} // BED_INFO_CACHE_V1 both halves
+      saveMemory(); try { touchInfoMemory('bed:retrieved', true) } catch {}
       log('[bed retrieve] roadside bed recovered and carried, beds=', inv().filter(i => i.name.endsWith('_bed')).length)
     } else log('[bed retrieve] dig/collect did not yield bed item, keeping recorded position', pos.toString())
     return got
@@ -8465,18 +8627,20 @@ async function reclaimRoadsideBed (bedBlock, source) { // BED_RETRIEVE_V1: after
 }
 async function setRespawnByBed (bedBlock, source) { // 夜間睡覺跳夜;白天右鍵床設重生點
   if (!bedBlock) return false
-  recordBed(bedBlock.position, source)
+  recordBed(bedBlock.position, source, bedBlock.name)
   try {
     await gotoNear(bedBlock.position, 2, 15000)
     if (isNight()) {
       await withTimeout(bot.sleep(bedBlock), 15000, 'Place bed and sleep')
       for (let i = 0; i < 24 && isNight(); i++) await sleep(1000)
+      confirmBedRespawn(bedBlock.position, true) // BED_INFO_CACHE_V1
       log('[bed placement] sleep in bed complete time=', bot.time && bot.time.timeOfDay, 'Respawn point=', JSON.stringify(memory.bed))
       if (!isNight() && !(source || '').startsWith('anchor:')) await reclaimRoadsideBed(bot.blockAt(bedBlock.position), source || 'beside') // BED_RETRIEVE_V1
       return !isNight()
     }
     await lookAtSmooth(bedBlock.position.offset(0.5, 0.4, 0.5))
     await bot.activateBlock(bedBlock) // 白天使用床:設定重生點(不睡覺)
+    confirmBedRespawn(bedBlock.position, false) // BED_INFO_CACHE_V1
     log('[bed placement] Right-click bed by day to set respawn point', JSON.stringify(memory.bed))
     return true
   } catch (e) { log('[bed placement] Sleep/set respawn failed (bed recorded, sleep next night)', e.message); return false }
@@ -9065,7 +9229,7 @@ async function placeBedAndSleep () {
       await sleep(1000)
     }
     if (isNight()) throw new Error('Sleep did not skip night')
-    recordBed(bedBlock.position, 'sleep')
+    recordBed(bedBlock.position, 'sleep', bedBlock.name); confirmBedRespawn(bedBlock.position, true) // BED_INFO_CACHE_V1
     log('[slept in bed] Respawn point set', bedBlock.position.toString(), 'time=', bot.time?.timeOfDay)
     await reclaimRoadsideBed(bot.blockAt(bedBlock.position), 'sleep') // BED_RETRIEVE_V1: do not leave roadside bed behind
     sheltered = false

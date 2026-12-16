@@ -30,4 +30,23 @@ assert.ok(high > low, 'restock score rises with urgency')
 // chestStore for restock even when storage alone would not trigger it.
 assert.ok(botSrc.includes("log('[mine restock defer] MINE_RESTOCK_V1"), 'defer log wired')
 assert.ok(botSrc.includes("mineRestockDecisionNow().action === 'restock') && !taskCooling('chestStore')"), 'night chest restock wired')
+// FOOD_RESTOCK_DEFER_V2: craftChain/gatherWood also defer on chest-restock
+// (hunger 0, chest cooked 7 replay), food/shelter tasks never defer, and
+// craftChain stays runnable when the path is cooking carried raw food.
+const seg2 = botSrc.slice(botSrc.indexOf('const MINE_RESTOCK_TASKS'), botSrc.indexOf('function storageExcess'))
+const { restockDeferDecision } = new Function(seg2 + ';return {restockDeferDecision}')()
+const starving = mineRestockDecision({ urgency: 18.74, carryCooked: 0, chestCooked: 7, carryRaw: 0, chestDist: 20 })
+assert.strictEqual(starving.action, 'restock')
+assert.strictEqual(restockDeferDecision('craftChain', starving), true, 'craftChain defers to chest food while starving')
+assert.strictEqual(restockDeferDecision('gatherWood', starving), true)
+assert.strictEqual(restockDeferDecision('staircaseMine', starving), true)
+for (const exempt of ['chestStore', 'eat', 'collectFood', 'cookFood', 'nightShelter', 'escapeWater']) {
+  assert.strictEqual(restockDeferDecision(exempt, starving), false, exempt + ' never restock-deferred')
+}
+const cookRaw = mineRestockDecision({ urgency: 12, carryCooked: 0, chestCooked: 0, carryRaw: 3 })
+assert.strictEqual(cookRaw.pathKind, 'cook-raw')
+assert.strictEqual(restockDeferDecision('craftChain', cookRaw), false, 'craftChain may build the furnace for cook-raw')
+assert.strictEqual(restockDeferDecision('craftChain', { action: 'mine', pathKind: 'none' }), false, 'fed: no defer')
+assert.ok(botSrc.includes('FOOD_RESTOCK_INTERRUPT'), 'running task interrupt wired in sleep()')
+assert.ok(botSrc.includes('restockDeferDecision(name, _mr)'), 'dispatch gate uses restockDeferDecision')
 console.log('test-mine-restock PASS')
