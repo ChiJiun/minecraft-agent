@@ -428,7 +428,7 @@
   },
   "humanTechniques": {
     "version": "1.21.4",
-    "importedAt": "2026-12-16-boat-skill-v1",
+    "importedAt": "2026-12-16-placement-info-v1",
     "source": "General human survival/combat/building techniques (an extension of the strategy-guide.md guide); 2026-12-14 additions on food cooking/saturation/shield wind-up/iron ore dead zones (Minecraft Wiki Cooking/Shield, saturation and iron generation guides)",
     "categories": {
       "combatMovement": {
@@ -494,7 +494,7 @@
           "Do not dig sand/gravel ceilings or gravel pillars, to avoid collapse burying you",
           "At night with mobs spawning, hostiles close, low health, or low oxygen, do not mine slowly; shelter or flee first",
           "When digging tunnels keep an escape route and do not seal yourself in; when bridging/pillaring keep 8 sealing blocks",
-          "Digging a path in the dark, place a torch every 4 steps to prevent mob spawns",
+          "Digging a path in the dark, place torches by coverage (about every 10-12 blocks, light 14) to prevent mob spawns; audit spawnable dark cells (block light 0) instead of dense placement",
           "If slow digging exceeds 8 seconds, or it is obsidian/bedrock without a pickaxe, change strategy instead of forcing it",
           "Path-digging cap: 12 steps, 90 seconds; abort and detour after 3 steps with no progress",
           "With pickaxe durability at 4 or below, preserve the tool and do not mine stone-type blocks",
@@ -517,7 +517,7 @@
         "rules": [
           "Never dig straight down; use stairs or branch tunnels, and probe underfoot first",
           "On hearing lava/water, stop first and dig sideways to confirm; do not dig directly below or above",
-          "Place a torch every 5-8 blocks in tunnels to prevent spawns; at forks put torches on the right so the return trip keeps left",
+          "Place torches by coverage in tunnels (about every 10-12 blocks, light 14, spawns only at block light 0); at forks put torches on the right so the return trip keeps left",
           "Before mining ore, clear surrounding blocks so drops do not fall into lava; lava is common beside diamonds, so plug it first",
           "Deep down, carry a water bucket to pour on lava, a shield, and food; when inventory is full, return to base and chest things first",
           "Light caves and seal side passages first; do not chase a vein into an unlit area",
@@ -591,7 +591,8 @@
           "Cave retreat triggers: torches <8, cooked food eaten up, inventory raw iron already enough for the next smelting batch (shield 1/iron pickaxe 3/chestplate 8), hp<15, or hearing multiple mobs - any one means retreat along the main path to base to smelt and chest things, without waiting to complete a full set; open no new side passages on the way out",
           "Before digging an escape or path tunnel, price tool-and-light crafting first: bare-hand stone takes about 7.5 seconds per block and drops nothing (harder stone even longer), while a stone pickaxe takes about 0.6 seconds, so crafting a pickaxe and torches from carried cobblestone/sticks/coal pays back within a few blocks and lights spawn-dark tunnel as you go. Dig bare-handed only when hostile contact arrives sooner than crafting, or the route is soft dirt; if no crafting spot exists, carve a small niche for the table. Check: tunnel digging starts only after pickaxe/torch check against inventory",
           "Tool durability is a leg budget, priced before digging: stone tools last 131 uses and iron 250 (mechanism), one use per block correctly dug, so remaining durability is weighed against the blocks the leg plus the return or escape route will break, with the safety margin growing with depth, distance, darkness, and hostile pressure. Crafting a spare stone pickaxe from carried cobblestone and sticks before the leg is cheap insurance when the margin is thin, and bulk stone digging spends the stone pickaxe while the iron pickaxe is reserved for ore that needs its tier.",
-          "Headroom is verified by eye clearance and actual displacement, not altitude: standing on a bed, slab, or chest raises the eye into a ceiling that a 2-high space would otherwise clear, and raycasts then hit the ceiling block instead of the intended target. When the eye is inside or against a block, stepping down, crouching, or clearing the ceiling block comes before more digging, and an escape counts as progress only when position and headroom actually change."
+          "Headroom is verified by eye clearance and actual displacement, not altitude: standing on a bed, slab, or chest raises the eye into a ceiling that a 2-high space would otherwise clear, and raycasts then hit the ceiling block instead of the intended target. When the eye is inside or against a block, stepping down, crouching, or clearing the ceiling block comes before more digging, and an escape counts as progress only when position and headroom actually change.",
+          "Torch value is not vision (TORCH_INFO_V1): the bot reads chunk/entity data in darkness, so torches never help it perceive. Score a placed torch by spawn-proof coverage gained (hostiles spawn only at block light 0 in 1.18+, placed torch light 14) weighted by dwell time (base/shelter/mine entrances highest, passing through lowest), plus return-route marking and stream viewers seeing the scene, minus material cost (1 coal/charcoal + 1 stick = 4 torches; coal also smelts 8 items) and existing-coverage discount. A held/offhand torch emits no light, only ready-to-place. Spacing follows coverage, about 10-12 blocks in tunnels; audit dark cells rather than placing densely or by habit."
         ]
       },
       "inventoryManagement": {
@@ -1261,6 +1262,25 @@
           "More workstation facts: loom makes banners, cartography table scales and locks maps, composter turns plant matter into bone meal with a chance per item, cauldron stores water/lava/powder snow and washes dyed leather, lectern holds a book and outputs redstone by page, bell gathers villagers and reveals raiders, beehives release bees when harvested unless a campfire smokes below, fletching table has no player function yet but gives a villager the fletcher job; villagers claim workstations and beds, restock trades at their workstation during the day, and raise prices with demand or being hit",
           "Experience facts (mechanism): XP comes from smelting output, mining coal/redstone/lapis/diamond/emerald/quartz ore, breeding, trading, fishing and killing mobs; the cost to the next level grows with level (about 2L+7 early, 5L-38 mid, 9L-158 late); death drops only 7 XP per level, capped at 100, so most levels are lost on death; mending converts collected XP into 2 durability per point instead of levels"
         ]
+      },
+      "placementRules": {
+        "name": "Placement rules: support, footprint, clearance, orientation, collision",
+        "rules": [
+          "Placement basics (PLACEMENT_INFO_V1): survival reach is about 4.5 blocks from the eyes; place against a visible face of a solid block, the target cell must be replaceable (air, water, plants, snow layer) and must not intersect the player or a mob body or the server refuses. Sneak when placing against an interactive block (crafting table, furnace, chest, door) or the window/door opens instead of placing, and sneak at edges to avoid falling. Verify the block actually changed before judging success; a refused placement is information about support, clearance, collision or reach, not a reason to retry the same cell unchanged.",
+          "Door placement (PLACEMENT_INFO_V1): a door occupies 1 wide x 2 high, both cells replaceable, and needs the top face of a solid full block below the lower cell; without floor support placement is refused, which is why mid-water door attempts fail. Facing follows player yaw and hinge side follows which half of the cell is aimed at; an adjacent door or solid block can force the hinge, so change standing position and replace it if it opens the wrong way. The swing needs the neighbouring cell free. A closed wooden door is opened by villagers and wandering traders and can be broken by hard-mode zombies; a fence gate (1.5 collision) cannot be opened or broken by mobs.",
+          "Underwater air pockets (PLACEMENT_INFO_V1): in Java a placed door, fence gate, ladder or sign cell underwater is breathable air; a door pocket is 2 high and grounded digging from inside it is normal speed while oxygen refills, but a door is not a ladder and cannot be climbed. The pocket still needs its placement support (door/fence-gate floor, ladder/sign wall or floor), so sink to the floor or a wall first instead of trying to place while swimming mid-water. Torch cells do not work underwater and flowing water breaks floor torches.",
+          "Torch placement (PLACEMENT_INFO_V1): a torch goes on a floor top face or a wall side, never a ceiling and never in water, and pops off when its support is removed. Wall torches become wall_torch and keep the path clear. A held or offhand torch emits no light; only the placed torch is light 14 and spawn-proofing where block light would otherwise be 0.",
+          "Bed placement (PLACEMENT_INFO_V1): a bed is a 1 wide x 2 long footprint; the head cell extends in the facing direction, both cells must be replaceable with support under both halves, so checking only the foot cell fails on the head cell. Aim decides which way the second cell extends. Sleeping needs night or thunderstorm, no hostiles nearby and no solid block directly over the bed; right-clicking by day sets respawn without sleeping. Breaking the respawn bed clears the respawn point until slept in again; beds explode in the Nether and End.",
+          "Crafting table and furnace placement (PLACEMENT_INFO_V1): both are single full blocks that float with no gravity; what matters is a standing cell beside them and safety while the window is open, since crafting prevents moving and attacking. A furnace front follows yaw and hoppers feed input from above, fuel from the side and pull output from below. Recovery differs: a crafting table drops by hand or axe and is portable, a furnace needs a pickaxe to drop and its contents spill if broken full, so empty it first.",
+          "Chest placement (PLACEMENT_INFO_V1): a chest lid needs the cell above free of opaque blocks or it cannot open; glass, stairs, bottom slabs, another chest and barrels above are exempt, and a cat sitting on it also blocks the lid. Two adjacent chests merge into a double chest with 54 slots only on the correct axis and never into a triple. A barrel opens even with a solid block above, so it fits under ceilings where a chest cannot. Price lid clearance before travelling to or placing a chest; repeated open timeouts mean the space above, not the chest, is the problem.",
+          "Ladder and sign placement (PLACEMENT_INFO_V1): a ladder attaches only to the side face of a solid block, never floor or ceiling, and pops off when the wall is removed; climbing is about 2.35 blocks per second and sneaking holds position. A sign goes on a floor (16 rotations by yaw) or a wall side and placing it opens the text editor unless sneaking. A hanging sign needs support above. Ladder and sign cells underwater are breathable air.",
+          "Boat placement (PLACEMENT_INFO_V1): a boat is an entity about 1.375 wide, not a block; it spawns on the water surface or ground clicked and needs clear space about a boat-length from the swimmer or the spawn collides with the body and is refused, leaving the boat in inventory. Aim at open water about 2 blocks away with air above, verify the entity appeared or the inventory count dropped, look at the boat to board, and sneak to dismount toward facing onto solid ground. Break it by hand to recover it.",
+          "Support and gravity (PLACEMENT_INFO_V1): most full blocks float when placed with no support, but sand, gravel, concrete powder and anvils fall until they land, and attachments (torch, ladder, sign, rail, pressure plate) pop off when their support is removed. Never seal a ceiling or pillar over a head with gravity blocks, and judge the fall column before placing them; falling gravel onto a torch breaks into a drop, which is the safe way to clear a gravel column from the side.",
+          "Orientation by aim (PLACEMENT_INFO_V1): many blocks take facing from player yaw (door, furnace, chest, stairs, fence gate), logs and pillars orient by the clicked face, slabs and stairs flip top/bottom by aim height, and trapdoor hinge sits on the clicked face edge. If a block lands facing the wrong way, the fix is standing position and aim, not retrying from the same spot. Fences and walls auto-connect arms toward neighbours and have 1.5 collision that cannot be jumped.",
+          "Collision and clearance (PLACEMENT_INFO_V1): full blocks cannot be placed intersecting a player or mob body, so pillar by jumping and placing at the apex looking down, and step aside before sealing a cell you stand in. Partial blocks differ: slabs are 0.5 and step-up, stairs step 0.5 then 1, fences/walls/gates are 1.5, beds are about 0.56 and standable, chests are near-full. Headroom is eye clearance: standing on a bed, slab or chest raises the eyes into ceilings a 2-high space would otherwise clear.",
+          "Water and placement (PLACEMENT_INFO_V1): placing a solid block in water replaces the water cell, which is how shore stairs and pillars are built; currents wash away torches and other non-solid attachments, slabs/stairs/fences/trapdoors waterlog instead of blocking water, and concrete powder hardens on contact. Sealing inflow or placing a door/block stair beats fighting a current, and swimming up needs head clearance at the surface.",
+          "Placement failure reading (PLACEMENT_INFO_V1): each refusal names its cause class: no support (door/ladder/torch/sign), blocked second cell (bed head, door upper), lid space (chest), body intersection (full block into feet/head), spawn collision (boat), beyond about 4.5 eye reach, or an interactive reference opening instead of placing. Change the cell, support, standing position or aim by that cause; repeating the identical placement spends oxygen, time and exposure for no new information."
+        ]
       }
     },
     "reflexIndex": {
@@ -1340,7 +1360,9 @@
       "portal": "dimensionTravel",
       "nether": "dimensionTravel",
       "workstation": "workstations",
-      "boat": "waterEscapeShipwreck"
+      "boat": "waterEscapeShipwreck",
+      "placement": "placementRules",
+      "door": "placementRules"
     },
     "sources": [
       "https://minecraft.wiki/w/Charcoal",

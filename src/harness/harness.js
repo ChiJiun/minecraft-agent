@@ -197,12 +197,12 @@ function parseJsonLoose(text) {
 // per-line engineering cap (prompt-size limit C, not a strategy quota) and
 // every present category is represented within the total budget.
 const BRIEF_CATEGORIES = [
-  ['Decision information', 700], ['Mining information', 1150],
-  ['Material stock facts', 650], ['Armor knowledge', 700],
+  ['Decision information', 600], ['Mining information', 800],
+  ['Material stock facts', 550], ['Armor knowledge', 700],
   ['Bed information', 500], ['Furnace knowledge', 700],
   ['Night tradeoff', 300], ['Night opportunity', 400],
   ['Vitals', 300], ['Tool knowledge', 300], ['Status knowledge', 300],
-  ['Boat information', 350], ['Last death', 300], ['Respawn supply chest', 200], ['Local candidates', 500],
+  ['Torch information', 400], ['Boat information', 300], ['Placement information', 500], ['Last death', 300], ['Respawn supply chest', 200], ['Local candidates', 500],
 ];
 function plannerBriefExcerpt(text, maxChars = 7000) {
   const lines = String(text || '').split('\n');

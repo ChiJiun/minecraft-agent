@@ -106,7 +106,13 @@ const SEED_RESERVE = { wheat_seeds: 0, carrot: 0, potato: 0, beetroot_seeds: 0 }
 // values are what raw items become after cooking (potential value).
 const FOOD_NUTRITION = { cooked_beef: [8, 12.8], cooked_porkchop: [8, 12.8], cooked_chicken: [6, 7.2], cooked_mutton: [6, 9.6], cooked_rabbit: [5, 6], cooked_cod: [5, 6], cooked_salmon: [6, 9.6], bread: [5, 6], baked_potato: [5, 6], carrot: [3, 3.6], apple: [4, 2.4], sweet_berries: [2, 0.4], melon_slice: [2, 1.2], dried_kelp: [1, 0.6], beef: [8, 12.8], porkchop: [8, 12.8], mutton: [6, 9.6], rabbit: [5, 6], chicken: [6, 7.2], cod: [5, 6], salmon: [6, 9.6], potato: [5, 6] } // FOOD_INFO_V1 raw = cooked potential
 const ANIMALS = ['pig', 'cow', 'sheep', 'chicken', 'rabbit']
-const HOSTILES = ['zombie', 'skeleton', 'spider', 'creeper', 'enderman', 'witch', 'drowned', 'husk', 'stray', 'pillager']
+// COMBAT_DAMAGE_REFLEX_V1 (2026-12-16 death by silverfish, user: hit but
+// neither fights nor flees): the old 10-name list missed silverfish and
+// most hostiles, so nearestHostile() returned null while being bitten and
+// requestReflex refused to preempt ("no hostiles within 16"). Full 1.21
+// hostile roster (game-mechanic fact) + entity-kind check as backstop.
+const HOSTILES = ['zombie', 'zombie_villager', 'skeleton', 'spider', 'cave_spider', 'creeper', 'enderman', 'witch', 'drowned', 'husk', 'stray', 'bogged', 'pillager', 'vindicator', 'evoker', 'illusioner', 'vex', 'ravager', 'phantom', 'guardian', 'elder_guardian', 'shulker', 'endermite', 'silverfish', 'blaze', 'ghast', 'magma_cube', 'slime', 'wither_skeleton', 'piglin_brute', 'hoglin', 'zoglin', 'warden', 'breeze', 'wither', 'ender_dragon']
+function isHostileEntity (e) { return !!e && (HOSTILES.includes(e.name) || /hostile/i.test(String(e.kind || e.category || ''))) } // COMBAT_DAMAGE_REFLEX_V1
 const NPC_ENTITIES = ['villager', 'wandering_trader', 'trader_llama', 'iron_golem', 'snow_golem', 'allay'] // ENTITY_PERCEPTION_V1: NPCs are sensed like animals/hostiles, not invisible
 let currentGoal = 'Starting'
 let busyLooking = false
@@ -604,11 +610,11 @@ function techniqueFor (key) { try { const ht = KNOWLEDGE.humanTechniques || {}; 
 // memory.knowledgeUse counters so effect is measurable (citations/categories/outcomes).
 // Threshold-style legacy rules (e.g. hp<12 never fight) are demoted, not deleted,
 // matching NO_THRESHOLD: information, not gates.
-const KB_SKILL_KEYS = { collectFood: ['food', 'hunt', 'forage'], huntFood: ['hunt', 'animal', 'food'], cookFood: ['cook', 'smelt'], mineCoal: ['mine', 'cave'], mineIron: ['mine', 'cave'], mineStone: ['mine'], staircaseMine: ['mine', 'nightmine', 'staircase'], nightShelter: ['night', 'shelterhole'], sealShelter: ['night', 'shelterhole'], escapeWater: ['water', 'drown'], fleeOrFight: ['combat', 'creeper'], getWoolBed: ['wool', 'animal'], farmCycle: ['farm', 'crop'], farmStart: ['farm', 'crop'], farmAutomation: ['farm'], gatherWood: [], craftChain: [], chestStore: ['inventory'], organizeInventory: ['inventory'], strategyDeathReset: ['death', 'respawn', 'daybudget'], returnBase: ['respawn', 'night'], returnBed: ['night', 'respawn'], explore: ['forage'], dragonFight: ['dragon'], enchantGear: ['enchant'], tradeVillager: ['village', 'trader'], scanVillage: ['village'], breedAnimals: ['animal', 'pen'], animalPen: ['animal', 'pen', 'lure'], smeltIron: ['smelt'], craftIronGear: [], craftTorches: [], pillarUp: ['pillar'], bridgeSneak: ['pillar'], escapeEnclosed: ['shelterhole'], unstuck: [], starterBase: ['night'], respawnChest: ['respawn', 'inventory'], collectSeeds: ['crop', 'farm'], collectDrops: ['death'], placeTorch: [], equipArmor: ['combat'], buildNetherPortal: [], treehouse: [], discardJunk: ['inventory'], scanSurroundings: [] }
+const KB_SKILL_KEYS = { collectFood: ['food', 'hunt', 'forage'], huntFood: ['hunt', 'animal', 'food'], cookFood: ['cook', 'smelt'], mineCoal: ['mine', 'cave'], mineIron: ['mine', 'cave'], mineStone: ['mine'], staircaseMine: ['mine', 'nightmine', 'staircase'], nightShelter: ['night', 'shelterhole'], sealShelter: ['night', 'shelterhole'], escapeWater: ['water', 'drown'], fleeOrFight: ['combat', 'creeper'], getWoolBed: ['wool', 'animal', 'placement'], farmCycle: ['farm', 'crop'], farmStart: ['farm', 'crop'], farmAutomation: ['farm'], gatherWood: [], craftChain: [], chestStore: ['inventory', 'placement'], organizeInventory: ['inventory'], strategyDeathReset: ['death', 'respawn', 'daybudget'], returnBase: ['respawn', 'night'], returnBed: ['night', 'respawn'], explore: ['forage'], dragonFight: ['dragon'], enchantGear: ['enchant'], tradeVillager: ['village', 'trader'], scanVillage: ['village'], breedAnimals: ['animal', 'pen'], animalPen: ['animal', 'pen', 'lure'], smeltIron: ['smelt'], craftIronGear: [], craftTorches: [], pillarUp: ['pillar'], bridgeSneak: ['pillar'], escapeEnclosed: ['shelterhole'], unstuck: [], starterBase: ['night', 'placement'], respawnChest: ['respawn', 'inventory', 'placement'], collectSeeds: ['crop', 'farm'], collectDrops: ['death'], placeTorch: ['placement'], equipArmor: ['combat'], buildNetherPortal: [], treehouse: [], discardJunk: ['inventory'], scanSurroundings: [] }
 // Keywords are bilingual on purpose: English matches a translated KB, the Chinese
 // aliases keep matching data/knowledge.json while its rules are still Chinese.
 const KB_SKILL_WORDS = { gatherWood: ['chop', 'log', 'tree trunk', 'Chop tree', 'Logs', 'Tree trunk'], craftChain: ['craft', 'crafting table', '2x2', 'Craft', 'Crafting table'], craftIronGear: ['iron', 'shield', 'armor', 'Iron', 'Shield', 'Armor'], craftTorches: ['torch', 'charcoal', 'coal', 'torch', 'Charcoal', 'Coal'], placeTorch: ['torch', 'lighting', 'torch', 'Light'], unstuck: ['unstuck', 'staircase', 'Escape', 'Stairs'], starterBase: ['base', 'seal', 'wall', 'Base', 'Seal hole', 'Wall'], buildNetherPortal: ['nether', 'portal', 'Nether', 'Portal'], treehouse: ['treehouse', 'base', 'treehouse', 'Base'], scanSurroundings: ['look around', 'resources', 'Look around', 'Resources'] }
-const KB_TAG_WORDS = { water: ['water', 'shore', 'swim', 'Water', 'Ashore', 'Swim'], drown: ['drown', 'oxygen', 'surface', 'Drown', 'oxygen', 'float up'], critical: ['near death', 'low health', 'regen', 'Near death', 'Low HP', 'Heal'], food: ['food', 'cooked', 'hunger', 'cook', 'Food', 'Cooked food', 'Satiety', 'Cook'], forage: ['forage', 'berries', 'apple', 'Forage', 'Wild berries', 'Apple'], night: ['night', 'dusk', 'seal', 'spawn', 'night', 'Dusk', 'Seal hole', 'Mob spawn'], combat: ['combat', 'strafe', 'shield', 'combat', 'Movement', 'Shield'], creeper: ['creeper', 'explosion', 'Creeper', 'Explosion'], skeleton: ['skeleton', 'cover', 'arrow', 'Skeleton', 'Cover', 'Arrow'], zombie: ['zombie', 'Zombie'], enderman: ['enderman', 'eye contact', 'Enderman', 'Look directly'], cave: ['cave', 'underground', 'torch', 'cave', 'underground', 'torch'], mine: ['mine', 'ore', 'pickaxe', 'Dig', 'Ore', 'Pickaxe'], wool: ['wool', 'bed', 'sheep', 'Wool', 'Bed', 'sheep'], storm: ['thunderstorm', 'rain', 'thunderstorm', 'Rain'], respawn: ['respawn', 'retrieve', 'gear', 'respawn', 'Retrieve', 'Equipment'], death: ['death', 'drops', 'recover', 'Death', 'drop', 'Recover'], inventory: ['inventory', 'chest', 'hotbar', 'Backpack', 'Chest', 'Hotbar'], farm: ['farm', 'wheat', 'seeds', 'Farm', 'Wheat', 'Seeds'], hunt: ['hunt', 'animal', 'Hunt', 'hunt', 'Animal'], notools: ['wooden pickaxe', 'stone tools', 'crafting table', 'log', 'Wooden pickaxe', 'Stone tools', 'Crafting table', 'Logs'], basics: ['hunger', 'saturation', 'oxygen', 'light level', 'tool', 'durability', 'armor', 'basics'], vitals: ['hunger', 'saturation', 'regeneration', 'oxygen', 'health'], oxygen: ['oxygen', 'bubble', 'drowning', 'air'], light: ['light level', 'spawn', 'torch'], toolTier: ['tool-tier', 'harvest tier', 'pickaxe'], durability: ['durability', 'broken', 'repair'], armor: ['armor', 'shield'], effects: ['poison', 'wither', 'milk', 'totem'], deathDrops: ['death', 'despawn', 'drops'], furnace: ['furnace', 'fuel', 'smelt', 'charcoal', 'blast furnace', 'smoker', 'hopper'], brewing: ['brewing', 'potion', 'blaze powder', 'nether wart'], redstone: ['redstone', 'hopper', 'piston', 'comparator', 'repeater', 'observer'], dimension: ['nether', 'portal', 'end', 'obsidian', 'blaze'] } // BASIC_RULES_V1 + FURNACE_INFO_V1 + GAME_RULES_INFO_V1
+const KB_TAG_WORDS = { water: ['water', 'shore', 'swim', 'Water', 'Ashore', 'Swim'], drown: ['drown', 'oxygen', 'surface', 'Drown', 'oxygen', 'float up'], critical: ['near death', 'low health', 'regen', 'Near death', 'Low HP', 'Heal'], food: ['food', 'cooked', 'hunger', 'cook', 'Food', 'Cooked food', 'Satiety', 'Cook'], forage: ['forage', 'berries', 'apple', 'Forage', 'Wild berries', 'Apple'], night: ['night', 'dusk', 'seal', 'spawn', 'night', 'Dusk', 'Seal hole', 'Mob spawn'], combat: ['combat', 'strafe', 'shield', 'combat', 'Movement', 'Shield'], creeper: ['creeper', 'explosion', 'Creeper', 'Explosion'], skeleton: ['skeleton', 'cover', 'arrow', 'Skeleton', 'Cover', 'Arrow'], zombie: ['zombie', 'Zombie'], enderman: ['enderman', 'eye contact', 'Enderman', 'Look directly'], cave: ['cave', 'underground', 'torch', 'cave', 'underground', 'torch'], mine: ['mine', 'ore', 'pickaxe', 'Dig', 'Ore', 'Pickaxe'], wool: ['wool', 'bed', 'sheep', 'Wool', 'Bed', 'sheep'], storm: ['thunderstorm', 'rain', 'thunderstorm', 'Rain'], respawn: ['respawn', 'retrieve', 'gear', 'respawn', 'Retrieve', 'Equipment'], death: ['death', 'drops', 'recover', 'Death', 'drop', 'Recover'], inventory: ['inventory', 'chest', 'hotbar', 'Backpack', 'Chest', 'Hotbar'], farm: ['farm', 'wheat', 'seeds', 'Farm', 'Wheat', 'Seeds'], hunt: ['hunt', 'animal', 'Hunt', 'hunt', 'Animal'], notools: ['wooden pickaxe', 'stone tools', 'crafting table', 'log', 'Wooden pickaxe', 'Stone tools', 'Crafting table', 'Logs'], basics: ['hunger', 'saturation', 'oxygen', 'light level', 'tool', 'durability', 'armor', 'basics'], vitals: ['hunger', 'saturation', 'regeneration', 'oxygen', 'health'], oxygen: ['oxygen', 'bubble', 'drowning', 'air'], light: ['light level', 'spawn', 'torch'], toolTier: ['tool-tier', 'harvest tier', 'pickaxe'], durability: ['durability', 'broken', 'repair'], armor: ['armor', 'shield'], effects: ['poison', 'wither', 'milk', 'totem'], deathDrops: ['death', 'despawn', 'drops'], furnace: ['furnace', 'fuel', 'smelt', 'charcoal', 'blast furnace', 'smoker', 'hopper'], brewing: ['brewing', 'potion', 'blaze powder', 'nether wart'], redstone: ['redstone', 'hopper', 'piston', 'comparator', 'repeater', 'observer'], dimension: ['nether', 'portal', 'end', 'obsidian', 'blaze'], placement: ['placement', 'support', 'clearance', 'door', 'bed', 'chest lid', 'air pocket', 'hinge', 'footprint'] } // BASIC_RULES_V1 + FURNACE_INFO_V1 + GAME_RULES_INFO_V1
 function kbSituationTags (ctx = {}) {
   const tags = new Set(KB_SKILL_KEYS[ctx.skill] || [])
   if (ctx.inWater) tags.add('water')
@@ -664,7 +670,7 @@ function kbLiveCtx (skill) {
   return { skill, hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, cooked: countAny(COOKED_FOODS), foodAcquireScore: (() => { try { return foodReserve().stock.acquireScore } catch { return null } })(), materialMarginal: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.marginalValue : null } catch { return null } })(), materialTopTask: (() => { try { const _m = reserveStock(); return _m.top ? _m.top.task : null } catch { return null } })(), inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20, // MATERIAL_INFO_V1 + VITALS_INFO_V1 + FOOD_INFO_V1 (ARCH_AUDIT_BATCH1: inWater/oxygen were swallowed by the line comment, so underwater KB tags/checks never fired)
     isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, underground: p.y < 55, raining: !!bot.isRaining,
     hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), toolAction: (() => { try { return liveToolActionDecision() } catch { return null } })(), hasBed: inv().some(i => i.name.endsWith('_bed')) || !!memory.bed,
-    hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 24).map(e => e.name),
+    hostiles: Object.values(bot.entities || {}).filter(e => e && e.position && isHostileEntity(e) && e.position.distanceTo(p) <= 24).map(e => e.name),
     rawFood: countAny(['beef','porkchop','chicken','mutton','rabbit','cod','salmon']), iron: count('iron_ingot') + count('raw_iron'), coal: count('coal') + count('charcoal'),
     torches: count('torch'), wood: inv().filter(i => i.name.endsWith('_log') || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
     seeds: count('wheat_seeds'), blocks: inv().filter(i => ['dirt','cobblestone','stone'].includes(i.name) || i.name.endsWith('_planks')).reduce((a, i) => a + i.count, 0),
@@ -826,7 +832,7 @@ function awarenessTick () {
   const pos = bot.entity.position; const ents = []
   for (const e of Object.values(bot.entities || {})) {
     if (!e || e === bot.entity || !e.position) continue
-    const d = e.position.distanceTo(pos); const hostile = HOSTILES.includes(e.name)
+    const d = e.position.distanceTo(pos); const hostile = isHostileEntity(e)
     if (hostile ? d > 24 : !(ANIMALS.includes(e.name) && d <= 48)) continue
     ents.push({ name: e.name, pos: [e.position.x, e.position.y, e.position.z], hostile, los: hostile ? _awLos(e) : undefined, vel: e.velocity ? [e.velocity.x, e.velocity.y, e.velocity.z] : undefined, provoked: undefined })
   }
@@ -865,7 +871,7 @@ function goalScorerTop () {
 }
 function awarenessFacts (task) { // live facts for rulebook + feasibility (undefined = unknown, never blocks)
   const r = nightRisk(); const p = bot.entity.position
-  const hostile8 = Object.values(bot.entities || {}).filter(e => e && e.position && HOSTILES.includes(e.name) && e.position.distanceTo(p) <= 8).length
+  const hostile8 = Object.values(bot.entities || {}).filter(e => e && e.position && isHostileEntity(e) && e.position.distanceTo(p) <= 8).length
   const baseA = memory.base || (memory.starterBase && memory.starterBase.site) || null
   const hourAgo = Date.now() - 3600000
   return {
@@ -1196,7 +1202,7 @@ function captureDeathInfo (isStrategy) {
       offHand: (() => { try { const o = bot.inventory.slots[45]; return o ? o.name : null } catch { return null } })(),
       drops: { items: items.slice(0, 24), itemCount: items.reduce((a, i) => a + i.count, 0), recoverBy: new Date(now + DEATH_DROPS_WINDOW_MS).toISOString() },
       nearby: {
-        hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 8),
+        hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && isHostileEntity(e)).slice(0, 8),
         animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 5),
         npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 3),
         enclosed: (() => { try { return isEnclosedNow() } catch { return null } })(),
@@ -1829,7 +1835,7 @@ function buildInfoMemory (now = Date.now()) {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
       const ents = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity).map(e => ({ name: e.name || e.type, dist: +e.position.distanceTo(pos).toFixed(1), pos: [Math.round(e.position.x), Math.round(e.position.y), Math.round(e.position.z)] })).sort((a, b) => a.dist - b.dist)
-      nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 10), entities: ents.filter(e => e.name !== 'item').slice(0, 16), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null } // ENTITY_PERCEPTION_V1
+      nearby = { hostiles: ents.filter(e => typeof HOSTILES !== 'undefined' && isHostileEntity(e)).slice(0, 10), animals: ents.filter(e => typeof ANIMALS !== 'undefined' && ANIMALS.includes(e.name)).slice(0, 10), npcs: ents.filter(e => typeof NPC_ENTITIES !== 'undefined' && NPC_ENTITIES.includes(e.name)).slice(0, 10), entities: ents.filter(e => e.name !== 'item').slice(0, 16), blocks: typeof nearbyBlocksCached === 'function' ? nearbyBlocksCached() : null } // ENTITY_PERCEPTION_V1
       tasks = { goal: typeof currentGoal !== 'undefined' ? currentGoal : null, skill: typeof currentSkill !== 'undefined' ? currentSkill : null, queue: typeof taskQueue !== 'undefined' ? taskQueue.map(t => t.id || t) : [], commit: (typeof taskCommit !== 'undefined' && taskCommit) ? { id: taskCommit.id || null, label: taskCommit.label || null, attempt: taskCommit.attempt || null } : null } // INFO_CACHE_V1
       food = typeof foodReserve === 'function' ? foodReserve() : null
       materials = typeof reserveStock === 'function' ? reserveStock() : null // MATERIAL_INFO_V1 stock facts + marginal values, no quota
@@ -1942,8 +1948,8 @@ try {
     if (typeof applyInfoBlockMutation === 'function') applyInfoBlockMutation(oldName, newName, pt)
     touchInfoMemory('block-mutation:' + (oldName || '?') + '->' + (newName || '?'), true)
   } catch {} })
-  const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (HOSTILES.includes(e.name) || ANIMALS.includes(e.name) || NPC_ENTITIES.includes(e.name)) } catch { return false } } // ENTITY_PERCEPTION_V1
-  bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (HOSTILES.includes(e.name) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
+  const _nearEnt = e => { try { return e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 48 && (isHostileEntity(e) || ANIMALS.includes(e.name) || NPC_ENTITIES.includes(e.name)) } catch { return false } } // ENTITY_PERCEPTION_V1
+  bot.on('entitySpawn', e => { if (_nearEnt(e)) { try { if (typeof recordPlaceMemory === 'function') recordPlaceMemory(e.name === 'villager' ? 'villages' : (isHostileEntity(e) ? 'dangers' : (NPC_ENTITIES.includes(e.name) ? 'structures' : 'animals')), e.name, e.position) } catch {} touchInfoMemory('entity:' + e.name) } }) // INFO_EVENT_MUTATION_V1
   bot.on('entityGone', e => { if (_nearEnt(e)) { try { if (typeof forgetPlaceMemoryNear === 'function') forgetPlaceMemoryNear(e.name, e.position, 3) } catch {} touchInfoMemory('entity-gone:' + e.name) } }) // INFO_EVENT_MUTATION_V1
 } catch {}
 function infoMemorySummary () { const i = syncInfoMemory(); if (!i) return null; const a = Object.entries(i.anchors).map(([k, v]) => k + ' ' + v.x + ',' + v.y + ',' + v.z + (v.stale ? '(stale?)' : '')).join('; '); const fmt = arr => (arr || []).slice(0, 12).map(e => e.name + ' ' + e.x + ',' + e.y + ',' + e.z + (e.stale ? '(stale?)' : '')); return { updatedAt: i.updatedAt, update: i.update || null, self: i.self || null, inventory: i.inventory || {}, equipment: i.equipment || {}, progress: i.progress || null, world: i.world || null, counts: i.counts, anchors: a, chests: i.chests.map(c => c.x + ',' + c.y + ',' + c.z + (c.contents ? ' ' + JSON.stringify(c.contents) : ' contents unknown') + (c.contentsStale ? '(contents may be stale)' : '')), workstations: fmt(i.workstations), structures: fmt(i.structures), crops: fmt(i.crops), water: fmt(i.water), villages: fmt(i.villages), resources: fmt(i.resources), animals: fmt(i.animals), recentEffects: (i.recentEffects || []).slice(0, 8), death: i.death || null, bed: i.bed || null, armor: i.armor || null } } // BED_INFO_CACHE_V1 + ACTION_INFO_CACHE_V1 + DEATH_INFO_CACHE_V1
@@ -1981,7 +1987,7 @@ const SKILLS = {
   enchantGear: { requires: 'enchanting table + lapis + XP levels', provides: 'enchanted gear' },
   // Mindcraft skills.js building blocks (MIT, adapted to existing functions, 2026-12-13 harness optimization)
   mineCoal: { requires: 'stone pickaxe + exposed coal ore', provides: 'coal fuel/torches' },
-  placeTorch: { requires: 'torch, or coal + stick', provides: 'lighting' },
+  placeTorch: { requires: 'torch, or coal + stick', provides: 'spawn-proof coverage + route marking (not bot vision)' },
   collectSeeds: { requires: 'grass', provides: 'wheat seeds' },
   buildNetherPortal: { requires: '10 obsidian + flint and steel', provides: 'nether portal frame' },
   unstuck: { requires: 'trapped/underground', provides: 'escape back to surface' },
@@ -2675,7 +2681,7 @@ function materialUses (key, total, carry) { // what the stock can do, from real 
   if (key === 'stone') return Math.floor(t / 3) + ' stone pickaxes (3 cobble + 2 sticks) or ' + Math.floor(t / 8) + ' furnaces (8 cobble) or ' + Math.floor(t / 2) + ' stone swords (2 cobble + 1 stick)'
   if (key === 'coal') return 'smelts ' + t * 8 + ' items (1 coal = 8 smelts) or ' + t * 4 + ' torches with sticks (1 coal + 1 stick = 4 torches)'
   if (key === 'iron') { const afford = [['shield', 1], ['sword', 2], ['pickaxe', 3], ['bucket', 3], ['helmet', 5], ['boots', 4], ['leggings', 7], ['chestplate', 8], ['full armor', 24], ['anvil', 31]].filter(([, cost]) => t >= cost).map(([n, cost]) => n + '(' + cost + ')'); return 'recipe costs shield1 sword2 pickaxe3 bucket3 helmet5 boots4 leggings7 chestplate8 full-armor24 anvil31; stock covers ' + (afford.join(' ') || 'none yet') }
-  if (key === 'torch') return 'each placed torch is light 14, spawn-proof where block light > 0 (about 13 blocks); carried ' + c + ' lights that many spots, a held torch emits no light'
+  if (key === 'torch') return 'each placed torch is light 14, spawn-proof where block light > 0 (about 13 blocks); carried ' + c + ' lights that many spots, a held torch emits no light; bot perception does not need light, torch value is spawn-proof coverage x dwell + route marking + viewer visibility (TORCH_INFO_V1)'
   if (key === 'blocks') return 'carried ' + c + ' = pillar ' + c + ' blocks high or seal ' + c + ' holes; total ' + t + ' building blocks'
   if (key === 'stick') return 'handles for ' + Math.floor(t / 2) + ' pickaxes (2 sticks each) or ' + t * 4 + ' torches with coal (1 stick + 1 coal = 4 torches)'
   return ''
@@ -3725,7 +3731,7 @@ async function runSkillInner (name, fn, verify) {
   else if (verified) { delete taskFailures[name]; delete breaker[name] } else {
     taskFailures[name] = (taskFailures[name] || 0) + 1
     const count = taskFailures[name]
-    const cooldownMs = count >= 3 ? 180000 : count >= 2 ? 60000 : 0
+    const cooldownMs = ['fleeOrFight', 'escapeWater'].includes(name) ? 0 : count >= 3 ? 180000 : count >= 2 ? 60000 : 0 // COMBAT_DAMAGE_REFLEX_V1: life-safety reflexes must never be circuit-broken into 180s of not reacting
     breaker[name] = { count, lastAt: new Date().toISOString(), cooldownUntil: cooldownMs ? Date.now() + cooldownMs : 0,
       reason: lastFailureReason || 'Verification failed', goal: currentGoal, bucket: posBucket(), pos: posStr() }
     memory.failureLog = (memory.failureLog || []).concat([{ name, count, at: breaker[name].lastAt, reason: breaker[name].reason, goal: currentGoal, pos: posStr() }]).slice(-30)
@@ -3878,9 +3884,17 @@ let lastReflexAt = 0
 let snapshotTimer = null
 function requestReflex (reason, ev) {
   // COMBAT_SURVIVAL_V4:敵對12格/苦力怕10格/無盾骷髏16格/hp<=12 立即反射;先中斷主任務搶回控制權
-  const near = typeof nearestHostile === 'function' ? nearestHostile(16) : null
+  let near = typeof nearestHostile === 'function' ? nearestHostile(16) : null
+  // COMBAT_DAMAGE_REFLEX_V1: recent damage is attacker evidence even if the
+  // mob is not in HOSTILES (silverfish death): nearest non-passive entity
+  // within 8 blocks becomes the suspected attacker so reflex still fires.
+  if (!near && Date.now() - (globalThis.__lastDamageAt || 0) < 4000 && bot.entity) {
+    const _passive = new Set([...ANIMALS, ...NPC_ENTITIES, 'item', 'experience_orb', 'arrow', 'player', 'boat', 'chest_boat', 'minecart', 'armor_stand', 'painting', 'item_frame', 'glow_item_frame', 'falling_block', 'tnt', 'area_effect_cloud', 'egg', 'snowball', 'ender_pearl', 'experience_bottle', 'potion', 'splash_potion', 'lingering_potion', 'firework_rocket', 'trident', 'spectral_arrow', 'fishing_bobber', 'leash_knot', 'lightning_bolt', 'marker', 'interaction', 'block_display', 'item_display', 'text_display', 'wind_charge', 'breeze_wind_charge', 'ominous_item_spawner'])
+    near = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity && !_passive.has(e.name) && bot.entity.position.distanceTo(e.position) <= 8).sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0] || null
+    if (near) log('[event bus] COMBAT_DAMAGE_REFLEX_V1 suspected attacker from recent damage', near.name, bot.entity.position.distanceTo(near.position).toFixed(1), 'hp=', bot.health)
+  }
   const nearD = near ? bot.entity.position.distanceTo(near.position) : 99
-  const urgent = bot.health <= 12 || nearD <= 12 || (near && near.name === 'creeper' && nearD <= 10) ||
+  const urgent = bot.health <= 12 || nearD <= 12 || (reason === 'damage' && nearD <= 8) || (near && near.name === 'creeper' && nearD <= 10) ||
     (near && near.name === 'skeleton' && nearD <= 16 && !(typeof has === 'function' && has('shield'))) ||
     (typeof nightExposed === 'function' && nightExposed() && nearD <= 16)
   // audit0355死亡#58/#59:水中/escapeWater中戰鬥反射插隊後fleeOrFight無敵對回false,溺水自救被打斷氧氣歸零;低血無敵對也不插隊(進食交主迴圈)
@@ -4139,6 +4153,35 @@ function waterRepeatDecision (i = {}) { // pure, unit-tested
 // hits plus a lateral shore-lip climb (strafe along the lip hunting a low
 // point) worth more than re-swimming; blocks in hand still price pillaring
 // first; low oxygen prices knockback down (surface first, handled earlier).
+// DEATH120_WATER_CAVE_AIR_POCKET_V1 (2026-12-16 death #120): enclosed
+// water cave at (-36,48,921). ceilingSolidAbove only probed +2.2, so a
+// higher cave ceiling was not "enclosed": boat placement, shore steps and
+// sideways swims toward verified-open columns 12-15 blocks away (through
+// cave walls, never path-checked) burned oxygen 18 -> 2 before the pocket
+// path finally ran, door placement then failed (no floor reference /
+// still water) and the overhead dig was vetoed over budget. Mechanics:
+// a water column capped by solid before two air cells cannot be surfaced
+// in, however high the ceiling; a clear column is only worth swimming to
+// if the straight swim line is unblocked and the swim time fits the
+// oxygen budget (~0.75s/point); otherwise digging a side air pocket and
+// sealing the water entrance (door or solid blocks) creates breathable
+// air where the bot already is.
+function waterCaveDecision (i = {}) { // pure, unit-tested
+  const o2 = i.oxygen ?? 20
+  const budgetMs = oxygenBudgetMs(o2)
+  const dist = i.clearColumnDist ?? null
+  const swimMs = dist == null ? null : Math.round(dist / 2.2 * 1000) // submerged turning swim, conservative
+  const clearReachable = !!i.capped && dist != null && !!i.clearColumnReachable && swimMs <= budgetMs
+  const scores = {
+    clearColumn: clearReachable ? 38 - swimMs / 1000 : -30,
+    airPocketDig: i.capped ? 24 + (i.hasDoor ? 6 : 0) + (i.hasBlocks ? 4 : 0) - Math.min(12, (i.digMs || 3000) / 1000) + Math.max(0, 14 - o2) : -10,
+    shoreSwim: i.capped ? -22 : 20,
+    boat: i.capped ? -26 : 12
+  }
+  const action = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]
+  return { action, scores, budgetMs, swimMs, clearReachable,
+    reason: `capped=${!!i.capped} ceilingDist=${i.ceilingDist ?? 'none'} oxygen=${o2} clearColumnDist=${dist ?? 'none'} reachable=${!!i.clearColumnReachable} swimMs=${swimMs ?? 'none'} budgetMs=${budgetMs} -> ${action}` }
+}
 function waterHostileDecision (i = {}) { // pure, unit-tested
   const d = i.hostileDist ?? 99
   const o2 = i.oxygen ?? 20
@@ -4155,10 +4198,25 @@ function waterHostileDecision (i = {}) { // pure, unit-tested
   return { action, scores, reason: `hostileDist=${d} oxygen=${o2} hp=${hp} lastProgress=${i.lastProgress ?? 'none'} grounded=${!!i.grounded} hasBlocks=${!!i.hasBlocks} -> ${action}` }
 }
 function ceilingSolidAbove () { try { const b = bot.blockAt(bot.entity.position.offset(0, 2.2, 0)); return !!(b && b.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name)) } catch { return false } }
-function enclosedWaterPocket () { // REPEAT_WATER_POCKET_DIG_V1 dry door pocket under solid ceiling is not ashore
+function cappedWaterColumnInfo () { // DEATH120: solid ceiling anywhere above before two air cells = cannot surface here
   try {
+    const eye = bot.entity.position.offset(0, 1.62, 0).floored()
+    let airRun = 0
+    for (let dy = 0; dy <= 12; dy++) {
+      const b = bot.blockAt(eye.offset(0, dy, 0))
+      if (!b) break
+      if (b.name === 'air' || b.name === 'cave_air') { if (++airRun >= 2) return { capped: false, ceilingDist: null, ceilingName: null }; continue }
+      if (WATER_BLOCKS.includes(b.name)) { airRun = 0; continue }
+      if (b.boundingBox === 'block') return { capped: true, ceilingDist: dy, ceilingName: b.name }
+      airRun = 0
+    }
+    return { capped: false, ceilingDist: null, ceilingName: null }
+  } catch { return { capped: false, ceilingDist: null, ceilingName: null } }
+}
+function enclosedWaterPocket () { // REPEAT_WATER_POCKET_DIG_V1 dry door pocket under solid ceiling is not ashore; DEATH120 capped column at any ceiling height
+  try {
+    if (physicallyInWater() || eyeInWater()) return ceilingSolidAbove() || cappedWaterColumnInfo().capped
     if (!ceilingSolidAbove()) return false
-    if (physicallyInWater() || eyeInWater()) return true
     const f = bot.entity.position.floored()
     return [[1,0],[-1,0],[0,1],[0,-1],[0,0]].some(([dx,dz]) => [0,1].some(dy => WATER_BLOCKS.includes(bot.blockAt(f.offset(dx,dy,dz))?.name)))
   } catch { return false }
@@ -4389,28 +4447,55 @@ function waterMemSync () {
   _waterMem.lastAt = Date.now()
   return _waterMem
 }
-async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋朝岸游moved~0,先找上方淨空水柱橫游換氣,不等氧氣耗盡才挖/墊
+function clearColumnLineReachable (c) { // DEATH120: straight swim line at feet/head level must not cross solid cave wall
+  try {
+    const p = bot.entity.position; const feet = p.floored()
+    const dist = Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z)
+    const steps = Math.max(1, Math.ceil(dist * 2))
+    for (let s = 1; s < steps; s++) {
+      const x = Math.floor(p.x + (c.x + 0.5 - p.x) * s / steps)
+      const z = Math.floor(p.z + (c.z + 0.5 - p.z) * s / steps)
+      for (const dy of [0, 1]) {
+        const b = bot.blockAt(new Vec3(x, feet.y + dy, z))
+        if (b && b.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name)) return false
+      }
+    }
+    return true
+  } catch { return false }
+}
+async function findClearWaterColumns () { // DEATH120 verified open upward columns with reachability + oxygen pricing
   const base = bot.entity.position.floored(); const cols = []
   const cells = []
   for (let dx = -12; dx <= 12; dx++) for (let dz = -12; dz <= 12; dz++) { if (dx || dz) cells.push([dx, dz]) }
   await chunkedScan(cells, ([dx, dz]) => {
-    // WATER_OPS_V2: column must be verified open upward (water/air only until
-    // two air cells); a pocket ceiling a few cells up is not a clear column.
     let airRun = 0; let open = false
     for (let dy = 1; dy <= 14; dy++) {
       const b = bot.blockAt(base.offset(dx, dy, dz))
       if (!b) break
       if (b.name === 'air' || b.name === 'cave_air') { if (++airRun >= 2) { open = true; break } continue }
       if (WATER_BLOCKS.includes(b.name)) { airRun = 0; continue }
-      break // solid ceiling: enclosed pocket, not clear
+      break
     }
-    if (open) cols.push(base.offset(dx, 0, dz))
+    if (open) {
+      const cell = base.offset(dx, 0, dz)
+      const dist = Math.hypot(cell.x + 0.5 - bot.entity.position.x, cell.z + 0.5 - bot.entity.position.z)
+      cols.push({ cell, dist, reachable: clearColumnLineReachable(cell), swimMs: Math.round(dist / 2.2 * 1000) })
+    }
   })
-  cols.sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))
+  return cols.sort((a, b) => (b.reachable - a.reachable) || (a.dist - b.dist))
+}
+async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋朝岸游moved~0,先找上方淨空水柱橫游換氣,不等氧氣耗盡才挖/墊
+  const found = await findClearWaterColumns()
+  const budgetMs = oxygenBudgetMs(bot.oxygenLevel ?? 20)
+  // DEATH120: only swim sideways to a column whose line is unblocked and
+  // whose swim time fits the oxygen budget; through-wall / over-budget
+  // columns burned the whole budget in the enclosed cave.
+  const cols = found.filter(c => c.reachable && c.swimMs <= budgetMs).map(c => c.cell)
+  if (!cols.length && found.length) log('[water cave] DEATH120 no reachable clear column within oxygen budget nearest=', found[0].cell.toString(), 'dist=', found[0].dist.toFixed(1), 'reachable=', found[0].reachable, 'swimMs=', found[0].swimMs, 'budgetMs=', budgetMs, 'oxygen=', bot.oxygenLevel, '- dig air pocket / seal water instead of sideways swim')
   const mem = waterMemSync()
   let fresh = cols.filter(c => !mem.triedCols.has(`${c.x},${c.z}`))
-  if (!fresh.length && cols.length) { if (ceilingSolidAbove()) { log('[water repeat] REPEAT_WATER_POCKET_DIG_V1 clear columns unreachable through enclosed ceiling, not clearing tried memory or re-swimming them'); return false } log('[water self-rescue] All clear water columns tried, clear memory and rotate to a new set of directions'); mem.triedCols.clear(); fresh = cols }
-  for (const c of fresh.slice(0, (bot.oxygenLevel ?? 20) <= 6 ? 1 : 3)) { // WATER_OPS_V2 low oxygen: nearest verified column only
+  if (!fresh.length && cols.length) { if (enclosedWaterPocket()) { log('[water repeat] REPEAT_WATER_POCKET_DIG_V1 clear columns unreachable through enclosed ceiling, not clearing tried memory or re-swimming them'); return false } log('[water self-rescue] All clear water columns tried, clear memory and rotate to a new set of directions'); mem.triedCols.clear(); fresh = cols }
+  for (const c of fresh.slice(0, (bot.oxygenLevel ?? 20) <= 6 ? 1 : 3)) {
     mem.triedCols.add(`${c.x},${c.z}`)
     log('[water self-rescue] Swim sideways to clear water column', c.toString(), 'Distance', c.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
     await swimToward(new Vec3(c.x, bot.entity.position.y, c.z), 3000)
@@ -4927,8 +5012,9 @@ async function airPocketEscape () { // 門/梯子/告示牌空氣袋:頭沉水�
   // cooldown) so each escape round does not re-spend oxygen retrying the
   // same server-refused door cell before reaching dig/pillar strategies.
   const _apFail = globalThis.__airPocketFailAt || (globalThis.__airPocketFailAt = new Map())
-  for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const t = feet.offset(dx, 0, dz)
+  const _apCells = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => feet.offset(dx, 0, dz))
+    .sort((a, b) => placementFeasibility(item.name, placementCellsAt(b)).score - placementFeasibility(item.name, placementCellsAt(a)).score) // PLACEMENT_INFO_V1 supported cells first (door floor / ladder wall), unsupported last
+  for (const t of _apCells) {
     if (!isReplaceable(bot.blockAt(t))) continue
     const _apKey = `${item.name}@${t.x},${t.y},${t.z}`
     if (Date.now() - (_apFail.get(_apKey) || 0) < 90000) { log('[water self-rescue] AUDIT1425 air pocket cell recently refused, skipping', _apKey); continue }
@@ -5048,6 +5134,115 @@ async function groundedPocketDigEscape () {
   }
   return dug > 0 && await sustainedDry(800, 1400) && !enclosedWaterPocket()
 }
+// DEATH120_WATER_CAVE_AIR_POCKET_V1: dig a side air pocket and seal the
+// water entrance instead of burning oxygen on sideways swims. Order priced
+// by what is carried: scaffold floor + door pocket (door cell is breathable
+// and blocks water, but needs solid floor support -- the missing piece in
+// death #120), else dig a 2-high wall pocket, move in, seal the entrance
+// feet/head cells with door or solid blocks, settle grounded and refill
+// oxygen, then grounded pocket dig / stair dig continues from dry air.
+async function digAirPocketSealWater () {
+  const mat = ['cobblestone', 'cobbled_deepslate', 'dirt', ...PLANKS].find(n => has(n))
+  const o2before = bot.oxygenLevel ?? 20
+  log('[water cave] DEATH120 dig air pocket / seal water oxygen=', o2before, 'hasDoor=', hasAirPocketItem(), 'sealMat=', mat || 'none', posStr())
+  const settleBreath = async (label) => {
+    clearSwimControls()
+    try { bot.setControlState('jump', false); bot.setControlState('sneak', true) } catch {}
+    for (let i = 0; i < 20 && bot.health > 0; i++) {
+      await sleep(400)
+      if (!eyeInWater() && (bot.oxygenLevel ?? 20) >= Math.min(20, o2before + 4)) break
+      if (bot.entity.onGround && !eyeInWater()) break
+    }
+    try { bot.setControlState('sneak', false) } catch {}
+    const ok = bot.health > 0 && !eyeInWater() && (bot.oxygenLevel ?? 20) >= o2before
+    log('[water cave] DEATH120 air pocket', label, 'ok=', ok, 'oxygen', o2before, '->', bot.oxygenLevel, 'eyeWater=', eyeInWater(), 'grounded=', !!bot.entity.onGround, posStr())
+    return ok
+  }
+  // 1) Scaffold a floor below the feet, then door pocket on that support.
+  if (hasAirPocketItem() && mat) {
+    const feet = bot.entity.position.floored()
+    const below = feet.offset(0, -1, 0)
+    const belowBlock = bot.blockAt(below)
+    if (belowBlock && belowBlock.boundingBox === 'block' && !WATER_BLOCKS.includes(belowBlock.name)) {
+      if (await airPocketEscape() && await settleBreath('door on existing floor')) return true
+    } else if (isReplaceable(belowBlock) && bot.entity.position.y > below.y + 1.05) {
+      if (await placeAt(below, mat) && bot.blockAt(below)?.name === mat) {
+        log('[water cave] DEATH120 scaffold floor for door pocket', below.toString(), mat)
+        clearSwimControls(); try { bot.setControlState('jump', false) } catch {}
+        for (let i = 0; i < 14 && bot.health > 0 && !bot.entity.onGround; i++) await sleep(150)
+        if (await airPocketEscape() && await settleBreath('door on scaffold')) return true
+      }
+    }
+  }
+  // 2) Dig a 2-high wall pocket, move in, seal entrance against inflow.
+  const feet0 = bot.entity.position.floored()
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1]].map(([dx, dz]) => {
+    const foot = feet0.offset(dx, 0, dz); const head = feet0.offset(dx, 1, dz)
+    const footB = bot.blockAt(foot); const headB = bot.blockAt(head)
+    const behindFoot = bot.blockAt(feet0.offset(dx * 2, 0, dz * 2)); const behindHead = bot.blockAt(feet0.offset(dx * 2, 1, dz * 2))
+    const fluidBehind = [behindFoot, behindHead].some(b => b && (WATER_BLOCKS.includes(b.name) || b.name === 'lava'))
+    const diggable = b => b && b.boundingBox === 'block' && !['bedrock', 'obsidian', 'lava', 'water'].includes(b.name)
+    const cells = [headB, footB].filter(diggable)
+    const alreadyOpen = [headB, footB].every(b => !b || b.boundingBox !== 'block')
+    const estMs = cells.reduce((sum, b) => sum + (SOFT_DIG_BLOCKS.includes(b.name) ? 900 : 2200), 0)
+    return { dx, dz, foot, head, footB, headB, fluidBehind, cells, alreadyOpen, estMs,
+      score: (alreadyOpen ? 0 : estMs) + (fluidBehind ? 20000 : 0) }
+  }).filter(d => !d.fluidBehind && (d.alreadyOpen || d.cells.length))
+    .sort((a, b) => a.score - b.score)
+  for (const d of dirs.slice(0, 2)) {
+    if (bot.health <= 0) return false
+    const budget = oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 // pocket refill credit once sealed
+    if (!d.alreadyOpen && d.estMs > budget && (bot.oxygenLevel ?? 20) > 6) {
+      log('[water cave] DEATH120 pocket dig estimate', Math.round(d.estMs), 'ms over oxygen budget', Math.round(budget), 'dir', d.dx, d.dz, '- trying faster direction')
+      continue
+    }
+    log('[water cave] DEATH120 digging side air pocket dir', d.dx, d.dz, 'cells=', d.cells.map(b => b.name).join('+') || 'already open', 'estMs=', Math.round(d.estMs), 'oxygen=', bot.oxygenLevel, posStr())
+    let dugOk = true
+    for (const b of d.cells) { // head first: air cell above the inflow line
+      const fresh = bot.blockAt(b.position)
+      if (!fresh || fresh.boundingBox !== 'block') continue
+      if (!await digBlock(fresh, [], { enclosedEscape: true, noWaterDigLock: true, escape: true })) { dugOk = false; break }
+    }
+    if (!dugOk) continue
+    const entrance = bot.entity.position.floored()
+    try { await bot.lookAt(d.head.offset(0.5, 0.4, 0.5)) } catch {}
+    bot.setControlState('forward', true); bot.setControlState('jump', true)
+    for (let i = 0; i < 18 && bot.health > 0; i++) {
+      await sleep(150)
+      const q = bot.entity.position
+      if (Math.hypot(q.x - (d.foot.x + 0.5), q.z - (d.foot.z + 0.5)) < 0.5) break
+    }
+    clearSwimControls(); try { bot.setControlState('jump', false) } catch {}
+    // Seal the entrance: door if floor support exists / can be scaffolded,
+    // else solid blocks at entrance feet+head so water cannot flow in.
+    let sealed = false
+    const doorItem = inv().find(i => /_door$/.test(i.name) || /_fence_gate$/.test(i.name))
+    if (doorItem) {
+      const entBelow = entrance.offset(0, -1, 0)
+      const eb = bot.blockAt(entBelow)
+      if ((!eb || eb.boundingBox !== 'block') && mat && isReplaceable(eb)) await placeAt(entBelow, mat)
+      if (isReplaceable(bot.blockAt(entrance)) && await placeAt(entrance, doorItem.name)) {
+        sealed = true
+        log('[water cave] DEATH120 sealed pocket entrance with door', entrance.toString(), doorItem.name)
+      }
+    }
+    if (!sealed && mat) {
+      for (const dy of [0, 1]) {
+        const t = entrance.offset(0, dy, 0)
+        if (count(mat) <= 0) break
+        if (isReplaceable(bot.blockAt(t)) && await placeAt(t, mat) && bot.blockAt(t)?.name === mat) {
+          sealed = true
+          log('[water cave] DEATH120 sealed pocket entrance with solid block', t.toString(), mat)
+        }
+      }
+    }
+    if (await settleBreath(sealed ? 'dug pocket sealed' : 'dug pocket unsealed')) return true
+    if (!eyeInWater()) return true // breathing in pocket even if oxygen still refilling
+  }
+  // 3) Last: seal inflow cells, then retry door pocket on any support.
+  if (await sealWaterInflow() && hasAirPocketItem() && await airPocketEscape()) return await settleBreath('seal inflow + door')
+  return false
+}
 async function sealWaterInflow () { // 封水流:封閉坑/地下相鄰水源格放方塊堵入口,防灌水推回深處
   const mat = ['dirt', 'cobblestone', 'cobbled_deepslate', ...PLANKS].find(n => has(n))
   if (!mat) return false
@@ -5108,10 +5303,19 @@ async function escapeWater () {
       if (enclosedWaterPocket()) { // REPEAT_WATER_POCKET_DIG_V1: door pocket makes eye clear intermittently; enclosed is about the ceiling, not the eye
         const _dec = waterOpsDecision({ eyeWater: true, ceilingSolid: true, oxygen: bot.oxygenLevel ?? 20, hasAirPocketItem: hasAirPocketItem() })
         const _rep = waterRepeatDecision({ repeatFails: waterMemSync().repeatFails, ceilingSolid: true, eyeWater: eyeInWater(), oxygen: bot.oxygenLevel ?? 20, hasDoor: hasAirPocketItem(), grounded: !!bot.entity.onGround })
+        const _cap = cappedWaterColumnInfo()
+        const _cols = eyeInWater() ? await findClearWaterColumns() : []
+        const _nearCol = _cols.find(c => c.reachable) || _cols[0] || null
+        const _cave = waterCaveDecision({ capped: _cap.capped || ceilingSolidAbove(), ceilingDist: _cap.ceilingDist, oxygen: bot.oxygenLevel ?? 20,
+          clearColumnDist: _nearCol ? _nearCol.dist : null, clearColumnReachable: !!(_nearCol && _nearCol.reachable),
+          hasDoor: hasAirPocketItem(), hasBlocks: ['cobblestone','cobbled_deepslate','dirt',...PLANKS].some(n => has(n)) })
         log('[water ops] enclosed submerged pocket oxygen=', bot.oxygenLevel, 'budgetMs=', _dec.budgetMs, 'order=', _dec.order.join('>'), 'repeatAction=', _rep.action, _rep.reason, posStr())
-        if (eyeInWater() && hasAirPocketItem() && await airPocketEscape()) log('[water ops] air pocket breathing, continuing escape')
-        if (await sustainedDry(800, 1200)) break
-        if (ceilingSolidAbove()) {
+        log('[water cave] DEATH120 decision', _cave.action, _cave.reason, 'ceiling=', _cap.ceilingName || 'near', posStr())
+        if (_cave.action === 'clearColumn' && await openWaterEscape() && !eyeInWater()) log('[water cave] DEATH120 reachable clear column reached, breathing')
+        else if (eyeInWater() && await digAirPocketSealWater()) log('[water cave] DEATH120 air pocket breathing, continuing escape from dry pocket')
+        else if (eyeInWater() && hasAirPocketItem() && await airPocketEscape()) log('[water ops] air pocket breathing, continuing escape')
+        if (await sustainedDry(800, 1200) && !enclosedWaterPocket()) break
+        if (ceilingSolidAbove() || _cap.capped) {
           // Grounded pocket dig first: normal dig speed + oxygen refill,
           // instead of vetoed airborne digs and through-wall swims.
           if (await groundedPocketDigEscape()) break
@@ -5333,7 +5537,7 @@ const WORLD_QUERIES = {
   getBiome: () => { try { const b = bot.blockAt(bot.entity.position); return b?.biome ? (b.biome.name || b.biome.id) : null } catch { return null } },
   getDimension: () => bot.game?.dimension || null,
   getNearbyEntities: () => Object.values(bot.entities || {}).filter(e => e?.position && e !== bot.entity && e.position.distanceTo(bot.entity.position) < 24).slice(0, 20).map(e => ({ name: e.name || e.username || e.type, dist: +e.position.distanceTo(bot.entity.position).toFixed(1) })),
-  getNearbyHostiles: () => Object.values(bot.entities || {}).filter(e => HOSTILES.includes(e.name) && e?.position && e.position.distanceTo(bot.entity.position) < 24).map(e => ({ name: e.name, dist: +e.position.distanceTo(bot.entity.position).toFixed(1) })).sort((a, b) => a.dist - b.dist),
+  getNearbyHostiles: () => Object.values(bot.entities || {}).filter(e => isHostileEntity(e) && e?.position && e.position.distanceTo(bot.entity.position) < 24).map(e => ({ name: e.name, dist: +e.position.distanceTo(bot.entity.position).toFixed(1) })).sort((a, b) => a.dist - b.dist),
   getNearestHostile: () => { const h = WORLD_QUERIES.getNearbyHostiles(); return h[0] || null },
   getNearbyBlocks: () => nearbyBlocksCached(), // NO_BLOCK_V1 shared cache
   getBlockAtFeet: () => bot.blockAt(bot.entity.position)?.name || null,
@@ -5364,13 +5568,13 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
     const nearbyBlocks = nearbyBlocksCached() // NO_BLOCK_V1: one cached scan shared with world query (was 11+11 findBlocks radius32 every snapshot)
     const invMap = {}; for (const i of inv()) invMap[i.name] = (invMap[i.name] || 0) + i.count
     const slots = bot.inventory.slots.map((i, idx) => i ? { slot: idx, name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null } : null)
-    const hostiles = nearbyEntities.filter(e => HOSTILES.includes(e.name)).sort((a, b) => a.dist - b.dist)
+    const hostiles = nearbyEntities.filter(e => isHostileEntity(e)).sort((a, b) => a.dist - b.dist)
     const tod = bot.time ? bot.time.timeOfDay : null
     let biome = null; try { const b = bot.blockAt(pos); biome = b && b.biome ? (b.biome.name || b.biome.id) : null } catch {}
     let _awSnap = null // AWARENESS_V1
     try { awarenessTick(); const _invC = {}; for (const i of inv()) _invC[i.name] = (_invC[i.name] || 0) + i.count
       _awSnap = aw().snapshot({ pos: [pos.x, pos.y, pos.z], hp: Math.round(bot.health), food: bot.food, dimension: bot.game ? bot.game.dimension : null, biome, timeOfDay: tod, isNight: isNight(), secondsToSpawn: nightRisk().secondsToSpawn, inWater: physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }, { currentGoal, inventoryCounts: _invC })
-      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof respawnDangerBriefLine === 'function' ? respawnDangerBriefLine() : '') + (typeof migrationBriefLine === 'function' ? migrationBriefLine() : '') + (typeof boatBriefLine === 'function' ? boatBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + (typeof localCandidatesBriefLine === 'function' ? localCandidatesBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
+      if (_awSnap && _awSnap.brief) { const _nt = nightTradeoff(); const _b = _awSnap.brief + `- Night tradeoff: agent chose ${_nt.choice}; death cost ${_nt.deathCost.score} (${_nt.deathCost.valuable.join(',') || 'no valuables'}), continue utility ${_nt.utilities.continue}/pDeath ${_nt.deathProbability.continue}, shelter utility ${_nt.utilities.shelter}/pDeath ${_nt.deathProbability.shelter}, sleep utility ${_nt.utilities.sleep}; progress gain ${_nt.progressGain}, shelter gain ${_nt.shelterGain}; ${_nt.reason}. This is information plus the local choice; the planner may override by main line/opportunity, without empty-vs-stocked binary thinking.\n` + (() => { try { const _rc = respawnChestInfo(); const _rc2 = reserveStock(); return `- Material stock facts (MATERIAL_INFO_V1, carry+chest counts, uses from recipe costs, marginal value decaying with stock; no material quota exists): ${_rc2.summary}; chest-deposit score ${_rc2.depositScore} (slot pressure + death-drop value vs trip cost). Food is excluded here: no food quota exists, see Decision information food satiety/marginal value.\n` + `- Respawn supply chest: anchor ${_rc.anchor ? _rc.anchor.x + ',' + _rc.anchor.y + ',' + _rc.anchor.z : 'not learned'}, distance ${_rc.anchorDist}, chest ${_rc.chest ? _rc.chest.x + ',' + _rc.chest.y + ',' + _rc.chest.z : 'none'}, score ${_rc.score}; ${_rc.reason}. The respawnChest skill can place a chest with a backup kit or retrieve it on empty inventory; the agent judges by opportunity.\n` + (() => { try { const _im = infoMemorySummary(); return _im ? `- Info memory (info-memory.json, dynamically updated): self ${_im.self ? JSON.stringify(_im.self) : 'unknown'}, inventory ${JSON.stringify(_im.inventory)}, equipment ${JSON.stringify(_im.equipment)}, progress ${JSON.stringify(_im.progress)}, world ${JSON.stringify(_im.world)}; anchors ${_im.anchors || 'none'}; chests ${_im.chests.join(' | ') || 'none'}; resource points ${_im.counts.resources}, workstations ${_im.counts.workstations || 0} (${(_im.workstations || []).join(';') || 'none'}), structures ${_im.counts.structures || 0} (${(_im.structures || []).join(';') || 'none'}), villages ${_im.counts.villages || 0}, crops ${_im.counts.crops || 0}, water ${_im.counts.water || 0}, animals ${_im.counts.animals}. Coordinates/contents may be stale; the agent judges by distance and freshness.\n` + (() => { const _v = liveVitals(); return `- Vitals (live, also info-memory self, TTL 5s): hp ${_v.hp} hunger ${_v.hunger}/20 saturation ${_v.saturation} effectiveSatiety ${_v.effectiveSatiety} regen=${_v.regen} canSprint=${_v.canSprint} satietyUrgency=${_v.urgency} topUpValue=${_v.topUpValue}. Hunger/saturation directly score eating, food foraging, night/expedition and strategy-death decisions; low saturation means the hunger bar will fall soon even if it looks full. Basic hunger mechanics: sprint needs hunger>6 (5.6 vs walk 4.3 b/s), sprint costs ~1 satiety/40 blocks (sprint-jump ~20), walk/sneak free, hunger>=18 regen (20+sat fast), hunger=0 starves 1HP/4s ignoring armor; sprintBlocksToLoseSprint=${_v.mechanics.sprintBlocksToLoseSprint} escapeReserve=${_v.mechanics.escapeReserve}.\n` })() + (typeof decisionInfoBriefLine === 'function' ? decisionInfoBriefLine() : '') + (typeof nightOpportunityBriefLine === 'function' ? nightOpportunityBriefLine() : '') + (typeof miningInfoBriefLine === 'function' ? miningInfoBriefLine() : '') + (typeof bedBriefLine === 'function' ? bedBriefLine() : '') + (typeof respawnDangerBriefLine === 'function' ? respawnDangerBriefLine() : '') + (typeof migrationBriefLine === 'function' ? migrationBriefLine() : '') + (typeof torchBriefLine === 'function' ? torchBriefLine() : '') + (typeof boatBriefLine === 'function' ? boatBriefLine() : '') + (typeof placementBriefLine === 'function' ? placementBriefLine() : '') + (typeof statusBriefLine === 'function' ? statusBriefLine() : '') + (typeof toolBriefLine === 'function' ? toolBriefLine() : '') + (typeof armorBriefLine === 'function' ? armorBriefLine() : '') + (typeof furnaceBriefLine === 'function' ? furnaceBriefLine() : '') + (typeof localCandidatesBriefLine === 'function' ? localCandidatesBriefLine() : '') + ((_im.recentEffects && _im.recentEffects.length) ? `- Recent completed-action effects (info cache, one per domain, replaced not stacked): ${_im.recentEffects.map(e => e.key + ' via ' + e.task + ' ' + e.ageSecs + 's ago ' + JSON.stringify(e.facts)).join('; ')}. Treat as current state until its TTL/death invalidation; do not redo an action whose effect already satisfies the need.\n` : '') + ((_im.death && _im.death.last) ? (() => { const d = _im.death.last; const dec = d.decision || {}; return '- Last death (info cache DEATH_INFO_CACHE_V1): #' + (d.deaths ?? '?') + ' ' + (dec.ageSecs ?? '?') + 's ago cause=' + d.cause + (d.detail ? '(' + d.detail + ')' : '') + (d.strategy ? ' [strategy]' : '') + ' at ' + (d.pos ? d.pos.x + ',' + d.pos.y + ',' + d.pos.z : '?') + ' dist=' + (dec.dist ?? '?') + ' dy=' + (dec.dy ?? '?') + ' goal=' + (d.goal || '?') + ' skill=' + (d.skill || '?') + '; drops ' + ((d.drops && d.drops.itemCount) || 0) + ' items state=' + (dec.dropsState || '?') + (dec.dropsExpireInSecs != null && dec.dropsExpireInSecs > 0 ? ' expiresIn=' + dec.dropsExpireInSecs + 's' : '') + ' recoveryScore=' + (dec.recoveryScore ?? '?') + ' hazardScore=' + (dec.hazardScore ?? '?') + '; nearbyAtDeath hostiles=' + ((d.nearby && d.nearby.hostiles && d.nearby.hostiles.length) ? d.nearby.hostiles.map(h => h.name + '@' + h.dist).join(',') : (d.nearby ? 'none' : 'unknown(legacy)')) + (d.nearby ? ' enclosed=' + d.nearby.enclosed + ' inWater=' + d.nearby.inWater + ' ground=' + (d.nearby.groundBlock || '?') : '') + (d.vitalsBefore ? '; vitalsBefore hp=' + d.vitalsBefore.hp + ' food=' + d.vitalsBefore.food + ' oxygen=' + d.vitalsBefore.oxygen : '') + (d.respawn ? '; respawnDist=' + d.respawn.distToDeath : '') + '. Weigh drops recovery vs hazard/cause before returning; do not repeat the same cause.\n' })() : '') : '' } catch { return '' } })() } catch { return '' } })() + (() => { try { return knowledgeBriefLine() } catch { return '' } })(); writeAtomic(BRIEF_FILE, () => _b) } } catch (e) { if (Date.now() - (globalThis.__awErrAt || 0) > 60000) { globalThis.__awErrAt = Date.now(); log('[awareness] snapshot failed', e.message) } }
     const snap = {
       schemaVersion: 2, harness: 'muse-flagship-v2', awareness: _awSnap, // AWARENESS_V1
       at: new Date().toISOString(), pos: [+pos.x.toFixed(1), +pos.y.toFixed(1), +pos.z.toFixed(1)],
@@ -5847,8 +6051,8 @@ async function digPathTunnel (goal) {
       bot.clearControlStates()
     }
     steps++
-    // 暗處照明:腳下光<=7且火把>4,每4步插一支
-    try { const fl = bot.blockAt(bot.entity.position.floored()); if ((steps === 1 || steps % 4 === 0) && (fl?.light ?? 15) <= 7 && count('torch') > 0) await placeAt(bot.entity.position.floored(), 'torch') } catch {}
+    // TORCH_INFO_V1: spawn-dark (light 0) tunnel, torch by coverage
+    try { const fl = bot.blockAt(bot.entity.position.floored()); if ((steps === 1 || steps % 4 === 0) && (fl?.light ?? 15) === 0 && count('torch') > 0) await placeAt(bot.entity.position.floored(), 'torch') } catch {}
     const nd = Math.hypot(goal.x - bot.entity.position.x, (goal.y ?? bot.entity.position.y) - bot.entity.position.y, goal.z - bot.entity.position.z)
     if (nd < lastDist - 0.5) { lastDist = nd; noProgress = 0 } else if (++noProgress >= 3) { log('[dig path] 3 steps no progress, abort'); break }
     log('[dig path] step', steps, '/', maxSteps, 'Target distance', nd.toFixed(1), posStr())
@@ -6050,10 +6254,10 @@ function offhandDecision (input = {}) {
   if (hasI('shield') && hostileDist != null && hostileDist <= 16) return { name: 'shield', purpose: 'Block', reason: 'Hostile approaching, combat priority' }
   if (hasI('shield') && input.night) return { name: 'shield', purpose: 'Block', reason: 'night defense first' }
   if (hp <= 12 || food <= 12) { const f = pick(OFFHAND_FOODS, 'Heal', 'low HP/low hunger, food in offhand'); if (f) return f }
-  if ((input.dark || OFFHAND_MINING_SKILLS.includes(skill)) && hasI('torch')) return { name: 'torch', purpose: 'Lighting', reason: input.dark ? 'Dark mining/exploring: torch in offhand' : 'Mining/explore offhand torch' }
+  if ((input.dark || OFFHAND_MINING_SKILLS.includes(skill)) && hasI('torch')) return { name: 'torch', purpose: 'Ready to place', reason: 'Held torch emits no light (TORCH_INFO_V1); offhand only keeps it ready to place for spawn-proof coverage' }
   if (OFFHAND_BUILD_SKILLS.includes(skill)) { const b = pick(OFFHAND_BLOCKS, 'Pillar up and seal hole', 'Building/escape offhand block'); if (b) return b }
   if (hasI('shield')) return { name: 'shield', purpose: 'Block', reason: 'Default shield defense' }
-  if (hasI('torch')) return { name: 'torch', purpose: 'Lighting', reason: 'offhand torch backup' }
+  if (hasI('torch')) return { name: 'torch', purpose: 'Ready to place', reason: 'Held torch emits no light (TORCH_INFO_V1); backup ready to place' }
   return pick(OFFHAND_FOODS, 'Heal', 'Offhand food reserve') || pick(OFFHAND_BLOCKS, 'Pillar up and seal hole', 'Offhand blocks as backup')
 }
 let offhandUse = { name: null, purpose: 'empty', reason: 'No usable offhand item yet' }
@@ -6080,7 +6284,7 @@ async function ensureOffhand (reason = 'Situation check', force = false) {
     if (windowOpenNow() && !(await closeStaleWindow('ensureOffhand'))) return false
     const counts = {}; for (const i of inv()) counts[i.name] = (counts[i.name] || 0) + i.count; const _off0 = bot.inventory.slots[45]; if (_off0) counts[_off0.name] = (counts[_off0.name] || 0) + _off0.count // inv()不含副手,不加會決策翻覆
     const feet = bot.blockAt(bot.entity.position)
-    const dark = sheltered || bot.entity.position.y < 62 || (feet && (feet.light ?? 15) <= 7)
+    const dark = sheltered || bot.entity.position.y < 62 || (feet && (feet.light ?? 15) === 0) // TORCH_INFO_V1 spawn-dark = block light 0
     let night = false; try { night = nightRisk().surfaceSpawn || isNight() } catch {}
     const dec = offhandDecision({ counts, hp: bot.health, food: bot.food, hostileDist, skill: currentSkill, dark, night })
     if (!dec) { offhandUse = { name: null, purpose: 'empty', reason: 'No usable offhand item yet' }; return false }
@@ -6119,6 +6323,7 @@ async function placeAt (target, blockName) {
   if (bot.entity && target.distanceTo(bot.entity.position) > 6) { log('[placement failed] target too far', blockName, 'at', target.toString(), 'Distance', target.distanceTo(bot.entity.position).toFixed(1), posStr()); return false }
   const at = bot.blockAt(target)
   if (at && at.name === blockName) return true
+  try { const _pf = placementFeasibility(blockName, placementCellsAt(target)); if (_pf.blockers.length) log('[placement info] PLACEMENT_INFO_V1', blockName, 'at', target.toString(), 'score', _pf.score, 'blockers', _pf.blockers.join('; ')) } catch {}
   if (at && at.boundingBox === 'block') return false
   if (!isReplaceable(at)) return false
   // 審計2325:short_grass 等植物伺服器拒絕直接放置覆蓋,先清掉再放(庇護所連續放置失敗)
@@ -6998,7 +7203,7 @@ function scanInfoResources () {
       if (ANIMALS.includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
       else if (e.name === 'villager') { recordPlaceMemory('villages', 'villager', e.position); villageSignals += 2; villagePt = e.position }
       else if (NPC_ENTITIES.includes(e.name)) recordPlaceMemory('structures', e.name, e.position) // ENTITY_PERCEPTION_V1 incl trader_llama
-      else if (typeof HOSTILES !== 'undefined' && HOSTILES.includes(e.name)) recordPlaceMemory('dangers', e.name, e.position) // INFO_CACHE_V1 hostile sightings are danger cache
+      else if (typeof HOSTILES !== 'undefined' && isHostileEntity(e)) recordPlaceMemory('dangers', e.name, e.position) // INFO_CACHE_V1 hostile sightings are danger cache
       else if (['wolf','cat','horse','donkey','mule','llama','fox','bee','turtle','axolotl','frog','goat','panda','polar_bear','dolphin','squid','glow_squid','bat','parrot','ocelot'].includes(e.name)) recordPlaceMemory('animals', e.name, e.position)
     }
     if (villageSignals >= 3 && villagePt) recordPlaceMemory('villages', 'village-signal', villagePt)
@@ -7318,7 +7523,164 @@ async function craftInner (name, times = 1, table = null) {
   } catch (e) { log('[crafting failed]', name, e.message, 'inventory:', invStr()); return false }
 }
 
-// 火把照明：地下/夜晚/庇護所自動插火把（直播地下全黑觀眾看不到）；無火把先用煤+木棍合成
+
+// TORCH_INFO_V1 (2026-12-16 user): bot perception does NOT depend on light
+// (Mineflayer reads chunk/entity data in darkness), so a torch is never
+// scored as helping the bot see. Placed-torch value = spawn-proof coverage
+// gained (1.18+ hostiles spawn only at block light 0; placed torch light 14,
+// mechanic A) weighted by dwell time, plus return-route marking and viewer
+// visibility, minus material cost and existing-coverage discount. A held or
+// offhand torch emits no light. Continuous information scoring, no quota.
+function torchDecision (i = {}) {
+  const sampled = Math.max(1, i.sampledCells ?? 1)
+  const darkFrac = Math.min(1, Math.max(0, (i.darkCells ?? 0) / sampled))
+  const coverageGain = Math.sqrt(darkFrac) // diminishing: first dark cells matter most
+  const dwell = Math.min(1, Math.max(0, i.dwell ?? 0.3))
+  const routeMark = Math.min(1, Math.max(0, i.routeMark ?? 0))
+  const viewer = Math.min(1, Math.max(0, i.viewerDark ?? 0))
+  const existing = i.nearestTorchDist == null ? 0 : Math.exp(-Math.max(0, i.nearestTorchDist) / 6)
+  const cost = Math.min(2, Math.max(0.05, i.marginalTorch ?? 0.5))
+  const spawnValue = coverageGain * (0.6 + 1.6 * dwell)
+  const value = spawnValue + 0.5 * routeMark * coverageGain + 0.25 * viewer * coverageGain - 0.8 * existing * coverageGain - 0.35 * cost
+  return { value: +value.toFixed(3), place: value > 0 && (i.darkCells ?? 0) > 0 && darkFrac >= 0.08,
+    covered: darkFrac < 0.08, darkFrac: +darkFrac.toFixed(3),
+    components: { spawnCoverage: +spawnValue.toFixed(3), dwell, routeMark, viewer,
+      existingDiscount: +(0.8 * existing * coverageGain).toFixed(3), cost: +(0.35 * cost).toFixed(3),
+      perceptionBenefit: 0 },
+    reason: 'perception does not need light; value is spawn-proof coverage x dwell + route marking + viewer visibility - existing coverage - material cost' }
+}
+function torchCoverageScan () { // sampled spawnable-dark audit around feet (engineering sample, C)
+  const p = bot.entity.position.floored(); let dark = 0; let sampled = 0
+  for (let dx = -6; dx <= 6; dx += 2) for (let dz = -6; dz <= 6; dz += 2) {
+    const at = bot.blockAt(p.offset(dx, 0, dz)); const below = bot.blockAt(p.offset(dx, -1, dz))
+    if (!at || !below || below.boundingBox !== 'block' || at.boundingBox === 'block') continue
+    sampled++; if ((at.light ?? 0) === 0) dark++
+  }
+  const torches = findBlocks(['torch', 'wall_torch'], 13, 8)
+  const nearest = torches.length ? Math.min(...torches.map(t => Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z))) : null
+  return { darkCells: dark, sampledCells: sampled, nearestTorchDist: nearest == null ? null : +nearest.toFixed(1), torchesNear: torches.length }
+}
+function torchInfoNow () {
+  const scan = torchCoverageScan()
+  const skill = currentSkill || ''
+  const dwell = sheltered ? 1 : /mine|staircase|starterBase|sealShelter|nightShelter|farm/.test(skill) ? 0.75 : 0.3
+  const routeMark = /staircase|mine|explore/.test(skill) ? 0.7 : sheltered ? 0.3 : 0.15
+  const dec = torchDecision({ ...scan, dwell, routeMark,
+    viewerDark: (isNight() || bot.entity.position.y < 62) ? 0.6 : 0.15,
+    marginalTorch: marginalCarryOf('torch') })
+  return { ...scan, ...dec, carried: count('torch'), coal: count('coal') + count('charcoal'), sticks: count('stick') }
+}
+function torchBriefLine () { // TORCH_INFO_V1 planner facts, not orders
+  try {
+    const t = torchInfoNow()
+    return '- Torch information (TORCH_INFO_V1, mechanics facts): carried ' + t.carried + ', coal/charcoal ' + t.coal + ', sticks ' + t.sticks +
+      '; nearby spawnable-dark cells ' + t.darkCells + '/' + t.sampledCells + ' sampled, nearest placed torch ' + (t.nearestTorchDist == null ? 'none within 13' : t.nearestTorchDist + ' blocks') +
+      '; placement value ' + t.value + ' (spawn coverage ' + t.components.spawnCoverage + ' x dwell ' + t.components.dwell + ', route marking ' + t.components.routeMark +
+      ', viewer visibility ' + t.components.viewer + ', existing-coverage discount ' + t.components.existingDiscount + ', material cost ' + t.components.cost + '). ' +
+      'Bot perception does not depend on light: darkness does not hide blocks/entities from the bot, so never score torches as helping it see. ' +
+      'A placed torch is light 14 and hostiles spawn only at block light 0 (1.18+), so value is spawn-proof coverage where it will dwell (base/shelter/mine), return-route marking (right wall outbound), and viewers seeing the stream; ' +
+      'a held/offhand torch emits no light, only ready-to-place. Spacing follows coverage (about 10-12 blocks in tunnels), audit dark cells instead of dense placement; judge craft/place vs coal-as-fuel and other work yourself.\n'
+  } catch { return '' }
+}
+
+// PLACEMENT_INFO_V1 (2026-12-16 user: door and block placement rules must
+// be understood). Placement knowledge was scattered: door geometry in one
+// KB rule, chest-lid in another, boat clearance in BOAT_SKILL_V1, and the
+// skills only checked "target cell replaceable + something below", so a
+// bed failed on its second cell, a chest went under a lid-blocking ceiling,
+// and an underwater door was tried with no floor support. This is the
+// mechanics table as information: support, footprint, clearance,
+// orientation, collision, water behaviour, interaction and recovery per
+// placeable, plus a continuous feasibility score for a concrete cell.
+// Information for the agent/planner to judge, not a hard branch: the
+// server remains the truth and placeAt still verifies the placed block.
+function placementInfo (itemName) {
+  const n = String(itemName || '')
+  const base = { reach: 'survival reach about 4.5 blocks from the eyes; place against a visible face, sneak when the reference block is interactive (table/furnace/chest/door) or at an edge, and verify the block actually changed before judging success' }
+  if (/_door$/.test(n)) return { ...base, kind: 'door', footprint: '1 wide x 2 high, both cells must be replaceable', support: 'needs the top face of a solid full block below the lower cell; without floor support placement is refused (mid-water door attempts fail)', clearance: '2 clear cells; the swing needs the adjacent cell free or it opens against the wall', orientation: 'facing follows player yaw, hinge side follows which half of the cell is aimed at; an adjacent door/solid block can force the hinge', collision: 'closed door is a full-height barrier mobs cannot pass except villagers/traders opening wooden doors and hard-mode zombies breaking them; open door is passable', water: 'underwater a placed door forms a 2-high breathable air pocket (Java) and grounded digging from inside it is normal speed; it cannot be climbed like a ladder', recover: 'break with an axe, drops the door item' }
+  if (/_fence_gate$/.test(n)) return { ...base, kind: 'fence_gate', footprint: '1x1', support: 'placed on a solid top face or against a side; connects to fences/walls', clearance: '1 clear cell plus swing space', orientation: 'facing follows yaw; opens either way when clicked', collision: 'closed collision is 1.5 high, cannot be jumped, mobs cannot open or break it', water: 'underwater it also forms a breathable air cell like a door', recover: 'break with an axe' }
+  if (/_trapdoor$/.test(n)) return { ...base, kind: 'trapdoor', footprint: '1x1 thin slab on a cell face', support: 'attaches to the side/top/bottom face clicked; stays when support is removed', clearance: 'the cell it occupies; open trapdoor at a shaft mouth is climbable-through with a ladder', orientation: 'hinge on the clicked face edge, opening direction follows aim height', collision: 'closed blocks the cell, open is passable; mobs pathfind as if closed', water: 'can waterlog; not a reliable air pocket', recover: 'break with an axe' }
+  if (n === 'torch' || n === 'soul_torch') return { ...base, kind: 'torch', footprint: '1 cell, no collision', support: 'floor top face or wall side only, never a ceiling; pops off when its support is removed or water flows over a floor torch', clearance: 'none beyond its own cell', orientation: 'wall placement becomes wall_torch leaning away from the wall', collision: 'none, walk-through', water: 'cannot be placed in water; flowing water breaks a floor torch into a drop', recover: 'break instantly by hand' }
+  if (/_bed$/.test(n)) return { ...base, kind: 'bed', footprint: '1 wide x 2 long: foot cell plus head cell in the facing direction, both must be replaceable with support below', support: 'solid-ish floor under both halves; a bed on a partial floor fails on the head cell', clearance: 'both cells plus room to stand beside it; sleeping needs no solid block directly over the bed and no hostiles nearby', orientation: 'head points away from the player facing; aim decides which way the second cell extends', collision: '0.5625 high, standable, reduces fall damage; villagers claim beds', water: 'placeable in shallow water but sleeping/respawn checks still apply; explodes in Nether/End', recover: 'break with an axe, drops the bed item; breaking a respawn bed clears respawn until re-slept' }
+  if (n === 'crafting_table') return { ...base, kind: 'crafting_table', footprint: '1x1 full block', support: 'any face; floats like most full blocks, no gravity', clearance: 'a standing cell beside it; the crafting window blocks moving/attacking while open', orientation: 'no facing that matters', collision: 'full block', water: 'works underwater but slow to reach; reclaim it after use on expeditions', recover: 'axe fastest, hand also drops it; portable workstation' }
+  if (['furnace', 'blast_furnace', 'smoker'].includes(n)) return { ...base, kind: 'furnace', footprint: '1x1 full block', support: 'any face, no gravity', clearance: 'standing cell in front; contents must be emptied before breaking or they spill', orientation: 'front face follows player yaw (cosmetic plus hopper sides: input top, fuel side, output bottom)', collision: 'full block; lit furnace emits light 13', water: 'works anywhere; keep the front reachable for fuel/output', recover: 'needs a pickaxe to drop; bare hands destroy it with no drop' }
+  if (['chest', 'trapped_chest'].includes(n)) return { ...base, kind: 'chest', footprint: '1 cell, slightly under full block; two adjacent chests merge into a double chest (54 slots)', support: 'any face, no gravity', clearance: 'the lid needs the cell above free of opaque/conductive blocks (glass, stairs, bottom slabs, another chest, barrels exempt) or it cannot open', orientation: 'front follows yaw; a second chest beside it merges only on the correct axis and cannot merge into a triple', collision: 'near-full block, standable', water: 'opens underwater; a cat sitting on it also blocks the lid', recover: 'axe; contents spill if broken full, empty first when possible' }
+  if (n === 'barrel') return { ...base, kind: 'barrel', footprint: '1x1 full block', support: 'any face', clearance: 'opens even with a solid block above, unlike a chest', orientation: 'opening face follows the clicked face direction', collision: 'full block', water: 'works underwater', recover: 'axe; contents spill if broken full' }
+  if (n === 'ladder') return { ...base, kind: 'ladder', footprint: '1 cell against a wall', support: 'side face of a solid block only, never floor/ceiling; pops off when the wall is removed', clearance: 'the shaft cell itself; climb about 2.35 blocks/s, sneak holds position', orientation: 'faces away from its support wall', collision: 'climbable, slows falls inside the shaft', water: 'underwater ladder cell is breathable air; a ladder column is a reversible vertical route', recover: 'break by hand/axe' }
+  if (/_sign$/.test(n) && !/_hanging_sign$/.test(n)) return { ...base, kind: 'sign', footprint: '1 cell, no collision', support: 'floor top face (standing sign, 16 rotations) or wall side (wall sign); pops off without support', clearance: 'none beyond its cell; placing opens the text editor unless sneaking', orientation: 'standing rotation follows yaw in 22.5 degree steps', collision: 'none', water: 'underwater sign cell is breathable air', recover: 'axe; text is lost' }
+  if (/_hanging_sign$/.test(n)) return { ...base, kind: 'hanging_sign', footprint: '1 cell under a support', support: 'underside of a solid block or a side bracket; needs support above', clearance: 'headroom below it', orientation: 'facing follows yaw, chains vs bracket by support width', collision: 'none', water: 'waterloggable, not an air pocket', recover: 'axe' }
+  if (/(_boat|_raft)$/.test(n)) return { ...base, kind: 'boat', footprint: 'entity about 1.375 wide x 0.5625 high, not a block', support: 'spawns on water surface or solid ground clicked; needs clear space about a boat-length from the swimmer or the spawn collides with the body and is refused', clearance: 'air above the water cell; two seats', orientation: 'bow follows player yaw', collision: 'solid entity, pushes and can trap a passenger mob; lily pads break on contact, magma bubble columns sink it', water: 'floats and is the fast no-hunger water route; sneak dismounts toward facing', recover: 'break by hand to recover the item; a strong tool hit can shatter it' }
+  if (['sand', 'red_sand', 'gravel', 'concrete_powder'].includes(n) || /_concrete_powder$/.test(n)) return { ...base, kind: 'gravity_block', footprint: '1x1 full block', support: 'falls until it lands on a solid block; never seal a ceiling or pillar over a head with it', clearance: 'the fall column below must be judged before placing', orientation: 'none', collision: 'full block; falling onto a torch/sign breaks into a drop', water: 'sinks through water; concrete powder hardens on water contact', recover: 'shovel' }
+  if (/_fence$/.test(n) || /_wall$/.test(n)) return { ...base, kind: 'fence', footprint: '1 cell post with connecting arms', support: 'any face, connects to adjacent solid/fence/wall', clearance: '1 cell', orientation: 'arms auto-connect toward neighbours', collision: '1.5 high, cannot be jumped by players or animals', water: 'waterloggable', recover: 'axe/pickaxe by material' }
+  if (/_slab$/.test(n)) return { ...base, kind: 'slab', footprint: 'half cell; two same slabs merge into a full block', support: 'clicked face decides bottom/top half; aim height matters', clearance: 'half cell; a bottom slab above a chest does not block its lid', orientation: 'top/bottom by aim', collision: '0.5 high, step-up without jumping; bottom slab surface spawns no mobs', water: 'waterloggable', recover: 'tool by material' }
+  if (/_stairs$/.test(n)) return { ...base, kind: 'stairs', footprint: '1 cell L-shape', support: 'any face; upside-down when placed against a ceiling/upper half', clearance: '1 cell; corner shapes auto-form with neighbours', orientation: 'facing follows yaw, flip by aim height', collision: 'step-up 0.5 then 1; a stair above a chest does not block its lid', water: 'waterloggable', recover: 'tool by material' }
+  return { ...base, kind: 'full_block', footprint: '1x1 full block', support: 'place against any solid face; most blocks float with no support and no gravity', clearance: 'the target cell must be replaceable (air/water/plants/snow layer) and not intersect the player or a mob body, or the server refuses', orientation: 'plain blocks have no facing; logs/pillars orient by clicked face', collision: 'full block; placing into your own feet/head cell is refused, jump-place pillars at the jump apex', water: 'placing in water replaces the water cell; currents wash away non-solid attachments', recover: 'correct tool tier or the block drops nothing' }
+}
+function placementFeasibility (itemName, cells = {}) {
+  const info = placementInfo(itemName)
+  const blockers = []; const notes = []
+  let score = 3
+  const bad = (w, why) => { score -= w; blockers.push(why) }
+  if (cells.targetReplaceable === false) bad(3, 'target cell occupied by a solid block')
+  if (cells.eyeDist != null && cells.eyeDist > 4.5) bad(Math.min(3, cells.eyeDist - 4.5), 'beyond about 4.5 block eye reach (' + cells.eyeDist + ')')
+  if (cells.playerIntersects) bad(2.5, 'target cell intersects the player/mob body, server refuses full blocks there')
+  if (info.kind === 'door' || info.kind === 'fence_gate') {
+    if (cells.belowSolid === false) bad(3, info.kind + ' needs solid floor support below')
+    if (cells.aboveReplaceable === false) bad(3, 'door needs 2 clear cells, upper cell blocked')
+    if (cells.inWater) notes.push('underwater door/fence-gate cell is a breathable air pocket; stand grounded inside it to dig at normal speed')
+  }
+  if (info.kind === 'bed') {
+    if (cells.headReplaceable === false) bad(3, 'bed head cell (second cell in facing direction) blocked')
+    if (cells.belowSolid === false || cells.headBelowSolid === false) bad(2, 'bed needs support under both halves')
+    if (cells.aboveSolid) notes.push('solid block over the bed can prevent sleeping')
+  }
+  if (info.kind === 'chest' && cells.lidAboveOpaque) bad(2, 'opaque block above chest blocks the lid; clear it, offset, or use a barrel')
+  if (info.kind === 'torch') {
+    if (cells.supportFace === 'ceiling' || cells.supportFace === 'none') bad(3, 'torch needs floor or wall support, never ceiling')
+    if (cells.inWater) bad(3, 'torch cannot be placed in water')
+  }
+  if (info.kind === 'ladder' && cells.sideSupport === false) bad(3, 'ladder needs a solid side wall')
+  if (info.kind === 'sign' && cells.supportFace === 'ceiling') bad(3, 'sign needs floor or wall support')
+  if (info.kind === 'boat') {
+    if (cells.clearWater === false) bad(2.5, 'boat spawn needs clear water about a boat-length from the body')
+    if (cells.aboveReplaceable === false) bad(2, 'no air above the boat spawn cell')
+  }
+  if (info.kind === 'gravity_block' && cells.belowSolid === false) notes.push('gravity block will fall to the first solid below; judge the fall column and who is under it')
+  if (cells.referenceInteractive) notes.push('reference block is interactive: sneak while placing or it opens instead')
+  return { kind: info.kind, feasible: blockers.length === 0, score: +score.toFixed(2), blockers, notes, info }
+}
+function placementCellsAt (target) {
+  const at = bot.blockAt(target); const above = bot.blockAt(target.offset(0, 1, 0)); const below = bot.blockAt(target.offset(0, -1, 0))
+  const p = bot.entity.position
+  const eye = p.offset(0, bot.entity.height ? bot.entity.height * 0.9 : 1.62, 0)
+  const sideSupport = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => { const b = bot.blockAt(target.offset(dx, 0, dz)); return b && b.boundingBox === 'block' })
+  return {
+    targetReplaceable: isReplaceable(at), aboveReplaceable: isReplaceable(above),
+    belowSolid: !!(below && below.boundingBox === 'block'),
+    headReplaceable: null, headBelowSolid: null,
+    lidAboveOpaque: !!(above && above.boundingBox === 'block' && !['glass', 'barrel', 'chest', 'trapped_chest'].includes(above.name) && !/_stairs$|_slab$/.test(above.name)),
+    aboveSolid: !!(above && above.boundingBox === 'block'),
+    sideSupport, inWater: !!(at && at.name === 'water'),
+    eyeDist: +eye.distanceTo(target.offset(0.5, 0.5, 0.5)).toFixed(1),
+    playerIntersects: Math.floor(p.x) === target.x && Math.floor(p.z) === target.z && (Math.floor(p.y) === target.y || Math.floor(p.y) + 1 === target.y),
+    referenceInteractive: !!(below && ['crafting_table', 'furnace', 'blast_furnace', 'smoker', 'chest', 'trapped_chest', 'barrel'].includes(below.name))
+  }
+}
+function placementBriefLine () {
+  try {
+    const carried = inv().filter(i => /(_door|_bed|_boat|_raft|_fence_gate|_trapdoor|_sign|_fence|_slab|_stairs)$/.test(i.name) || ['torch', 'crafting_table', 'furnace', 'blast_furnace', 'smoker', 'chest', 'trapped_chest', 'barrel', 'ladder', 'sand', 'gravel'].includes(i.name))
+    const carryTxt = carried.length ? carried.map(i => i.name + 'x' + i.count).join(', ') : 'none'
+    return '- Placement information (PLACEMENT_INFO_V1, mechanics facts): carried placeables ' + carryTxt + '. ' +
+      'Reach about 4.5 from the eyes, place against a visible face, sneak against interactive blocks (table/furnace/chest/door) or it opens instead, target cell must be replaceable and not intersect a body. ' +
+      'Door/fence-gate: solid floor below + 2 clear cells (door), facing/hinge from yaw and aim half; underwater door/ladder/sign/fence-gate cells are breathable air pockets and grounded digging inside one is normal speed, but a door cannot be climbed. ' +
+      'Torch: floor or wall only, never ceiling or in water, pops off without support. Bed: 1x2 footprint, head cell extends in facing direction, support under both halves. ' +
+      'Chest: opaque block above blocks the lid (glass/stairs/bottom slab/chest/barrel exempt), adjacent chest merges to double; barrel opens under a ceiling. ' +
+      'Ladder: solid side wall only. Sign: floor or wall, editor opens unless sneaking. Furnace/table: 1 cell, standing room beside, furnace needs a pickaxe to recover and contents emptied first. ' +
+      'Boat is an entity: clear water about a boat-length away or spawn collides and is refused. Sand/gravel fall; most full blocks float. Judge the cell by support/clearance/orientation/collision before queueing placement work.\\n'
+  } catch { return '' }
+}
+
+// 火把:依 TORCH_INFO_V1 覆蓋價值插放;無火把先用煤+木棍合成
 let lastTorchAt = 0; let lastTorchLogAt = 0
 async function placeTorchIfDark (force = false) {
   try {
@@ -7326,8 +7688,12 @@ async function placeTorchIfDark (force = false) {
     const p = bot.entity.position
     const dark = force || sheltered || isNight() || p.y < 62
     if (!dark) return false
-    // AUDIT0225:附近7格已有火把=照明目標已達成,回true;原回false使placeTorch技能0秒判失敗(有torchx12實證),連帶熔斷/pending重試
-    if (findBlocks(['torch', 'wall_torch'], 7, 4).length) return true
+    // TORCH_INFO_V1: coverage audit replaces the old nearby-7-blocks check.
+    // Already spawn-proof (few dark cells) = goal achieved, return true so
+    // the placeTorch skill is not judged a 0s failure (AUDIT0225 lesson).
+    const tInfo = torchInfoNow()
+    if (tInfo.covered) return true
+    if (!tInfo.place) { if (Date.now() - lastTorchLogAt > 60000) { log('[torch] TORCH_INFO_V1 placement value', tInfo.value, 'dark', tInfo.darkCells + '/' + tInfo.sampledCells, 'nearestTorch', tInfo.nearestTorchDist, 'components', JSON.stringify(tInfo.components), '- not worth a torch here'); lastTorchLogAt = Date.now() } return false }
     if (Date.now() - lastTorchAt < 8000) return false
     if (marginalCarryOf('torch') > 0.8 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) { // NO_HARDCODED_NUMBERS_V1 recipe 1 coal+1 stick=4 torches (A); amount by marginal value
       // audit1325:craft finally的ensureOffhand把火把移往副手途中count瞬間=0,原版立刻判無火把不插;等移動落定再計
@@ -7350,7 +7716,7 @@ async function placeTorchIfDark (force = false) {
       const wallSide = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dz]) => bot.blockAt(target.offset(dx, 0, dz))?.boundingBox === 'block')
       if (!(below?.boundingBox === 'block' || wallSide)) continue
       if (await placeAt(target, 'torch')) {
-        log('[torch lighting] Torch placed at', target.toString(), 'remaining', count('torch'))
+        log('[torch] TORCH_INFO_V1 placed at', target.toString(), 'value', tInfo.value, 'darkBefore', tInfo.darkCells + '/' + tInfo.sampledCells, 'remaining', count('torch'))
         memory.metrics.torchesPlaced = (memory.metrics.torchesPlaced || 0) + 1
         return true
       }
@@ -8007,8 +8373,9 @@ function nearBase () {
 async function placeCarriedChest (reason) { // ORGANIZE_V2:身上帶箱且超額/空格少,就地放箱存,不走遠箱不丟物資
   if (!has('chest')) return null
   const p = bot.entity.position.floored()
-  for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[2,0],[0,2],[-2,0],[0,-2]]) {
-    const t = p.offset(dx, 0, dz)
+  const _chestSpots = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[2,0],[0,2],[-2,0],[0,-2]].map(([dx, dz]) => p.offset(dx, 0, dz))
+    .sort((a, b) => placementFeasibility('chest', placementCellsAt(b)).score - placementFeasibility('chest', placementCellsAt(a)).score) // PLACEMENT_INFO_V1 lid-clear first
+  for (const t of _chestSpots) {
     if (await placeAt(t, 'chest')) {
       memory.chest = { x: t.x, y: t.y, z: t.z }; saveMemory()
       try { recordChestSeen(t) } catch {}
@@ -10785,7 +11152,7 @@ async function escapeIfEnclosed () {
 
 function nearestHostile (radius = 16) {
   const list = Object.values(bot.entities)
-    .filter(e => HOSTILES.includes(e.name) && e.position && bot.entity.position.distanceTo(e.position) < radius)
+    .filter(e => isHostileEntity(e) && e.position && bot.entity.position.distanceTo(e.position) < radius)
     .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))
   return list[0] || null
 }
@@ -11074,7 +11441,7 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
 }
 function hostilesWithin (r = 16) {
   return Object.values(bot.entities)
-    .filter(e => HOSTILES.includes(e.name) && e.position && bot.entity.position.distanceTo(e.position) < r)
+    .filter(e => isHostileEntity(e) && e.position && bot.entity.position.distanceTo(e.position) < r)
     .map(e => ({ e, name: e.name, d: bot.entity.position.distanceTo(e.position) }))
     .sort((a, b) => a.d - b.d)
 }
@@ -11167,7 +11534,9 @@ async function fleeOrFight () {
     if (d >= 12 || Date.now() - (globalThis.__watchMoveAwayAt || 0) < 20000) return false
     globalThis.__watchMoveAwayAt = Date.now(); const _p = bot.entity.position; const _dx = _p.x - h.position.x; const _dz = _p.z - h.position.z; const _len = Math.hypot(_dx, _dz) || 1
     log('[combat survival] watch keeping distance', h.name, 'distance', d.toFixed(1), 'Move 18 blocks away to break deadlock', posStr()); setGoal('Gain distance from ' + h.name + ' distance')
-    await goto(new goals.GoalNearXZ(Math.floor(_p.x + _dx / _len * 18), Math.floor(_p.z + _dz / _len * 18), 2), 10000, 'watch kite distance'); return true }
+    await goto(new goals.GoalNearXZ(Math.floor(_p.x + _dx / _len * 18), Math.floor(_p.z + _dz / _len * 18), 2), 10000, 'watch kite distance')
+    if (bot.entity.position.distanceTo(_p) >= 3) return true
+    log('[combat survival] COMBAT_DAMAGE_REFLEX_V1 watch goto made no progress, falling through to sprint flee instead of instant failure') }
   if (dec.action === 'digIn') {
     const _noWeapon = !inv().some(i => /(_sword|_axe|_pickaxe)$/.test(i.name))
     if (_noWeapon && d < 8) { log('[empty backpack survival] hostile with no weapon', h.name, d.toFixed(1), ' blocks; do not slow-dig to seal cave; sprint to gain distance/pillar up first'); if (await pillarEscape(h)) return true }
@@ -13163,7 +13532,7 @@ function strategyDeathSnapshot () {
   if (anchor && chest && dist(anchor, chest) <= 64) {
     const ab = bot.blockAt(new Vec3(anchor.x, anchor.y, anchor.z))
     const loaded = ab && ab.name !== 'air' || dist(anchor, pos) < 48
-    const hostileAtAnchor = Object.values(bot.entities || {}).some(e => e && e.position && HOSTILES.includes(e.name) && Math.hypot(e.position.x - anchor.x, e.position.z - anchor.z) < 16)
+    const hostileAtAnchor = Object.values(bot.entities || {}).some(e => e && e.position && isHostileEntity(e) && Math.hypot(e.position.x - anchor.x, e.position.z - anchor.z) < 16)
     respawnSafe = !!loaded && !hostileAtAnchor && !(ab && ['water', 'lava'].includes(ab.name))
   }
   const animals = Object.values(adultAnimalCounts(32)).reduce((a, b) => a + b, 0)
@@ -13850,7 +14219,7 @@ setInterval(() => {
     if (!bot.entity || bot.health <= 0) return
     let hostile = null, hostileDist = null
     for (const e of Object.values(bot.entities || {})) {
-      if (!e || !HOSTILES.includes(e.name) || !e.position) continue
+      if (!e || !isHostileEntity(e) || !e.position) continue
       const d = bot.entity.position.distanceTo(e.position)
       if (hostileDist == null || d < hostileDist) { hostile = e.name; hostileDist = +d.toFixed(1) }
     }
@@ -13884,14 +14253,16 @@ bot.on('death', () => {
 bot.on('respawn', () => { if (globalThis.__lifeResetPending) { globalThis.__lifeResetPending = false; try { resetLife('respawn') } catch {} } memory.lastRespawnAtMs = Date.now(); if (!(memory.strategyDeath&&memory.strategyDeath.retrievePending)) memory.respawnRetrievePending = true; learnRespawnPosition(); try { markDeathRespawn() } catch {}; saveMemory(); if (bot.vehicle) { log('[dismount] Respawn cleared residual vehicle state (server already dismounted on death)', bot.vehicle.name || ''); bot.vehicle = null } const _dim = bot.game ? bot.game.dimension : null; const _dimChanged = globalThis.__lastDimension && _dim && _dim !== globalThis.__lastDimension; globalThis.__lastDimension = _dim; onStateChange(_dimChanged ? 'dimension' : 'respawn', _dimChanged ? 'Dimension change →' + _dim : 'Respawn hp=' + bot.health + ' food=' + bot.food + ' inventory=' + invStr(), { force: true }); stateLog('respawn') }) // STATE_CHANGE_RESET_V1:重生/維度變化立即依新狀態重排小目標 // 審計0725:死亡#22重生後vehicle殘留true,escapeWater假成功/挖洞前假下船
 let lastHostileEventAt = 0
 bot.on('entitySpawn', e => { // 敵對出現即時事件,不等主迴圈下輪 fleeOrFight 輪詢
-  if (!started || !e || !HOSTILES.includes(e.name) || !e.position || !bot.entity) return
+  if (!started || !e || !isHostileEntity(e) || !e.position || !bot.entity) return
   const d = bot.entity.position.distanceTo(e.position)
   if (d < 16 && Date.now() - lastHostileEventAt > 5000) { lastHostileEventAt = Date.now(); recordEvent('hostile_near', { name: e.name, dist: +d.toFixed(1), goal: currentGoal }, d < 8) }
 })
 bot.on('health', () => {
   try { aw().onHealth(bot.health) } catch {} // AWARENESS_V1 hp trend for threat time budget
   if (lastHpSeen !== null && bot.health < lastHpSeen - 0.5) globalThis.__lastDamageAt = Date.now() // audit0625死亡#61:受傷時間供封閉庇護判定,被射中=有射線缺口,不看canSeeEntity
-  if (lastHpSeen !== null && bot.health < lastHpSeen - 2) recordEvent('damage', { hp: bot.health, from: lastHpSeen, goal: currentGoal }, bot.health <= 10)
+  if (lastHpSeen !== null && bot.health < lastHpSeen - 0.4) { // COMBAT_DAMAGE_REFLEX_V1: silverfish bites ~1hp never passed the old >2 single-tick gate; any real drop is damage evidence, throttled 1.5s
+    if (Date.now() - (globalThis.__lastDamageEventAt || 0) > 1500) { globalThis.__lastDamageEventAt = Date.now(); recordEvent('damage', { hp: bot.health, from: lastHpSeen, goal: currentGoal }, bot.health <= 10) }
+  }
   if (bot.health <= 6 && Date.now() - (globalThis.__lastLowHpLogAt || 0) > 10000) { globalThis.__lastLowHpLogAt = Date.now(); log('[low health]', bot.health, 'food=', bot.food, posStr()); recordEvent('low_hp', { hp: bot.health, food: bot.food }, true) } // 審計2155:health 事件每回血 tick 刷 log/事件,節流10s
   lastHpSeen = bot.health
 })
