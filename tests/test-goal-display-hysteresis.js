@@ -38,8 +38,11 @@ assert(src.includes('current: d.headline'))
 assert.strictEqual((src.match(/displayGoalText\(\)/g) || []).length >= 2, true)
 assert(src.includes("'｜小目標:' + d.subGoal"))
 // HUD order: Main > Stage > Current > Pending > Step (bottom = most immediate)
+// Scope to the rendered goal-card markup: bare class names also occur earlier
+// in the i18n refresh helper (which has no pending row), so first-mention
+// indices do not reflect display order.
 const hud = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/js/30-hud.js.html'), 'utf8')
-const order = ['goal-head-title', 'goal-stage', 'goal-current', 'goal-pending', 'goal-step'].map(x => hud.indexOf(x))
+const order = ['class="goal-head"', 'class="goal-row goal-stage"', 'class="goal-row goal-current"', 'class="goal-row goal-pending"', 'class="goal-row goal-small goal-step"'].map(x => hud.indexOf(x))
 assert(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), 'goal hierarchy order ' + order)
 assert(!hud.includes("pendingGoal ? 'Pending: ' + pendingGoal"), 'pending must not merge into Step')
 console.log('test-goal-display-hysteresis PASS')
