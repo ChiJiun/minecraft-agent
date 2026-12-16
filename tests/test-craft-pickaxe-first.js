@@ -49,9 +49,12 @@ assert.strictEqual(d.craft, true)
 // ensureBasics stone-first with wooden fallback, any-tier pickaxe counts.
 assert.ok(src.includes('await maybeCraftPickaxeBeforeDig(block, opts)'), 'digBlock crafts pickaxe first')
 assert.ok(src.includes('__pickCraftActive'), 'craft reentrancy guard')
-assert.ok(src.includes("log('[craft pickaxe first] crafted and equipped'"), 'craft log')
+assert.ok(src.includes("[tool craft decision] crafting"), 'craft decision log')
 const basics = src.slice(src.indexOf('async function ensureBasics'), src.indexOf('async function gatherLogs'))
-assert.ok(basics.indexOf("craft('stone_pickaxe'") < basics.indexOf("craft('wooden_pickaxe'"), 'ensureBasics stone before wooden')
-assert.ok(basics.includes('wooden fallback even with cobble>=3'), 'wooden fallback when stone infeasible')
+// TOOL_CRAFT_DECISION_V1: stone vs wooden pickaxe is scored (stone carries
+// valueBonus/unlock), not a fixed order; wooden remains a feasible candidate.
+assert.ok(basics.includes("id: 'stone_pickaxe'") && basics.includes('valueBonus: 2'), 'stone pickaxe scored above wooden')
+assert.ok(basics.includes("id: 'wooden_pickaxe'"), 'wooden pickaxe candidate when stone infeasible/scarce')
+assert.ok(basics.includes('liveCraftToolDecision(_craftCands'), 'ensureBasics uses scored craft decision')
 assert.ok(src.includes("const needPick = !inv().some(i => i.name.endsWith('_pickaxe'))"), 'any-tier needPick')
 console.log('test-craft-pickaxe-first PASS')

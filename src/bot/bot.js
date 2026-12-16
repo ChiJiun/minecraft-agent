@@ -1188,8 +1188,8 @@ function craftToolDecision (candidates = [], ctx = {}) {
     const owned = c.owned ?? 0; const catOwned = c.categoryOwned ?? owned
     const durFrac = c.bestDurabilityFrac == null ? 1 : Math.min(1, Math.max(0, c.bestDurabilityFrac))
     const needFactor = catOwned === 0 ? 1 : c.spare ? Math.max(0.12, (1 - durFrac) * 0.9) / Math.max(1, catOwned) : Math.max(0.15, 1 - durFrac)
-    const need = (base[cat] ?? 4) * needFactor + (c.valueBonus ?? 0)
-    const use = (c.useSoon ?? 0) * 1.1 + (c.unlockValue ?? 0) + (c.combatValue ?? 0)
+    const need = ((base[cat] ?? 4) + (c.valueBonus ?? 0) + (c.unlockValue ?? 0)) * needFactor
+    const use = ((c.useSoon ?? 0) * 1.1 + (c.combatValue ?? 0)) * (catOwned === 0 ? 1 : Math.min(1, needFactor + 0.25))
     let matPenalty = 0; const matNotes = []
     for (const [mat, cost] of Object.entries(c.cost || {})) {
       if (!cost) continue
