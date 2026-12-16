@@ -10020,11 +10020,18 @@ async function combatLoop (h) {
   if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[combat survival] Refusing to engage', h.name, 'Judgment=', dec.action, dec.reason); return false }
   await equipBestArmor()
   await equipBest(weaponDecision(inv().map(i => i.name), { targetHp: 20, targetCount: hostilesWithin(8).length }).candidates.map(c => c.name)) // TOOL_KNOWLEDGE_V1 dps/sweep/shield-disable scored, not fixed sword-first; // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
-  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; let _lastBoxedJumpAt = 0; const _hpStart = bot.health // INPLACE_JUMP_V1 boxed/wall-stuck jump cooldown // audit2125止損
+  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; let _lastBoxedJumpAt = 0; const _hpStart = bot.health; let _lastReeval = Date.now() // INPLACE_JUMP_V1 boxed/wall-stuck jump cooldown // audit2125止損 // DEATH109_COMBAT_REEVAL_V1
   log('[skill-combat] Strafing cooldown, engage', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) {
     if (_hpStart - bot.health >= 8 && hits <= 1) { log('[combat stop-loss] hp', _hpStart.toFixed(1), '->', bot.health.toFixed(1), 'Hits only', hits, 'below, win-rate model does not match reality, retreat and seal hole'); break } // audit2125 // COMBAT_WINCHANCE:判定勝算已決定迎戰,迴圈只守hp<=4底線(舊版hp>=14與判定hp>=10不一致,10-13血揮0下)
     if (hostilesWithin(16).length >= 3) { log('[combat odds] Third hostile approaching, re-estimate odds and retreat'); break } // 勝算模型已含怪數,2隻不自動放棄
+    // DEATH109_COMBAT_REEVAL_V1: death #109 hp20->0 vs one zombie at night.
+    // combatDecision already flipped fight->digIn by hp14 in simulation, but
+    // the loop never re-asked it and fought on to the hp<=4 exit; swings
+    // counted as hits also disabled the hp-loss stop-loss. Re-price the
+    // same expected-utility table as hp/hostiles change and break to the
+    // caller's retreat path when fighting no longer wins the argmax.
+    if (Date.now() - _lastReeval > 800) { _lastReeval = Date.now(); const _decNow = combatDecision(combatSnapshot()); if (!['fight', 'approachFight'].includes(_decNow.action) || _decNow.target !== h.name) { log('[combat re-eval] DEATH109 decision flipped to', _decNow.action, _decNow.reason, 'hp=', bot.health.toFixed(1), 'retreating instead of fighting on'); break } }
     const _dx = h.position.x - bot.entity.position.x; const _dz = h.position.z - bot.entity.position.z
     const d = Math.hypot(_dx, _dz); const dyMob = h.position.y - bot.entity.position.y // COMBAT_COLLISION_V1 水平距離控距,3D距離會朝崖上/下怪撞牆
     await lookAtSmooth(h.position.offset(0, (h.height || 1.8) * 0.75, 0))
@@ -10331,8 +10338,11 @@ async function fleeOrFight () {
     memory.combatRecord = memory.combatRecord || {}; const _cr = memory.combatRecord[_mob] = memory.combatRecord[_mob] || { attempts: 0, wins: 0, losses: 0, draws: 0 }
     _cr.attempts++; if (bot.health <= 0 || bot.health <= 4) _cr.losses++; else if (_hits && !h.isValid) _cr.wins++; else _cr.draws = (_cr.draws || 0) + 1; _cr.lastHpDelta = +(bot.health - _hp0).toFixed(1); _cr.lastAt = new Date().toISOString(); saveMemory() // COMBAT_TRY_V2 只有真的揮中且怪死才算贏
     log('[combat learning]', _mob, JSON.stringify(_cr), 'hp', _hp0.toFixed(1), '->', bot.health.toFixed(1))
-    if (bot.health < 16) await eatIfNeeded()
-    return true
+    // DEATH109_COMBAT_REEVAL_V1: target still alive and the re-priced
+    // decision no longer says fight: do not eat in place in front of it.
+    // digIn seals now; flee/fleeEat/barrierFlee fall through to the
+    // pillar/barrier/sprint-escape code below instead of returning.
+    if (h.isValid && bot.health > 0) { const _decAfter = combatDecision(combatSnapshot()); if (!['fight', 'approachFight'].includes(_decAfter.action)) { log('[combat retreat] DEATH109 post-fight decision', _decAfter.action, 'target alive hp=', bot.health.toFixed(1)); if (_decAfter.action === 'digIn' && await digInNow('Post-fight re-evaluation: seal instead of eating in place')) return true; if (_decAfter.action !== 'digIn') { /* fall through to flee code */ } else if (await pillarEscape(h)) return true; else { /* seal/pillar failed: fall through to flee code */ } } else { if (bot.health < 16) await eatIfNeeded(); return true } } else { if (bot.health < 16) await eatIfNeeded(); return true }
   }
   if (dec.action === 'pillarOrFlee' && d >= 4 && await pillarEscape(h)) return true
   if (dec.action === 'barrierFlee' && d >= 4) await placeBarrierToward(h) // 骷髏/蜘蛛先立掩體再之字拉距
