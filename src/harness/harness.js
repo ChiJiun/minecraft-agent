@@ -146,12 +146,18 @@ function parseJsonLoose(text) {
   if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
   return null;
 }
-function validateTasks(tasks, max = 6) {
+function validateTasks(tasks, max = 6) { // NO_HARDCODED_NUMBERS_V1: planner may choose session effort n and repeat a task in a chain; only adjacent exact duplicates collapse. max = engineering plan-size cap (C), not a strategy quota.
   if (!Array.isArray(tasks)) return [];
   const out = [];
   for (const t of tasks) {
     const id = typeof t === 'string' ? t : t && t.id;
-    if (id && WHITELIST_TASKS.has(id) && !out.some(x => x.id === id)) out.push({ id, label: (t && t.label) || id });
+    if (!id || !WHITELIST_TASKS.has(id)) continue;
+    const label = (t && t.label) || id;
+    const rawN = t && (t.n ?? t.count);
+    const n = Number.isFinite(Number(rawN)) && rawN != null ? Math.min(64, Math.max(1, Math.round(Number(rawN)))) : undefined;
+    const prev = out[out.length - 1];
+    if (prev && prev.id === id && prev.label === label && prev.n === n) continue;
+    out.push(n == null ? { id, label } : { id, label, n });
     if (out.length >= max) break;
   }
   return out;
@@ -347,7 +353,7 @@ class Harness {
     const role = wantCritic ? 'critic' : 'planner';
     const system = [
       'You are the Muse Minecraft planner/critic. Main line: survival base (food stock facts + marginal value, no quota/bed/chest/base) -> iron shield and armor -> diamond and enchanting -> nether fortress -> eyes of ender -> kill the dragon, then all advancements. Survival first; night is risky only when mobs spawn.',
-      'Return JSON only: {"tasks":[{"id":"whitelisted task","label":"short English label"}],"reason":"one-sentence prediction","lesson":"failure lesson or empty string"}; at most 6 tasks, chosen only from: ' + [...WHITELIST_TASKS].join(','),
+      'Return JSON only: {"tasks":[{"id":"whitelisted task","label":"short English label","n":optional session-effort count chosen from stock/gap/marginal value/time/risk, omit to let executor judge}]},"reason":"one-sentence prediction","lesson":"failure lesson or empty string"}; at most 6 tasks, chosen only from: ' + [...WHITELIST_TASKS].join(','),
       'Tasks may be empty when the queue is healthy and there is no new trigger. Do not override a committed subgoal; queue prerequisites first when they are missing.',
     ].join('\n');
     const turns = [{ role: 'user', content: JSON.stringify({ trigger: trigNew ? trig : { type: 'queue_low', queueLen }, state: slimState(state), lessons: this.recentLessons() }) }];

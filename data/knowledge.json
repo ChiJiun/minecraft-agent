@@ -26,9 +26,9 @@
   "hostileRules": {
     "creeper": "Run away to create distance; do not melee",
     "enderman": "Always run away; never look it in the eyes or attack first",
-    "night": "Sleep in a bed if you have one; otherwise a sealed shelter only counts as safe once verified at >=16/17 blocks",
+    "night": "Sleep in a bed if you have one; otherwise shelter safety is judged by verified enclosure (no entrance, interior block light above 0 so hostiles cannot spawn inside — mechanism), roof included, and hostile distance/line-of-sight — not by a block-count quota",
     "witch": "Run away",
-    "zombie/skeleton/spider": "Only fight at health >=12 with at least a stone sword; otherwise run away"
+    "zombie/skeleton/spider": "fight-or-flee is priced by hp, weapon, armor, shield, food, hostile count/distance and escape route with at least a stone sword; otherwise run away"
   },
   "importedAt": "2026-12-14-regular-playthrough",
   "lessons": [
@@ -212,11 +212,11 @@
       "lapis": 0,
       "redstone_diamond": -59
     },
-    "principle": "Stage gates: only move to the next stage once the gate is passed; advancements can be done out of order, sequenced by prerequisite cost and risk; human speedrun tricks are not used by the bot, which takes steadier alternatives instead",
+    "principle": "No stage gates or stock quotas (NO_HARDCODED_NUMBERS_V1): stages are a reference route; advancements and work are sequenced continuously by prerequisite cost, marginal value, risk and opportunity, and may be done out of order when the information favours it. Numbers in examples are context or mechanism facts (recipes/mechanics), not admission targets.",
     "rules": [
-      "Do not skip ahead before passing a stage gate",
+      "Weigh the next stage by prerequisite cost, marginal value, risk and opportunity; a reference stage never forbids opportunistic progress",
       "Craft only a wooden pickaxe; other wooden tools waste materials",
-      "Keep 2 of each animal for breeding; do not kill them all",
+      "Breeding needs 2 adults (mechanism); how many extra animals to keep vs hunt is marginal-value judgment from food stock, pen/farm state and species scarcity",
       "Mending can only be obtained from a librarian villager",
       "Wear gold armor in the Nether; buckets do not work there; bring fire resistance potions first",
       "For the dragon fight, slow falling potions take priority over netherite armor",
@@ -311,7 +311,7 @@
         "gate": "Blaze rods, pearls, fire resistance potions, ancient debris",
         "id": 4,
         "name": "The Nether",
-        "order": "Gate: at least iron armor + shield + bow + food + 2 stacks of blocks, wearing one piece of gold armor; fortress first (blaze rods/wither skeleton skulls/nether wart) > bastion > bartering gold ingots with piglins for pearls; branch-mine ancient debris at Y15-16; fire resistance potions are the safety fuse, and buckets do not work in the Nether",
+        "order": "Nether information: armor/shield/bow/food/blocks stock, gold armor piece (piglins ignore gold wearers — mechanism), respawn and retrieval cost price the trip continuously; no admission quota. Fortress (blaze rods/wither skeleton skulls/nether wart) > bastion > bartering, weighed by need and risk.",
         "tasks": [
           "buildNetherPortal"
         ]
@@ -395,7 +395,7 @@
         "3 matching wool + 3 planks = bed",
         "A 5x5 hut shell with 3-high walls takes 71 blocks (46 walls + 25 roof); building materials: cobblestone/dirt/planks",
         "Indoors: crafting table/furnace (8 cobblestone)/chest (8 planks)/bed/torches (coal + stick = 4); wooden door: 6 planks = 3 doors",
-        "Food backup: >=4 cooked food stored in a chest"
+        "Food backup: chest cooked stock is information (count/satiety value/marginal value); judge more by value vs time/risk/slots, no required number"
       ],
       "site": "Flat ground at a plains/forest edge, near trees, water, sheep, cows, and exposed stone faces; avoid the Pale Garden/dark forest/desert, snowy plains, isolated islands/deep caves and lava",
       "materials": "Full set: 26 planks (7 logs) and 16-17 cobblestone; with a chest, 35 planks (9 logs); in practice chop 10-16 logs and mine 32 cobblestone",
@@ -408,7 +408,7 @@
         "Iron helmet (+5, 28 total)",
         "After iron sword/bucket"
       ],
-      "botSkill": "starterBase persists in stages: site->materials->walls->furnish->roof->door->food; build during the day at hp>=12, shelter takes priority at night"
+      "botSkill": "starterBase persists in stages: site->materials->walls->furnish->roof->door->food; build by day weighed against hp/food/hostiles/daylight, shelter value rises as spawn darkness approaches"
     },
     "mainline": {
       "decision": "2026-12-14: beating the dragon to finish the main line comes before full advancements",
@@ -596,12 +596,12 @@
         "name": "Inventory management",
         "rules": [
           "Fixed hotbar: 1 sword, 2 pickaxe, 3 axe, 4 food, 5 torches, 6 blocks, 7 bed/bucket, 8 crafting table, 9 bow/spare food",
-          "Pre-departure check: tool durability, food >=10, torches >=16, blocks, bed",
+          "Pre-departure check: tool durability, food/torch stock counts and marginal value, blocks, bed",
           "At <=4 free inventory slots, organize: drop rotten flesh/surplus dirt and cobblestone, take valuables back to base and chest them",
           "Craft minerals into blocks at a crafting table to save space; keep a spare stone pickaxe against breakage",
           "Auto-wear the best armor, shield in the offhand, repair or swap when durability is low",
           "On returning home, chest and sort first: minerals/food/building blocks/redstone/enchanting in separate chests",
-          "Surplus stop-gathering threshold: with planks >=12, sticks >=10, and only a wooden pickaxe, the bottleneck is cobblestone, not wood, so stop chopping trees/converting planks/crafting sticks immediately and switch the queue to mining stone -> stone tools -> food. 17 planks + 14 sticks already cover shield 6 planks + bed 3 planks + stone tools 5 sticks + torches 4 sticks with leftovers, and chopping more logs only spends daytime and the food8 hunger budget on already-surplus material",
+          "Bottleneck information: when plank/stick stock marginal value is low and only a wooden pickaxe is carried, cobblestone is usually the bottleneck; weigh switching to stone against wood uses (shield/bed/chest recipes) instead of a stop-countue to mining stone -> stone tools -> food. 17 planks + 14 sticks already cover shield 6 planks + bed 3 planks + stone tools 5 sticks + torches 4 sticks with leftovers, and chopping more logs only spends daytime and the food8 hunger budget on already-surplus material",
           "Plank allocation table (17 planks): lock shield 6 planks first (mixed species OK, craft the moment the first iron ingot arrives) + bed 3 planks (planks can mix, wool must match) = 9 untouchable planks; the remaining 8 go one of two ways: 5 same-species planks for a boat (water escape/river crossing) or 6 same-species for 3 doors (shelter entrances). Do not craft boat + doors + chest together and eat the shield/bed budget; a chest at 8 planks has the lowest priority when a chest anchor already exists",
           "Mixed-species allocation: planks for a shield/chest/crafting table/bed can mix species, while a boat/door/fence/slab must be one species. With 13 oak planks + 4 birch planks, the 4 birch go into the shield first (mixed recipe), keeping the oak batch intact for a boat at 5 or doors at 6; splitting same-species planks into mixed recipes leaves a boat/door short of same-species count",
           "Stick allocation table (14 sticks): stone pickaxe 2 + stone axe 2 + stone sword 1 = 5 locked first, torches 4 sticks (with 4 coal/charcoal = 16 torches), iron pickaxe reserve 2 sticks, 3 spare. Surplus sticks do not get made by trading 2 more planks for 4 sticks; sticks as fuel burn only 0.5 items, the worst fuel, so surplus sticks stay for ladders (7 sticks = 3 ladders) or fences instead of being burned",
@@ -640,8 +640,8 @@
         "rules": [
           "Return to base or seal a hole before dusk; no wilderness exploring after dark",
           "With a bed, sleep immediately to skip the night; without one, mine/smelts/craft underground instead of idly waiting",
-          "At night, verify the shelter seal at >=16/17 blocks including the roof, and place torches for lighting",
-          "At daybreak, wait for mobs to burn off before going out, and eat to hunger >=18 first to regenerate",
+          "At night, verify the shelter seal by enclosure and interior light (no entrance, roof included, block light above 0 inside), and place torches for lighting",
+          "At daybreak, wait for mobs to burn off before going out, and regen mechanics: hunger>=18 slow regen, 20+saturation fast regen; eat timing weighs regen need vs food waste",
           "Full moon means more mobs, so be more conservative; in thunderstorms, protect villagers/animals from lightning strikes",
           "In 1.18+, hostiles spawn only at block light =0 (the old <=7 is outdated): torch light is 14, and 10-12 block torch spacing in tunnels/at base already prevents spawns, with no need for dense 5-8 block placement wasting torches; a lighting audit only checks dark blocks at light 0",
           "Phantom: after 3 consecutive game days (72000 tick) without getting into bed or dying, they spawn at night/in thunderstorms above sea level with open sky overhead and dive-attack; getting into bed resets the timer (no need to sleep the whole night), so sleep at least once every 3 nights, and they do not spawn underground/under a roof",
@@ -1156,6 +1156,7 @@
       "basicGameRules": {
         "name": "Basic game rules",
         "rules": [
+          "NO_HARDCODED_NUMBERS_V1: numbers in knowledge examples are situation context or mechanism facts (recipes, hunger/oxygen/damage/speed, tool tiers, light spawning), never stock quotas or admission thresholds. Judge from live stock, marginal value, cost, risk, opportunity, distance and time.",
           "Vitals basics: health is 20 HP (10 hearts, shown in half-hearts); most damage is reduced by armor, but fall, suffocation, drowning, starvation and void damage ignore ordinary armor, so position and air matter as much as gear",
           "Hunger basics: hunger 0-20 is visible, saturation is a hidden buffer capped by current hunger and is drained before hunger; exhaustion from sprinting, jumping, fighting, mining and healing drains saturation first, so a full hunger bar with 0 saturation will fall soon",
           "Regeneration basics: natural healing needs hunger at least 18 (slow, about 1 HP per 4s) and is fast at hunger 20 with saturation above 0; healing itself costs saturation/hunger, so avoiding damage is cheaper than healing it",

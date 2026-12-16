@@ -583,8 +583,8 @@ function kbExecutableChecks (ctx = {}) {
   add('cook-batch-fuel', c.rawFood > 0 && (c.coal > 0 || c.wood > 0) ? 2 + Math.min(c.rawFood, 8) * 0.2 : 0, 'cook raw food in batches; one coal smelts exactly 8 items')
   add('campfire-cook', c.rawFood > 0 && c.coal === 0 && c.wood >= 3 ? 2.2 : 0, 'without coal, a campfire cooks food and provides light')
   add('food-stock-marginal', c.foodAcquireScore != null ? Math.min(4, c.foodAcquireScore * 0.22) : 2.16 * Math.exp(-Math.max(0, c.cooked) / 6), 'food stock is information, not a quota: the marginal value of more food decays continuously as carried+chest satiety value grows; weigh it against time, risk and pack slots') // FOOD_INFO_V1
-  add('bread-chain', c.cooked === 0 && c.seeds > 0 ? 2.6 : 0, 'with no animals, run the wheat-to-bread chain; weigh seed reserve vs eating')
-  add('seed-reserve', c.seeds > 0 && c.seeds < 8 ? 1.5 : 0, 'with few seeds, keeping seed stock to expand beats eating them all')
+  add('bread-chain', c.seeds > 0 ? +((2.6 * Math.exp(-Math.max(0, c.cooked) / 5)).toFixed(2)) : 0, 'with no animals, run the wheat-to-bread chain; weigh seed stock vs eating (NO_HARDCODED_NUMBERS_V1 continuous in cooked stock)')
+  add('seed-reserve', c.seeds > 0 ? +((2.2 * Math.exp(-c.seeds / 6)).toFixed(2)) : 0, 'seed stock is information: keeping seed to expand vs eating/planting is priced by count, farm area and food marginal value; no fixed reserve count') // NO_HARDCODED_NUMBERS_V1
   add('bed-same-wool', c.woolSame >= 3 && !c.hasBed ? 3.2 : (c.sheepNear && !c.hasBed ? 1.8 : 0), 'a bed needs 3 same-color wool; grab it opportunistically, then place it at base to set respawn')
   add('zombie-detect', c.hostiles.includes('zombie') ? 3 : 0, 'zombies detect from far and call reinforcements; keep distance or use cover')
   add('skeleton-cover', c.hostiles.includes('skeleton') ? 3.4 : 0, 'against skeletons, raise a 2-block cover first, then approach while strafing arrows')
@@ -2499,6 +2499,10 @@ function materialStockDecision (snap = {}) { // pure: stock facts + continuous m
     reason: top ? 'highest marginal value: ' + top.label + ' total ' + top.total + ' (carry ' + top.carry + ' + chest ' + top.chest + '), marginal ' + top.marginalValue + ', burn ' + top.burn + '; ' + top.uses + '; gathering via ' + top.task + ' is worth it only if the agent judges it beats other work (no quota)' : summary }
 }
 const reserveStockDecision = materialStockDecision // MATERIAL_INFO_V1 compat alias
+// NO_HARDCODED_NUMBERS_V1: prep/craft amounts are priced from carried-stock
+// marginal value (decays as stock grows) vs the effort of one more batch;
+// the comparison point is session effort, not a stock target to reach.
+function marginalCarryOf (key) { try { return reserveStock().items[key].marginalCarry } catch { return 0 } }
 function _chestSum (names) { return names.reduce((a, n) => a + chestCount(n), 0) }
 function reserveSnapshot () {
   const woodCarry = countAny(LOGS) + countAny(PLANKS) / 4
@@ -2702,15 +2706,15 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('mineIron', 'Food check passed, surface iron ore/staircase iron mining', ['stone_pickaxe'])
       push('smeltIron', 'Smelt raw iron', []); push('craftIronGear', 'Shield-first iron gear', []); push('collectFood', 'replenish food stock on return', ['stone_sword'])
     }
-    else if (!ironGearDone() && has('stone_pickaxe') && bot.health >= 12 && count('torch') < 4) { push('mineCoal', 'Mine coal for torches (iron-mining prerequisite)', ['stone_pickaxe']); push('craftTorches', 'Craft torches', []); push('collectFood', 'Restock food, then mine iron', ['stone_sword']) }
+    else if (!ironGearDone() && has('stone_pickaxe') && marginalCarryOf('torch') > marginalCarryOf('iron')) { push('mineCoal', 'Coal/torch marginal value beats iron now: ' + reserveStock().summary, ['stone_pickaxe']); push('craftTorches', 'Craft torches by marginal value', []); push('collectFood', 'Food by marginal value: ' + reserve.stock.summary, ['stone_sword']) } // NO_HARDCODED_NUMBERS_V1 no hp/torch-count gate
     else if (!(memory.starterBase && memory.starterBase.done)) { const ho = humanOpeningDecision(); if (ho.near.sheep && !ho.bed) { push('getWoolBed', 'sheep en route, make bed first', ['stone_sword']); push('collectFood', 'Collect food opportunistically', ['stone_sword']) } else if (ho.buildOk) { push('starterBase', 'Build safe base by day', ['stone_sword']); push('collectFood', 'Collect food reserves', ['stone_sword']); push('getWoolBed', 'Handy bed (only if sheep available)', ['stone_sword']) } else { push('getWoolBed', 'sealed shelter (can spend night without bed)', ['stone_sword']); push('collectFood', 'Food reserves', ['stone_sword']); push('scanVillage', 'sweep village beds/food', []); push('chestStore', 'Store backup in chest before exploring', ['stone_sword']) } }
     else if (!memory.bed && bedOpportunity().ok) { push('getWoolBed', 'Handy bed (only if sheep available)', ['stone_sword']); push('collectFood', 'Collect food', ['stone_sword']); push('starterBase', 'small shelter/base before exploration', ['stone_sword']); push('chestStore', 'Chest-storage backup', []) }    else if (!has('iron_pickaxe') || !has('iron_sword') || !has('shield')) {
       if (count('iron_ingot') >= 1) push('craftIronGear', 'craft available iron gear first', [])
       else if (count('raw_iron') >= 3) push('smeltIron', 'Smelt first to break through to iron gear', [])
       else if (!foodExpeditionOk('mine')) push('collectFood', 'food check failed, replenish stock first', ['stone_sword'])
-      else if (count('raw_iron') + count('iron_ingot') < 6) push('staircaseMine', 'food check passed, stair tunnel to mine iron', ['stone_pickaxe'])
+      else if (marginalCarryOf('iron') > 0.35) push('staircaseMine', 'Iron marginal value ' + marginalCarryOf('iron') + ' still beats a mining session effort; stock facts: ' + reserveStock().items.iron.uses, ['stone_pickaxe']) // NO_HARDCODED_NUMBERS_V1 iron count is information, not a stop quota
       else if (!has('furnace')) push('craftChain', 'craft furnace', [])
-      else if (count('iron_ingot') < 6 && has('raw_iron')) push('smeltIron', 'Smelt raw iron', [])
+      else if (has('raw_iron')) push('smeltIron', 'Smelt raw iron (fuel/time priced in skill)', [])
       else push('craftIronGear', 'craft iron pickaxe/iron sword/shield', [])
       push('smeltIron', 'Smelt raw iron', []); push('craftIronGear', 'craft iron pickaxe/iron sword/shield', []); push('collectFood', 'food by marginal value: ' + reserve.stock.summary, ['stone_sword'])
     } else {
@@ -6563,7 +6567,7 @@ async function placeTorchIfDark (force = false) {
     // AUDIT0225:附近7格已有火把=照明目標已達成,回true;原回false使placeTorch技能0秒判失敗(有torchx12實證),連帶熔斷/pending重試
     if (findBlocks(['torch', 'wall_torch'], 7, 4).length) return true
     if (Date.now() - lastTorchAt < 8000) return false
-    if (count('torch') < 4 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) {
+    if (marginalCarryOf('torch') > 0.8 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1) { // NO_HARDCODED_NUMBERS_V1 recipe 1 coal+1 stick=4 torches (A); amount by marginal value
       // audit1325:craft finally的ensureOffhand把火把移往副手途中count瞬間=0,原版立刻判無火把不插;等移動落定再計
       if (await craft('torch', 1)) { await sleep(500); log('[torch lighting] crafting torches, current', count('torch')) }
     }
@@ -7646,17 +7650,17 @@ async function ensureBasics () {
     while (countAny(LOGS) > 0 && countAny(PLANKS) < 6) { const li = inv().find(i => LOGS.includes(i.name)); if (!li || !await craft(li.name.replace('_log', '_planks'), 1)) break }
   }
   // 木板
-  while (countAny(PLANKS) < 16 && (countAny(LOGS) > 2 || countAny(PLANKS) < 4)) { // BEGINNER_BASICS_V1:保留2原木燒木炭/燃料,不全轉木板
+  while (marginalCarryOf('wood') > 0.55 && countAny(LOGS) > 0 && !(countAny(LOGS) <= 2 && countAny(PLANKS) >= 4)) { // NO_HARDCODED_NUMBERS_V1 convert logs while wood marginal value beats batch effort; keep some logs as fuel/charcoal option (opportunity cost)
     const logItem = inv().find(i => LOGS.includes(i.name))
     if (!logItem || !await craft(logItem.name.replace('_log', '_planks'), 1)) break
   }
-  while (count('stick') < 8 && countAny(PLANKS) >= 2 && !(shieldPending && countAny(PLANKS) < 8)) { // audit-1425盾木板保留; audit-1025:無工作台時保留同種木板湊4合工作台,木棍只補到2
+  while (marginalCarryOf('stick') > 0.35 && countAny(PLANKS) >= 2 && !(shieldPending && countAny(PLANKS) < 8)) { // NO_HARDCODED_NUMBERS_V1 sticks by marginal value; shield recipe 6 planks+1 iron (A) opportunity cost retained
     if (!has('crafting_table') && Math.max(...PLANKS.map(n => count(n))) < 6 && count('stick') >= 2) break
     if (!await craft('stick')) break
   }
-  // 火把不需工作台（2x2），先補到 16 支供地下/夜晚照明；保留木棍給工具
-  // audit-1425:盾未成且火把>=8不耗木棍合火把
-  while (count('torch') < 16 && count('coal') + count('charcoal') >= 1 && count('stick') >= 3 && !(shieldPending && count('torch') >= 8)) { if (!await craft('torch', 1)) break }
+  // Torches are a 2x2 craft (1 coal + 1 stick = 4, mechanism A); batch
+  // count is priced by torch marginal value vs stick opportunity cost.
+  while (marginalCarryOf('torch') > 0.5 && count('coal') + count('charcoal') >= 1 && count('stick') >= 1 && !(shieldPending && marginalCarryOf('stick') > marginalCarryOf('torch'))) { if (!await craft('torch', 1)) break } // NO_HARDCODED_NUMBERS_V1
   const needPick = !inv().some(i => i.name.endsWith('_pickaxe')) // CRAFT_PICKAXE_FIRST_V1 diamond/golden/netherite count too
   const cobble = countAny(['cobblestone', 'cobbled_deepslate'])
   const woolCount = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
@@ -7724,7 +7728,7 @@ async function ensureBasics () {
       const wool = inv().filter(i => i.name.endsWith('_wool')).reduce((a, i) => a + i.count, 0)
       const bedName = ['white_bed','orange_bed','magenta_bed','light_blue_bed','yellow_bed','lime_bed','pink_bed','gray_bed','light_gray_bed','cyan_bed','purple_bed','blue_bed','brown_bed','green_bed','red_bed','black_bed'].find(n => bot.recipesFor(bot.registry.itemsByName[n]?.id, null, 1, table).length)
       if (wool >= 3 && countAny(PLANKS) >= 3 && bedName && !inv().some(i => i.name.endsWith('_bed'))) await craft(bedName, 1, table)
-      if (count('coal') + count('charcoal') >= 1 && count('stick') >= 1 && count('torch') < 16) await craft('torch', 1, table)
+      if (count('coal') + count('charcoal') >= 1 && count('stick') >= 1 && marginalCarryOf('torch') > 0.5) await craft('torch', 1, table) // NO_HARDCODED_NUMBERS_V1
     }
   } else if (needTable) { globalThis.__toolCraftDeferred = _craftDec.reason; log('[tool craft decision] deferring table trip:', _craftDec.reason) }
   await reclaimTempTable('Crafting chain ended') // TABLE_CARRY_V1:隨身台用完帶身上,基地台保留
@@ -7732,10 +7736,10 @@ async function ensureBasics () {
 }
 
 async function gatherLogs (target = 10) {
-  setGoal(`Chop trees for wood (target ${target})`)
+  setGoal(`Chop trees for wood (session effort up to ${target} log-equivalent, marginal value ${marginalCarryOf('wood')})`)
   let fails = 0
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
-  while (countAny(LOGS) + countAny(PLANKS) / 4 < target && fails < 5 && outdoorWorkOk()) {
+  while (countAny(LOGS) + countAny(PLANKS) / 4 < target && marginalCarryOf('wood') > 0.2 && fails < 5 && outdoorWorkOk()) { // NO_HARDCODED_NUMBERS_V1 target = caller session/recipe effort cap (C); marginal value can stop earlier, stock itself is not a quota
     if (isInPitNow()) { log('[chop tree in pit] fell in pit, escape first then chop tree', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
     // AUDIT2355:escapeWater 成功上岸(3,800)黑名單15分只有 explore 擋,gatherWood 5秒後
     // 又選黑名單水岸邊的樹走回水裡,低氧反射連環觸發。砍樹目標避開黑名單水岸16格。
@@ -7762,9 +7766,9 @@ async function mineStone (target = 11) {
   // NO_THRESHOLD:挖石夜間門刪除
   // 審計2058 P0:無鎬徒手挖石不掉鵝卵石,digBlock 卻回成功重置 fails,無限往下挖陷更深(12:56-13:02 UTC y74->65 cobble 0)
   if (!inv().some(i => i.name.endsWith('_pickaxe'))) { log('[dig stone cancelled] no pickaxe, craftChain craft wooden pickaxe first'); return false }
-  setGoal(`Dig stone to get cobblestone (target ${target})`)
+  setGoal(`Dig stone for cobblestone (session effort up to ${target}, marginal value ${marginalCarryOf('stone')})`)
   let fails = 0; let noDrop = 0; const startY = bot.entity.position.y; const digFailedAt = new Map() // 審計0725:同格遮擋失敗黑名單60s,原「換目標」仍重選同一格連20輪
-  while (countAny(['cobblestone', 'cobbled_deepslate']) < target && fails < 6 && outdoorWorkOk()) {
+  while (countAny(['cobblestone', 'cobbled_deepslate']) < target && marginalCarryOf('stone') > 0.12 && fails < 6 && outdoorWorkOk()) { // NO_HARDCODED_NUMBERS_V1 target = session/recipe effort cap (C); marginal value can stop earlier
     const pts = findBlocks(['stone', 'cobblestone', 'andesite', 'diorite', 'granite', 'deepslate'], 48, 32, true)
       .filter(p => Math.abs(p.y - bot.entity.position.y) < 6 && Date.now() - (digFailedAt.get(p.toString()) || 0) > 60000)
     if (!pts.length) {
@@ -9436,10 +9440,13 @@ async function sideTaskWhileWaiting (label) {
       if (t === 'Craft supplies') {
         if (bot.currentWindow) continue
         sideTaskIdx++
-        if (count('torch') < 8 && (has('coal') || has('charcoal')) && has('stick')) { if (await craft('torch', 1, null)) return 'Craft torches' }
-        if (count('stick') < 12 && countAny(PLANKS) >= 2) { if (await craft('stick', 1, null)) return 'craft sticks' }
+        if (marginalCarryOf('torch') > 0.65 && (has('coal') || has('charcoal')) && has('stick')) { // NO_HARDCODED_NUMBERS_V1
+         if (await craft('torch', 1, null)) return 'Craft torches' }
+        if (marginalCarryOf('stick') > 0.3 && countAny(PLANKS) >= 2) { // NO_HARDCODED_NUMBERS_V1
+         if (await craft('stick', 1, null)) return 'craft sticks' }
         const logName = LOGS.find(n => has(n))
-        if (logName && countAny(PLANKS) < 16) { const plank = logName.replace(/_(log|wood|stem|hyphae)$/, '_planks'); if (await craft(plank, 1, null)) return 'Craft planks' }
+        if (logName && marginalCarryOf('wood') > 0.55) { // NO_HARDCODED_NUMBERS_V1
+         const plank = logName.replace(/_(log|wood|stem|hyphae)$/, '_planks'); if (await craft(plank, 1, null)) return 'Craft planks' }
         continue
       }
       if (t === 'Equip gear') {
@@ -11627,7 +11634,7 @@ async function treehouseStart () {
     if (!logItem || !await craft(logItem.name.replace('_log', '_planks'), 2)) break
   }
   const plank = PLANKS.find(n => has(n))
-  if (!plank || countAny(PLANKS) < 16) return false // SIMPLIFY 樹屋木板30->16
+  if (!plank) return false // NO_HARDCODED_NUMBERS_V1 build partial structure with available planks; 5x5 platform+pillars material need is structure design, not a stock quota
   const c = bot.entity.position.floored()
   const baseY = c.y
   let placed = 0
@@ -12416,15 +12423,15 @@ async function mainLoop () {
         globalThis.__lastIronAt = Date.now()
         if (count('iron_ingot') >= 1) { log('[iron priority] Use iron ingots for shield first'); await runSkill('craftIronGear', () => ensureBasics(), () => has('shield') || has('iron_pickaxe')); continue }
         if (count('raw_iron') >= 1 && has('furnace')) { log('[iron gear priority] smelt raw iron', count('raw_iron')); await runSkill('smeltIron', () => smeltGeneric('raw_iron', 'iron_ingot', 8), () => count('iron_ingot') > 0); continue }
-        log('[iron priority] Threshold met; mining iron hp=', bot.health.toFixed(1), 'food=', bot.food, 'Torches=', count('torch'), posStr())
+        log('[iron priority] Iron marginal value wins; mining iron hp=', bot.health.toFixed(1), 'food=', bot.food, 'Torches=', count('torch'), posStr())
         const ironB0 = count('raw_iron')
         await runSkill('mineIron', () => mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', ironB0 + 6), () => count('raw_iron') > ironB0)
         continue
       }
-      if (_gsLet('coal') && !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && bot.health >= 12 && count('torch') < 4 && Date.now() - (globalThis.__lastCoalAt || 0) > 180000) {
+      if (_gsLet('coal') && !ironGearDone() && has('stone_pickaxe') && has('stone_sword') && marginalCarryOf('torch') > marginalCarryOf('iron') && Date.now() - (globalThis.__lastCoalAt || 0) > 180000) { // NO_HARDCODED_NUMBERS_V1 cooldown is engineering parameter (C)
         globalThis.__lastCoalAt = Date.now(); log('[iron-mining prerequisite] No torches, mine coal for torches first, do not idle building home')
         const coalB0 = count('coal'); await runSkill('mineCoal', () => mineOre(['coal_ore','deepslate_coal_ore'], 'coal', coalB0 + 4), () => count('coal') > coalB0)
-        if (count('coal') > coalB0) await ensureBasics() // 合火把到16
+        if (count('coal') > coalB0) await ensureBasics() // craft torches by marginal value
         continue
       }
       // BED_HOME_V1:身上有床物品/同色羊毛可合成床且未安放,先權衡回基地安放設重生(不拖到夜間身旁亂放)
@@ -12492,11 +12499,11 @@ async function mainLoop () {
           await runSkill('smeltIron', () => smeltGeneric('raw_iron', 'iron_ingot', 8), () => count('iron_ingot') >= 3)
           continue
         }
-        if (count('raw_iron') + count('iron_ingot') < 6 && !(count('raw_iron') + count('iron_ingot') >= 5 && (taskFailures.staircaseMine || 0) >= 1)) {
+        if (marginalCarryOf('iron') > 0.35 && !(count('raw_iron') + count('iron_ingot') >= 5 && (taskFailures.staircaseMine || 0) >= 1)) { // NO_HARDCODED_NUMBERS_V1 5 = pickaxe3+sword2 recipe cost (A) after a failed session; iron stock itself is marginal-value information
           await runSkill('staircaseMine', () => staircaseMine(), () => !!(globalThis.__stairMineResult && Date.now() - globalThis.__stairMineResult.at < 180000 && globalThis.__stairMineResult.progress > 0)) // NIGHT_OPPORTUNITY_INFO_V1
           continue
         }
-        if (count('raw_iron') + count('iron_ingot') >= 5 && count('raw_iron') + count('iron_ingot') < 6) log('[queue fallback] iron mined under 6, smelt 5 raw iron first for iron pickaxe + iron sword, shield next round')
+        if (count('raw_iron') + count('iron_ingot') >= 5) log('[queue fallback] iron stock covers pickaxe(3)+sword(2) recipe costs; smelt/craft priced against more mining by marginal value')
         if (!has('furnace')) {
           if (countAny(PLANKS) < 4 && countAny(LOGS) < 1) await runSkill('gatherWood', () => gatherLogs(4), () => countAny(LOGS) >= 1)
           await runSkill('craftChain', () => ensureBasics(), () => has('furnace'))
@@ -12506,7 +12513,7 @@ async function mainLoop () {
           const logName = LOGS.find(n => has(n))
           if (logName) await runSkill('smeltIron', () => smeltGeneric(logName, 'charcoal', 4), () => count('charcoal') >= 1)
         }
-        if (count('iron_ingot') < 6 && has('raw_iron')) {
+        if (has('raw_iron')) { // NO_HARDCODED_NUMBERS_V1 smelt available raw iron; fuel/time priced in skill
           await runSkill('smeltIron', () => smeltGeneric('raw_iron', 'iron_ingot', 8), () => count('iron_ingot') >= 3)
           continue
         }

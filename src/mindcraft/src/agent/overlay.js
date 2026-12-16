@@ -16,7 +16,7 @@ export function nightRiskCalc(tod, weather = 'clear') {
     const end = weather === 'thunder' ? 23352 : weather === 'rain' ? 23031 : 22812;
     const surfaceSpawn = tod >= start && tod <= end;
     const secondsToSpawn = surfaceSpawn ? 0 : Math.max(0, Math.round(((start - tod + 24000) % 24000) / 20));
-    return { level: surfaceSpawn ? 'spawn' : secondsToSpawn < 90 ? 'return' : secondsToSpawn < 300 ? 'dusk' : 'safe', surfaceSpawn, secondsToSpawn, mustShelter: surfaceSpawn || secondsToSpawn < 60 };
+    return { level: surfaceSpawn ? 'spawn' : secondsToSpawn < 90 ? 'return' : secondsToSpawn < 300 ? 'dusk' : 'safe', surfaceSpawn, secondsToSpawn, mustShelter: surfaceSpawn || secondsToSpawn < 60 }; // spawn tod = mechanism (A); 60s lead = safety-reflex parameter (C), bot.js nightRisk prices return ETA continuously for strategy
 }
 // FOOD_INFO_V1: no food-stock requirement number. Report carried stock
 // facts (count, satiety value, sprint-block endurance) and continuous
@@ -33,15 +33,22 @@ export function foodReserve(bot) {
         scarcityScore: +(16 * Math.exp(-carryValue / 36) + urgency).toFixed(2),
         note: 'food stock facts only; no quota, judge more stock by marginal value vs time/risk/slots' };
 }
-export function offhandDecision(bot) {
+export function offhandDecision(bot) { // NO_HARDCODED_NUMBERS_V1: continuous scores from hp/food/hostile distance/light context; argmax only picks the physical offhand slot, no hp/food/distance admission thresholds
     const items = bot.inventory.items();
-    const hostile = Object.values(bot.entities || {}).some(e => e && e.position && bot.entity && e.position.distanceTo(bot.entity.position) < 16 && ['zombie','skeleton','spider','creeper','drowned'].includes(e.name));
-    if (items.some(i => i.name === 'totem_of_undying') && bot.health <= 12) return { name: 'totem_of_undying', purpose: '保命' };
-    if (items.some(i => i.name === 'shield') && (hostile || nightRiskCalc(bot.time?.timeOfDay ?? 0).surfaceSpawn)) return { name: 'shield', purpose: '格擋' };
-    if (items.some(i => i.name === 'torch')) return { name: 'torch', purpose: '照明' };
+    const dists = Object.values(bot.entities || {}).filter(e => e && e.position && bot.entity && ['zombie','skeleton','spider','creeper','drowned'].includes(e.name)).map(e => e.position.distanceTo(bot.entity.position));
+    const nearest = dists.length ? Math.min(...dists) : Infinity;
+    const threat = Number.isFinite(nearest) ? 10 * Math.exp(-nearest / 12) : 0;
+    const hpRisk = Math.max(0, 20 - (bot.health ?? 20)) / 2;
+    const hungerRisk = Math.max(0, 18 - (bot.food ?? 20)) / 3;
+    const night = nightRiskCalc(bot.time?.timeOfDay ?? 0).surfaceSpawn ? 2 : 0;
+    const cands = [];
+    if (items.some(i => i.name === 'totem_of_undying')) cands.push({ name: 'totem_of_undying', purpose: '保命', score: hpRisk * 1.6 + threat * 0.5 });
+    if (items.some(i => i.name === 'shield')) cands.push({ name: 'shield', purpose: '格擋', score: threat + night + hpRisk * 0.3 });
+    if (items.some(i => i.name === 'torch')) cands.push({ name: 'torch', purpose: '照明', score: 2.5 + night });
     const food = items.find(i => COOKED.includes(i.name));
-    if (food && (bot.health <= 12 || bot.food <= 12)) return { name: food.name, purpose: '回血' };
-    return null;
+    if (food) cands.push({ name: food.name, purpose: '回血', score: hpRisk + hungerRisk });
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0] && cands[0].score > 0 ? cands[0] : null;
 }
 
 // FOOD_FIRST_ORDER_V1 (danmaku arch 2026-12-16): with no cooked food
@@ -131,12 +138,13 @@ export function attachOverlay(agent) {
                 const ageMs = Date.now() - Date.parse(plan.createdAt || 0);
                 if (!(ageMs > -300000 && ageMs < 2 * 3600 * 1000)) { this.seenPlans.add(plan.id); continue; }
                 const nightSafe = ['sleep','cookFood','eat','placeTorch','nightShelter','sealShelter','equipArmor','discardJunk','craftTorches','escapeWater','smeltIron','craftChain','craftIronGear','staircaseMine','mineIron','chestStore','organizeInventory'];
-                if (nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter
-                    && plan.priority !== 'urgent'
-                    && !plan.tasks.every(t => nightSafe.includes(t.id))) continue; // defer to dawn, not dropped
+                // NO_HARDCODED_NUMBERS_V1: defer per-task at spawn darkness, never hold the whole plan for one outdoor task; deferred ids are logged for dawn replanning
+                const _mustShelter = nightRiskCalc(bot.time?.timeOfDay ?? 0).mustShelter && plan.priority !== 'urgent';
+                const _deferred = _mustShelter ? plan.tasks.filter(t => !nightSafe.includes(t.id)).map(t => t.id) : [];
+                if (_deferred.length) agent.actions._brain({ event: 'plan_tasks_deferred_night', planId: plan.id, deferred: _deferred });
                 this.seenPlans.add(plan.id);
                 if (this.seenPlans.size > 200) this.seenPlans = new Set([...this.seenPlans].slice(-100)); // bounded
-                const _tasks = orderPlanTasks(plan.tasks, { carryCooked: foodReserve(bot).carryCooked, hunger: bot.food ?? 20 }); // FOOD_FIRST_ORDER_V1
+                const _tasks = orderPlanTasks(_mustShelter ? plan.tasks.filter(t => nightSafe.includes(t.id)) : plan.tasks, { carryCooked: foodReserve(bot).carryCooked, hunger: bot.food ?? 20 }); // FOOD_FIRST_ORDER_V1
                 for (const t of _tasks.slice(0, 6)) {
                     if (!getSurvivalSkill(t.id)) continue;
                     // INTENT_V1: planner/adopted intents go through

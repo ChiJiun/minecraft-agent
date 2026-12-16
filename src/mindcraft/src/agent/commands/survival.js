@@ -78,7 +78,7 @@ const P = {
     // at hp<1, deadlocking a 1HP bot that most needed flee/food/craft.
     alive: () => ({ id: 'alive', label: 'alive (hp>0)', minHealth: Number.EPSILON }),
 };
-const N = (def, min, max) => ({ name: 'count', default: def, min, max }); // bot.js PLAN_TASKS clamps
+const N = (def, min, max) => ({ name: 'count', default: def, min, max }); // NO_HARDCODED_NUMBERS_V1: count = planner-chosen session effort; min=1 (opportunistic small sessions allowed), max = engineering runaway cap (C), default = fallback only, never a stock quota/target
 
 function S(id, label, requires, provides, verify, opts = {}) {
     return Object.freeze({
@@ -99,7 +99,7 @@ export const SURVIVAL_SKILLS = Object.freeze([
         { arg: N(11, 1, 32), pre: [P.any('pickaxe', 'pickaxe', PICKAXES)] }),
     S('huntFood', 'Hunt adult animals', 'adult animals nearby, keep breeders', 'raw meat/food income', V.inc([...RAW_FOOD, ...COOKED]),
         { pre: [P.any('weapon', 'weapon', WEAPONS)] }),
-    S('collectFood', 'Collect food to carry 8 + chest 16', 'safe daytime or cooking/storing inside shelter', 'cooked food carry 8 + chest 16 (hunt/fish/gather/farm/ranch/cook/store)',
+    S('collectFood', 'Collect/cook/store food by marginal value (no stock quota)', 'safe daytime or cooking/storing inside shelter', 'food stock facts + marginal value (hunt/fish/gather/farm/ranch/cook/store); amount judged from stock, hunger, risk and slots',
         V.any(V.inc(COOKED), V.flag('farm'), V.flag('animalPen'))),
     S('getWoolBed', 'Get wool and make a bed', 'sheep, or 3 wool + 3 planks', 'bed and respawn point', V.inc(['*_wool', '*_bed'])),
     S('cookFood', 'Cook raw food', 'furnace + raw food + fuel', 'cooked food', V.inc(COOKED),
@@ -113,14 +113,14 @@ export const SURVIVAL_SKILLS = Object.freeze([
         { pre: [P.any('iron_ingot', 'iron_ingot', ['iron_ingot'])] }),
     S('escapeEnclosed', 'Exit enclosed space', 'daytime', 'exit enclosed space', V.flagFalse('enclosed')),
     S('nightShelter', 'Seal in / shelter overnight', 'blocks or natural cover', 'safe night', V.flag('sheltered')),
-    S('explore', 'Explore new terrain', 'daytime', 'new terrain info', V.posMoved(10), { arg: N(45, 10, 80) }),
+    S('explore', 'Explore new terrain', 'daytime', 'new terrain info', V.posMoved(10), { arg: N(45, 1, 80) }),
     S('staircaseMine', 'Staircase-mine underground', 'stone pickaxe + food + torches', 'underground iron/coal', V.inc(['raw_iron', 'iron_ingot']),
         { pre: [P.any('pickaxe', 'pickaxe', PICKAXES)] }),
     S('farmStart', 'Start a wheat farm', 'seeds + hoe + dirt near water', 'wheat farm', V.flag('farm')),
-    S('animalPen', 'Build an animal pen', '12+ fences', 'animal pen', V.flag('animalPen'),
-        { pre: [P.min('fence12', 'fence>=12', ['*_fence'], 12)] }),
-    S('treehouse', 'Build treehouse platform', '40+ planks', 'treehouse platform main structure', V.flag('treehouse'),
-        { pre: [P.min('planks40', 'planks>=40', PLANKS, 40)] }),
+    S('animalPen', 'Build an animal pen', 'fences for chosen pen size (recipe cost is mechanism, size is judged)', 'animal pen', V.flag('animalPen'),
+        {}),
+    S('treehouse', 'Build treehouse platform', 'planks for chosen platform size (size judged from stock/risk)', 'treehouse platform main structure', V.flag('treehouse'),
+        {}),
     S('organizeInventory', 'Organize inventory and hotbar', 'items in inventory', 'armor worn + hotbar layout + stack tidying + chest access', V.flag('hotbarOk')),
     S('farmCycle', 'Farm harvest and replant', 'farm + mature crops', 'harvest + replant + food',
         V.inc(['wheat', 'carrot', 'potato', 'beetroot', 'wheat_seeds', 'beetroot_seeds', ...COOKED])),
@@ -133,7 +133,7 @@ export const SURVIVAL_SKILLS = Object.freeze([
         { arg: N(6, 1, 16), pre: [P.any('pickaxe', 'pickaxe', PICKAXES)] }),
     S('placeTorch', 'Place torches for lighting', 'torch, or coal + stick', 'lighting',
         V.weak('bot.js runner verify is () => true; placed-torch delta not tracked')),
-    S('collectSeeds', 'Collect wheat seeds', 'grass', 'wheat seeds', V.inc(['wheat_seeds']), { arg: N(12, 12, 16) }),
+    S('collectSeeds', 'Collect wheat seeds', 'grass', 'wheat seeds', V.inc(['wheat_seeds']), { arg: N(12, 1, 16) }),
     S('buildNetherPortal', 'Build nether portal frame', '10 obsidian + flint and steel', 'nether portal frame', V.dec(['obsidian']),
         { pre: [P.min('obsidian10', 'obsidian>=10', ['obsidian'], 10)] }),
     S('unstuck', 'Escape back to surface', 'trapped/underground', 'escape back to surface', V.any(V.flag('onSurface'), { kind: 'yAtLeast', y: 62 })),
@@ -141,20 +141,20 @@ export const SURVIVAL_SKILLS = Object.freeze([
     S('pillarUp', 'Pillar up to escape/look out', 'pillar blocks', 'pillar-up escape/lookout',
         V.weak('bot.js runner verify is () => true; height delta not tracked'),
         { arg: N(6, 1, 12), pre: [P.any('blocks', 'pillar blocks', BLOCKS)] }),
-    S('bridgeSneak', 'Sneak-bridge forward', 'blocks + safe health', 'sneak-bridge forward',
+    S('bridgeSneak', 'Sneak-bridge forward', 'blocks; hp/armor/fall risk are information for the agent', 'sneak-bridge forward',
         V.weak('bot.js runner verify is () => true; crossing delta not tracked'),
-        { arg: N(6, 1, 16), pre: [P.any('blocks', 'bridge blocks', BLOCKS), P.health(12)] }),
+        { arg: N(6, 1, 16), pre: [P.any('blocks', 'bridge blocks', BLOCKS)] }),
     S('scanVillage', 'Scan village anchors', 'near a village', 'villager/workstation/bed coordinate memory', V.flag('village')),
     S('farmAutomation', 'Farm lighting/fence check, then harvest', 'farm', 'lighting + fence check, then harvest',
         V.weak('bot.js runner verify is () => true; no delta defined')),
-    S('dragonFight', 'Ender dragon fight', 'bow + 32 arrows + slow falling + hp18', 'ender dragon fight (refused below threshold)',
+    S('dragonFight', 'Ender dragon fight', 'bow; arrows/slow-falling/hp/armor are risk information, not an admission quota', 'ender dragon fight',
         V.weak('bot.js runner verify is () => true; threshold gate lives in executor'),
-        { pre: [P.any('bow', 'bow', ['bow']), P.min('arrows32', 'arrow>=32', ['arrow'], 32), P.health(18)] }),
+        { pre: [P.any('bow', 'bow', ['bow'])] }),
     S('eat', 'Eat to restore hunger', 'food in inventory', 'hunger restored', V.any(V.fieldInc('food'), { kind: 'fieldAtLeast', field: 'food', value: 18 }),
         { pre: [P.any('food', 'food', [...COOKED, ...RAW_FOOD])] }),
     S('sleep', 'Sleep to skip night and set respawn', 'bed reachable + night', 'skip night + respawn point', V.flag('slept')),
     S('collectDrops', 'Pick up nearby drops', 'drops nearby', 'drops picked into inventory',
-        V.weak('bot.js runner verify is () => true; pickup delta not tracked'), { arg: N(14, 4, 24) }),
+        V.weak('bot.js runner verify is () => true; pickup delta not tracked'), { arg: N(14, 1, 24) }),
     S('equipArmor', 'Wear best armor + offhand shield', 'armor/shield in inventory', 'best armor worn + offhand shield', V.flag('armorOptimal')),
     S('discardJunk', 'Discard excess junk', 'excess junk in inventory', 'inventory space freed',
         V.weak('bot.js runner verify is () => true; freed-slot delta not tracked')),
@@ -167,9 +167,9 @@ export const SURVIVAL_SKILLS = Object.freeze([
     S('sealShelter', 'Seal shelter', 'pillar blocks', 'sealed shelter', V.flag('sheltered'),
         { pre: [P.any('blocks', 'seal blocks', BLOCKS)] }),
     S('craftTorches', 'Craft torch resupply', 'coal/charcoal + sticks', 'torch resupply', V.inc(['torch']),
-        { arg: N(16, 4, 64), pre: [P.any('coal_or_charcoal', 'coal_or_charcoal', ['coal', 'charcoal'])] }),
-    S('starterBase', 'Build sealed hut base', 'daytime + hp>=12 + stone tools', 'sealed hut/door/bed/table/furnace/chest/torches/food backup',
-        V.flag('starterBaseDone'), { pre: [P.health(12)] }),
+        { arg: N(16, 1, 64), pre: [P.any('coal_or_charcoal', 'coal_or_charcoal', ['coal', 'charcoal'])] }),
+    S('starterBase', 'Build sealed hut base', 'daytime; hp/tools/food are risk information', 'sealed hut/door/bed/table/furnace/chest/torches/food backup',
+        V.flag('starterBaseDone')),
     // Reflex in bot.js (not in SKILLS/BLOCKS43); registered so modes and
     // the planner can dispatch it through the same whitelist.
     S('fleeOrFight', 'Combat survival: fight or flee', 'hostile approaching', 'clear of hostile threat', V.flag('hostileCleared'),
@@ -335,7 +335,7 @@ export const survivalList = SURVIVAL_SKILLS.map(skill => ({
     description: `[survival] ${skill.label}. Requires: ${skill.requires}. Provides: ${skill.provides}.`
         + ' Runs only via injected survival executor; otherwise reports NOT_WIRED.',
     ...(skill.arg ? { params: { count: { type: 'int',
-        description: `Target count (${skill.arg.min}-${skill.arg.max}, default ${skill.arg.default}).`,
+        description: `Session effort count chosen by the agent from stock/gap/marginal value/time/risk (${skill.arg.min}-${skill.arg.max}; max is an engineering runaway cap, default ${skill.arg.default} is only a fallback when no count is given, not a stock quota).`,
         domain: [skill.arg.min, skill.arg.max, '[]'] } } } : {}),
     perform: async function (agent, count) {
         const executor = resolveSurvivalExecutor(agent);
