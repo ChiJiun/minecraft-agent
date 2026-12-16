@@ -34,7 +34,7 @@ assert.strictEqual(near.action, 'clearColumn', 'reachable near column wins')
 assert.strictEqual(near.clearReachable, true)
 
 // Reachable but over oxygen budget: do not burn the last oxygen swimming.
-const far = waterCaveDecision({ capped: true, ceilingDist: 3, oxygen: 6, clearColumnDist: 12, clearColumnReachable: true, hasDoor: false, hasBlocks: true })
+const far = waterCaveDecision({ capped: true, ceilingDist: 3, oxygen: 6, hp: 4, clearColumnDist: 12, clearColumnReachable: true, hasDoor: false, hasBlocks: true }) // DEATH126: effective budget is oxygen+hp credit; low hp keeps far swim priced out
 assert.strictEqual(far.action, 'airPocketDig', 'over-budget column swim rejected')
 assert.ok(far.swimMs > far.budgetMs, 'swim time exceeds oxygen budget')
 

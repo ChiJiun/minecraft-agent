@@ -4331,16 +4331,33 @@ function waterCaveDecision (i = {}) { // pure, unit-tested
   const budgetMs = oxygenBudgetMs(o2)
   const dist = i.clearColumnDist ?? null
   const swimMs = dist == null ? null : Math.round(dist / 2.2 * 1000) // submerged turning swim, conservative
-  const clearReachable = !!i.capped && dist != null && !!i.clearColumnReachable && swimMs <= budgetMs
+  // DEATH126_WATER_POCKET_DIG_BUDGET_V1 (2026-12-16 death #126): at
+  // (-0.7,61.2,805.5) under a stone ceiling, oxygen=2, a reachable clear
+  // column 2.15 blocks away (~1s swim) lost to airPocketDig because low
+  // oxygen added +12 urgency to digging while digMs defaulted to 3000;
+  // the real barehanded underwater stone dig was 187500ms and the bot
+  // drowned mid-dig. Price digging by its real time against the oxygen
+  // budget plus a partial hp-tank credit: urgency only counts in
+  // proportion to the dig actually fitting that budget, and over-budget
+  // dig time is penalized continuously, so a faster reachable breathing
+  // column wins and an impossible dig never outbids it.
+  const digMs = i.digMs ?? 3000
+  const effectiveBudgetMs = budgetMs + Math.max(0, i.hp ?? 20) * 500
+  // Same effective budget for the swim: at oxygen=2 the oxygen-only budget
+  // is 0, which priced even a 1s swim to air as unreachable while hp=20
+  // still tanks ~13s of drowning damage.
+  const clearReachable = !!i.capped && dist != null && !!i.clearColumnReachable && swimMs <= effectiveBudgetMs
+  const digFit = effectiveBudgetMs / Math.max(1, effectiveBudgetMs + digMs)
+  const digOverMs = Math.max(0, digMs - effectiveBudgetMs)
   const scores = {
     clearColumn: clearReachable ? 38 - swimMs / 1000 : -30,
-    airPocketDig: i.capped ? 24 + (i.hasDoor ? 6 : 0) + (i.hasBlocks ? 4 : 0) - Math.min(12, (i.digMs || 3000) / 1000) + Math.max(0, 14 - o2) : -10,
+    airPocketDig: i.capped ? 24 + (i.hasDoor ? 6 : 0) + (i.hasBlocks ? 4 : 0) - Math.min(18, digMs / 1000) - Math.min(30, digOverMs / 1000) + Math.max(0, 14 - o2) * digFit : -10,
     shoreSwim: i.capped ? -22 : 20,
     boat: i.capped ? -26 : 12
   }
   const action = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]
-  return { action, scores, budgetMs, swimMs, clearReachable,
-    reason: `capped=${!!i.capped} ceilingDist=${i.ceilingDist ?? 'none'} oxygen=${o2} clearColumnDist=${dist ?? 'none'} reachable=${!!i.clearColumnReachable} swimMs=${swimMs ?? 'none'} budgetMs=${budgetMs} -> ${action}` }
+  return { action, scores, budgetMs, effectiveBudgetMs, digMs, digFit, swimMs, clearReachable,
+    reason: `capped=${!!i.capped} ceilingDist=${i.ceilingDist ?? 'none'} oxygen=${o2} clearColumnDist=${dist ?? 'none'} reachable=${!!i.clearColumnReachable} swimMs=${swimMs ?? 'none'} budgetMs=${budgetMs} digMs=${digMs} digFit=${digFit.toFixed(2)} -> ${action}` }
 }
 function waterHostileDecision (i = {}) { // pure, unit-tested
   const d = i.hostileDist ?? 99
@@ -4692,7 +4709,7 @@ async function findClearWaterColumns () { // DEATH120 verified open upward colum
 }
 async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋朝岸游moved~0,先找上方淨空水柱橫游換氣,不等氧氣耗盡才挖/墊
   const found = await findClearWaterColumns()
-  const budgetMs = oxygenBudgetMs(bot.oxygenLevel ?? 20)
+  const budgetMs = oxygenBudgetMs(bot.oxygenLevel ?? 20) + Math.max(0, bot.health ?? 20) * 500 // DEATH126: oxygen + partial hp-tank credit, same as waterCaveDecision; oxygen-only budget is 0 at oxygen<=3 and refused a 1s swim to air at hp=20
   // DEATH120: only swim sideways to a column whose line is unblocked and
   // whose swim time fits the oxygen budget; through-wall / over-budget
   // columns burned the whole budget in the enclosed cave.
@@ -5393,16 +5410,19 @@ async function digAirPocketSealWater () {
     const diggable = b => b && b.boundingBox === 'block' && !['bedrock', 'obsidian', 'lava', 'water'].includes(b.name)
     const cells = [headB, footB].filter(diggable)
     const alreadyOpen = [headB, footB].every(b => !b || b.boundingBox !== 'block')
-    const estMs = cells.reduce((sum, b) => sum + (SOFT_DIG_BLOCKS.includes(b.name) ? 900 : 2200), 0)
+    // DEATH126: real digTime (tool/submerged/airborne), not 900/2200 flat:
+    // stone+dirt priced 3100ms but barehanded underwater stone alone was
+    // 187500ms in death #126.
+    const estMs = cells.reduce((sum, b) => { try { return sum + bot.digTime(b) } catch { return sum + (SOFT_DIG_BLOCKS.includes(b.name) ? 900 : 2200) } }, 0)
     return { dx, dz, foot, head, footB, headB, fluidBehind, cells, alreadyOpen, estMs,
       score: (alreadyOpen ? 0 : estMs) + (fluidBehind ? 20000 : 0) }
   }).filter(d => !d.fluidBehind && (d.alreadyOpen || d.cells.length))
     .sort((a, b) => a.score - b.score)
   for (const d of dirs.slice(0, 2)) {
     if (bot.health <= 0) return false
-    const budget = oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 // pocket refill credit once sealed
-    if (!d.alreadyOpen && d.estMs > budget && (bot.oxygenLevel ?? 20) > 6) {
-      log('[water cave] DEATH120 pocket dig estimate', Math.round(d.estMs), 'ms over oxygen budget', Math.round(budget), 'dir', d.dx, d.dz, '- trying faster direction')
+    const budget = oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500 // pocket refill + partial hp-tank credit once sealed
+    if (!d.alreadyOpen && d.estMs > budget) { // DEATH126: no low-oxygen override; an over-budget dig is drowning in place, return to swim/door/pillar pricing instead
+      log('[water cave] DEATH126 pocket dig estimate', Math.round(d.estMs), 'ms over oxygen+hp budget', Math.round(budget), 'dir', d.dx, d.dz, '- trying faster direction / other strategy')
       continue
     }
     log('[water cave] DEATH120 digging side air pocket dir', d.dx, d.dz, 'cells=', d.cells.map(b => b.name).join('+') || 'already open', 'estMs=', Math.round(d.estMs), 'oxygen=', bot.oxygenLevel, posStr())
@@ -5515,7 +5535,15 @@ async function escapeWater () {
         const _cap = cappedWaterColumnInfo()
         const _cols = eyeInWater() ? await findClearWaterColumns() : []
         const _nearCol = _cols.find(c => c.reachable) || _cols[0] || null
-        const _cave = waterCaveDecision({ capped: _cap.capped || ceilingSolidAbove(), ceilingDist: _cap.ceilingDist, oxygen: bot.oxygenLevel ?? 20,
+        // DEATH126: cheapest 2-high side-pocket dig at real digTime
+        // (held item / submerged / airborne multipliers included), not a
+        // flat per-cell guess; conservative if a better tool is packed.
+        const _feetC = bot.entity.position.floored()
+        const _pocketDigMs = Math.min(...[[1,0],[-1,0],[0,1],[0,-1]].map(([dx, dz]) =>
+          [_feetC.offset(dx, 1, dz), _feetC.offset(dx, 0, dz)]
+            .map(t => bot.blockAt(t)).filter(b => b && b.boundingBox === 'block' && !['bedrock','obsidian','lava','water'].includes(b.name))
+            .reduce((sum, b) => { try { return sum + bot.digTime(b) } catch { return sum + 3000 } }, 0)))
+        const _cave = waterCaveDecision({ capped: _cap.capped || ceilingSolidAbove(), ceilingDist: _cap.ceilingDist, oxygen: bot.oxygenLevel ?? 20, hp: bot.health ?? 20, digMs: _pocketDigMs,
           clearColumnDist: _nearCol ? _nearCol.dist : null, clearColumnReachable: !!(_nearCol && _nearCol.reachable),
           hasDoor: hasAirPocketItem(), hasBlocks: ['cobblestone','cobbled_deepslate','dirt',...PLANKS].some(n => has(n)) })
         log('[water ops] enclosed submerged pocket oxygen=', bot.oxygenLevel, 'budgetMs=', _dec.budgetMs, 'order=', _dec.order.join('>'), 'repeatAction=', _rep.action, _rep.reason, posStr())
@@ -7042,7 +7070,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
       if (opts.keepJump && !digLock) { try { bot.setControlState('jump', true) } catch {} } // 有鎖定迴圈時跳躍由浮沉補償控制,不每500ms強制按跳加大浮沉
       if (!waterAbort && waterEmergency()) { waterAbort = true; globalThis.__waterReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH110 water emergency during non-escape dig, stop digging and yield to escapeWater oxygen=', bot.oxygenLevel, fresh.name); try { bot.stopDigging() } catch {} }
-      if (opts.keepJump && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6) { oxygenAbort = true; log('[digging alert] underwater digging oxygen<=6 oxygen=', bot.oxygenLevel, 'Abort digging, float up/swim sideways instead', fresh.name); try { bot.stopDigging() } catch {} }
+      if ((opts.keepJump || opts.enclosedEscape) && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6 && digMs - (Date.now() - digStartedAt) > oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500) { oxygenAbort = true; log('[digging alert] DEATH126 underwater digging remaining time exceeds oxygen+hp budget oxygen=', bot.oxygenLevel, 'Abort digging, float up/swim sideways instead', fresh.name); try { bot.stopDigging() } catch {} }
       try {
         const h = typeof nearestHostile === 'function' ? nearestHostile(8) : null
         const waterEscapeDig = opts.keepJump && !(h && bot.entity.position.distanceTo(h.position) < 2.5 && Math.abs(h.position.y - bot.entity.position.y) < 1.5) // 審計0525:岸上spider距4格反覆停挖,bot困水坑hp4.5;水中自救挖掘優先,貼身同高才停
@@ -7060,7 +7088,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     // 逾時依 bot.digTime(硬度/工具/頭沉水/離地倍率)估算,不封短頂;逾時先不中止進行中的dig,續等同一挖掘完成。
     const digTimeoutMs = Math.min(300000, Math.max(8000, digMs * 1.6 + 4000))
     if (digMs > 8000) log('[digging time estimate]', fresh.name, 'digMs=', Math.round(digMs), 'timeoutMs=', Math.round(digTimeoutMs), 'held=', bot.heldItem?.name || 'Empty-handed', 'eyeWater=', eyeInWater(), 'onGround=', bot.entity.onGround)
-    if (opts.keepJump && eyeInWater() && digMs > oxygenBudgetMs(bot.oxygenLevel ?? 20)) { log('[digging aborted] WATER_OPS_V2 underwater dig estimate', Math.round(digMs / 1000), 's exceeds oxygen budget', Math.round(oxygenBudgetMs(bot.oxygenLevel ?? 20) / 1000), 's oxygen=', bot.oxygenLevel, fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false }
+    if ((opts.keepJump || opts.enclosedEscape) && eyeInWater() && digMs > oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500) { log('[digging aborted] DEATH126 underwater dig estimate', Math.round(digMs / 1000), 's exceeds oxygen+hp budget', Math.round((oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500) / 1000), 's oxygen=', bot.oxygenLevel, fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // DEATH126: enclosedEscape digs had no oxygen guard; 187s barehanded stone dig at oxygen=2 drowned
     if (opts.keepJump && digMs > 60000) { log('[digging aborted] water self-rescue digging estimate', Math.round(digMs / 1000), 's>60s, change strategy, do not get stuck', fresh.name); clearDigTimers(); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } // NO_BLOCK_V2: leaked vigilance interval + handUseBusy blocked all later digging/craft/eat // audit1155
     const digPromise = bot.dig(fresh, true, 'raycast')
     try {
@@ -9373,12 +9401,29 @@ async function ensureBasics () {
   await organizeInventory()
 }
 
+// AUDIT2125_GATHERWOOD_UNDERGROUND_V1 (2026-12-16 audit-2125): nested
+// gatherLogs callers (organizeInventory stash -> chop trees, circuit
+// fallbacks, respawn chest) bypass the gatherWood wrapper's
+// ensureSurfaceAccess, so at y36 in a roofed tunnel with no pickaxe and
+// no sticks/planks, "tree not found" fell into horizontal explore(32)
+// and hand-dug stone (no drops) for ~9min per explore, craftChain
+// running 694s. Mechanics info: trees grow under open sky; a solid roof
+// overhead at/below surface-access depth means horizontal search cannot
+// reach logs, so ascending to sky is the only productive direction, and
+// if ascent is refused (night shelter hold) deferring beats tunnelling.
+function gatherWoodSurfaceDecision (i = {}) {
+  const roofAbove = !!i.roofAbove; const y = i.y ?? 999
+  if (roofAbove && y <= 68) return { action: 'ascend_first', reason: `roof overhead at y=${Math.round(y)}; logs grow under open sky, horizontal tree search cannot succeed underground` }
+  return { action: 'search', reason: `open sky or near surface y=${Math.round(y)}; tree search is reachable` }
+}
 async function gatherLogs (target = 10) {
   setGoal(`Chop trees for wood (session effort up to ${target} log-equivalent, marginal value ${marginalCarryOf('wood')})`)
   let fails = 0
   const failedPts = new Set() // 審計2225:同一棵不可達樹幹被每輪 gatherLogs 重選,黑名單換樹
   while (countAny(LOGS) + countAny(PLANKS) / 4 < target && marginalCarryOf('wood') > 0.2 && fails < 5 && outdoorWorkOk()) { // NO_HARDCODED_NUMBERS_V1 target = caller session/recipe effort cap (C); marginal value can stop earlier, stock itself is not a quota
     if (isInPitNow()) { log('[chop tree in pit] fell in pit, escape first then chop tree', posStr()); if (!await ensureSurfaceAccess('gatherWood')) { fails++; continue } } // audit1855
+    { const _surf = gatherWoodSurfaceDecision({ roofAbove: hasRoofAbove(), y: bot.entity.position.y })
+      if (_surf.action === 'ascend_first') { log('[gather wood underground] AUDIT2125', _surf.reason, posStr()); if (!await ensureSurfaceAccess('gatherWood nested')) { log('[gather wood underground] AUDIT2125 ascent refused/failed, deferring tree search instead of hand-digging a horizontal tunnel', posStr()); globalThis.__policyCancel = true; return } } }
     // AUDIT2355:escapeWater 成功上岸(3,800)黑名單15分只有 explore 擋,gatherWood 5秒後
     // 又選黑名單水岸邊的樹走回水裡,低氧反射連環觸發。砍樹目標避開黑名單水岸16格。
     const _sb2 = memory.shoreBlacklist
@@ -9997,6 +10042,14 @@ async function runVerticalUp (levels = 6, opts = {}) {
   return { method: null, gainedY: bot.entity.position.y - startY }
 }
 
+// AUDIT2125_CEILING_DIG_TIMEOUT_V1 (2026-12-16 audit-2125): bottom-face
+// ceiling dig used a fixed 10000ms timeout, but hand-digging copper_ore
+// overhead takes ~15000ms (frontDigMs=15000, hardness/tool mechanics via
+// bot.digTime), so every ceiling dig timed out before breaking: 4
+// timeouts in 3min, digShaftUp gained 0.0, escape y stuck at 36. Timeout
+// is an engineering bound (C), priced from the actual dig estimate like
+// the main dig path (digMs*1.6+4000), never below the dig itself.
+function ceilingDigTimeoutMs (digMs) { return Math.min(300000, Math.max(8000, (digMs || 0) * 1.6 + 4000)) }
 // STAIR_HEADROOM_V1: dig the cell directly overhead. Normal raycast dig
 // first; if it stays solid (eye too close / inside the cell, raycast gate
 // rejects), direct bottom-face dig like a human looking straight up.
@@ -10007,7 +10060,7 @@ async function digOverheadCell (pos) {
   log('[staircase escape] overhead raycast dig failed, direct bottom-face dig', still.name, pos.toString(), posStr())
   await equipToolForBlock(still, { escape: true }) // WRONG_TOOL_UNEQUIP_V1
   busyLooking = true
-  try { await bot.lookAt(pos.offset(0.5, 0, 0.5)); await withTimeout(bot.dig(still, true, new Vec3(0, -1, 0)), 10000, 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
+  try { await bot.lookAt(pos.offset(0.5, 0, 0.5)); let _cdMs = 0; try { _cdMs = bot.digTime(still) } catch {}; await withTimeout(bot.dig(still, true, new Vec3(0, -1, 0)), ceilingDigTimeoutMs(_cdMs), 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
   await sleep(400)
   const after = bot.blockAt(pos)
   return !after || after.boundingBox !== 'block'
@@ -10044,7 +10097,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
             log('[staircase escape] ceiling raycast dig failed, direct bottom-face dig', _still.name, ceil.position.toString(), posStr())
             await equipToolForBlock(_still, { escape: true }) // WRONG_TOOL_UNEQUIP_V1
             busyLooking = true
-            try { await bot.lookAt(ceil.position.offset(0.5, 0, 0.5)); await withTimeout(bot.dig(_still, true, new Vec3(0, -1, 0)), 10000, 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
+            try { await bot.lookAt(ceil.position.offset(0.5, 0, 0.5)); let _cdMs = 0; try { _cdMs = bot.digTime(_still) } catch {}; await withTimeout(bot.dig(_still, true, new Vec3(0, -1, 0)), ceilingDigTimeoutMs(_cdMs), 'dig ceiling bottom face') } catch (e) { log('[staircase escape] bottom-face ceiling dig failed', e.message, posStr()) } finally { busyLooking = false }
             await sleep(400)
           }
         } finally { try { bot.setControlState('sneak', false) } catch {} }
