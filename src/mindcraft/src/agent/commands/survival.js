@@ -408,7 +408,17 @@ export const SURVIVAL_MODES = Object.freeze([
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2
             && ((s.pathLength ?? 0) > 6 || (s.yawTurns ?? 0) > 2)),
     mode('food_reserve', 60, 'Food stock marginal value', 'food acquire score high and daytime safe (no stock quota)', 'collectFood', [],
-        s => (s.foodAcquireScore ?? 0) >= 10 && !s.nightMustShelter && s.health >= 12), // FOOD_INFO_V1
+        s => { // FOOD_NIGHT_CALIB_V2: threshold rises continuously as spawn approaches,
+            // and more when unarmed/bedless (audit dusk case: 151s to spawn, no sword/bed)
+            const tod = s.timeOfDay ?? 6000
+            const secsToSpawn = tod < 13188 ? (13188 - tod) / 20 : 9999
+            const duskPressure = 3.5 * Math.exp(-secsToSpawn / 180)
+            const inv = s.inventory || {}
+            const armed = Object.keys(inv).some(n => n.endsWith('_sword') || n.endsWith('_axe'))
+            const hasBed = Object.keys(inv).some(n => n.endsWith('_bed'))
+            const exposed = (!armed && !hasBed) ? 1.5 * Math.exp(-secsToSpawn / 300) : 0
+            return (s.foodAcquireScore ?? 0) >= 7.5 + duskPressure + exposed && !s.nightMustShelter && s.health >= 12
+        }),
     mode('item_collecting', 50, 'Pick up drops', 'drops within 16', 'collectDrops', ['action:followPlayer'],
         s => !!s.dropsNear),
     mode('offhand', 40, 'Offhand context switch', 'offhand decision differs from equipped', 'equipArmor', [],
@@ -480,8 +490,8 @@ export function snapshotFromBot(bot, opts = {}) {
         // (>=10) permanently true at carry=0 even when full/stocked in chest.
         // Chest stock is not visible here, so this is an upper bound; the
         // bot's own foodReserve score (with chest access) overrides via opts.
-        foodAcquireScore: +((3 + 9 * Math.max(0, Math.min(1, (16 - (bot.food ?? 20)) / 16)) + Math.min(3, Math.max(0, 12 - (bot.health ?? 20)) * 0.25)) * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 55)).toFixed(2),
-        foodScarcityScore: +(10 * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 45) + Math.max(0, Math.min(1, (16 - (bot.food ?? 20)) / 16)) * 6).toFixed(2),
+        foodAcquireScore: +((2.5 + 8 * Math.max(0, Math.min(1, (18 - (bot.food ?? 20)) / 18)) + Math.min(3, Math.max(0, 12 - (bot.health ?? 20)) * 0.25)) * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 55)).toFixed(2),
+        foodScarcityScore: +(6 * Math.exp(-countMatching(inventory, COOKED) * 20.8 / 45) + Math.max(0, Math.min(1, (18 - (bot.food ?? 20)) / 18)) * 6).toFixed(2),
         offhandMismatch: !!opts.offhandMismatch,
         offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
         nightMustShelter,

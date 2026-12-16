@@ -50,3 +50,10 @@ const ironFull = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 4, 
 const leatherFull = nightTradeoffDecision({ hp: 20, food: 20, cooked: 4, armor: 4, armorPoints: 7, shield: false, weaponDps: 1, torches: 0, blocks: 0, hostileDist: 20, hostileCount: 1, surfaceSpawn: true, minsToDawn: 5, enclosed: false, opportunityScore: 8, ironDone: true, baseDone: true, chestKnown: true, deathCostScore: 20 })
 assert.ok(ironFull.deathProbability.continue < leatherFull.deathProbability.continue, 'armor points price risk')
 console.log('test-night-flee-surround PASS', { sameDir, surrounded, day: day.action, night: night.action, nt: nt.choice, ntUtil: nt.utilities, safe: safe.choice })
+// FOOD_NIGHT_CALIB_V2 death cost diminishing bulk
+const deathCostDecision = extract('deathCostDecision')
+const bulk = deathCostDecision([{ name: 'cobblestone', count: 255 }, { name: 'raw_copper', count: 188 }], 0)
+assert.ok(bulk.score < 15, 'bulk cheap death cost not inflated ' + bulk.score)
+const valuables = deathCostDecision([{ name: 'diamond', count: 1 }, { name: 'iron_chestplate', count: 1 }], 0)
+assert.ok(valuables.score > bulk.score, 'valuables outweigh bulk ' + valuables.score + ' vs ' + bulk.score)
+console.log('FOOD_NIGHT_CALIB_V2 night PASS bulk=' + bulk.score + ' valuables=' + valuables.score)

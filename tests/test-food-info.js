@@ -45,3 +45,12 @@ assert(auditStarving.acquireScore >= 10, 'starving empty acquire high ' + auditS
 const auditRetrieve = foodStockDecision({ carryCounts: {}, chestCounts: { cooked_beef: 4 }, hunger: 2, hp: 20, chestDist: 16 })
 assert(auditRetrieve.retrieveScore > auditRetrieve.acquireScore, 'chest retrieve beats acquire when hungry ' + JSON.stringify(auditRetrieve))
 console.log('test-food-info PASS emptyAcquire=' + empty.acquireScore + ' some=' + some.acquireScore + ' lots=' + lots.acquireScore)
+// FOOD_NIGHT_CALIB_V2 calibrated scale scenarios
+const calibFull = foodStockDecision({ carryCounts: {}, chestCounts: { cooked_porkchop: 4 }, hunger: 20, hp: 20, chestDist: 220 })
+assert(calibFull.acquireScore < 2.5, 'full stocked acquire low ' + calibFull.acquireScore)
+const calibMid = foodStockDecision({ carryCounts: {}, chestCounts: {}, hunger: 14, hp: 20 })
+assert(calibMid.acquireScore > 3.2 && calibMid.acquireScore < 6, 'mid hunger empty session worth it ' + calibMid.acquireScore)
+const calibStarve = foodStockDecision({ carryCounts: {}, chestCounts: {}, hunger: 0, hp: 20 })
+assert(calibStarve.acquireScore >= 9.5, 'starving empty top band ' + calibStarve.acquireScore)
+assert(!/acquireScore >= 1[24]\b/.test(src), 'no unreachable old-scale cutpoints')
+console.log('FOOD_NIGHT_CALIB_V2 food PASS', calibFull.acquireScore, calibMid.acquireScore, calibStarve.acquireScore)
