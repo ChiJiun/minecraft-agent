@@ -4544,8 +4544,9 @@ async function groundedPocketDigEscape () {
   const settle = async () => {
     clearSwimControls()
     try { bot.setControlState('jump', false); bot.setControlState('sneak', true) } catch {}
-    for (let i = 0; i < 20 && bot.health > 0; i++) {
-      if (bot.entity.onGround && !eyeInWater()) break
+    for (let i = 0; i < 34 && bot.health > 0; i++) {
+      try { bot.setControlState('jump', false); bot.setControlState('sneak', true) } catch {}
+      if (bot.entity.onGround) break
       await sleep(150)
     }
     try { bot.setControlState('sneak', false) } catch {}
@@ -4576,19 +4577,31 @@ async function groundedPocketDigEscape () {
       .filter(({ t }) => Date.now() - (failAt.get(`${t.x},${t.y},${t.z}`) || 0) > 90000)
     if (!targets.length) { log('[water repeat] no pocket-dig targets left (all refused recently or none solid)'); break }
     // Price each target with the correct tool equipped, grounded estimate.
+    const equipFastest = async (b) => {
+      const soft = SOFT_DIG_BLOCKS.includes(b.name)
+      const lists = soft ? [['iron_shovel','stone_shovel','wooden_shovel']] : [['iron_pickaxe','stone_pickaxe','wooden_pickaxe'], ['iron_axe','stone_axe','wooden_axe']]
+      for (const list of lists) { const have = list.find(n => has(n)); if (have) { await equipBest([have]); return have } }
+      try { await equipToolForBlock(b, { escape: true }) } catch {}
+      return bot.heldItem?.name || null
+    }
     let best = null
     for (const { t, b } of targets.slice(0, 6)) {
-      try { await equipToolForBlock(b, { escape: true }) } catch {}
+      await equipFastest(b)
       let ms = 99999; try { ms = bot.digTime(b) } catch {}
       const score = ms - (t.y > feet.y + 1 ? 400 : 0) // prefer stair-up clearance
       if (!best || score < best.score) best = { t, b, ms, score }
     }
     st = await settle()
-    const budget = oxygenBudgetMs(bot.oxygenLevel ?? 20)
-    if (st.eyeWater && best.ms > budget && (bot.oxygenLevel ?? 20) < 18) {
-      log('[water repeat] pocket dig', best.b.name, 'estimate', Math.round(best.ms), 'ms exceeds oxygen budget', Math.round(budget), 'eyeWater=', st.eyeWater, 'waiting in pocket to refill')
-      for (let i = 0; i < 20 && eyeInWater() && (bot.oxygenLevel ?? 20) < 18; i++) await sleep(300)
-      if (eyeInWater() && best.ms > oxygenBudgetMs(bot.oxygenLevel ?? 20)) break
+    // Re-price after settling: airborne+submerged estimates are 25x the
+    // grounded pocket estimate; never start a dig that cannot finish
+    // inside the oxygen budget while the eye is underwater.
+    try { await equipFastest(best.b); best.ms = bot.digTime(best.b) } catch {}
+    const budget = oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 // pocket refill credit while digging beside the door
+    if (st.eyeWater && best.ms > budget) {
+      log('[water repeat] pocket dig', best.b.name, 'estimate', Math.round(best.ms), 'ms exceeds oxygen budget', Math.round(budget), 'grounded=', st.grounded, 're-settling in pocket instead of slow airborne dig')
+      st = await settle()
+      try { await equipFastest(best.b); best.ms = bot.digTime(best.b) } catch {}
+      if (eyeInWater() && best.ms > oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500) { failAt.set(`${best.t.x},${best.t.y},${best.t.z}`, Date.now()); log('[water repeat] still too slow after re-settle, remembering cell and switching strategy', best.t.toString(), 'estimateMs=', Math.round(best.ms)); continue }
     }
     log('[water repeat] grounded pocket dig', best.b.name, best.t.toString(), 'estimateMs=', Math.round(best.ms), 'grounded=', st.grounded, 'eyeWater=', st.eyeWater, 'oxygen=', bot.oxygenLevel, 'held=', bot.heldItem?.name || 'hand')
     const ok = await digBlock(best.b, [], { enclosedEscape: true, noWaterDigLock: true, escape: true })
