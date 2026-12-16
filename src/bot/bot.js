@@ -505,6 +505,47 @@ function knowledgeBriefLine () { // planner brief: only the most relevant rules 
   return `- Relevant guide rules (knowledge base retrieved by situation, skill ${k.skill}, tags ${k.tags.join('/')}): ` + k.cited.map(c => '[' + c.category + '] ' + c.rule).join('; ') + '. Executable checks: ' + (k.checks || []).map(c => c.id + '(' + c.score + ') ' + c.advice).join('; ') + '. This is information and experience for the agent to judge by situation, not a gate.\n'
 }
 
+
+// DB_DECISION_WIRING_V1 (2026-12-16 user: how strongly do the databases/info
+// files actually drive decisions?) Audit found: memory.places + live state
+// drive local decisions directly; info-memory/knowledge/taskExperience/
+// awareness rules mostly reached only the planner brief/state snapshot, and
+// citeKnowledge's executable checks + awareness "instead" suggestion were
+// logged but never consumed locally. This wires them into queue ordering as
+// bounded continuous bias: position prior decays, KB checks / experience
+// success rate / awareness suggestion nudge order, nothing is added, removed
+// or gated, and a pinned commitment still goes first in refreshQueue.
+const KB_CHECK_TASK = { 'iron-shield-first': 'craftIronGear', 'tool-tier': 'craftChain', 'torch-place-not-hold': 'placeTorch', 'charcoal-bootstrap': 'craftTorches', 'cook-batch-fuel': 'cookFood', 'campfire-cook': 'cookFood', 'food-reserve-gap': 'collectFood', 'bread-chain': 'farmCycle', 'seed-reserve': 'farmCycle', 'bed-same-wool': 'getWoolBed', 'night-tradeoff': 'nightShelter', 'chest-anchor': 'chestStore', 'respawn-chest': 'chestStore', 'reserve-stock': 'chestStore', 'home-build': 'starterBase', 'regen-saturation': 'eat' }
+function dbDecisionBiasDecision (queue, checks = [], experienceByTask = {}, suggest = null, now = Date.now()) {
+  const bias = {}
+  for (const c of checks || []) { const t = KB_CHECK_TASK[c.id]; if (t) bias[t] = (bias[t] || 0) + Math.min(4, c.score || 0) * 0.6 }
+  for (const [t, e] of Object.entries(experienceByTask || {})) {
+    if (!e || !e.samples || e.successRate == null) continue
+    bias[t] = (bias[t] || 0) + (e.successRate - 0.5) * Math.min(10, e.samples) * 0.25
+  }
+  if (suggest && suggest.instead && now - (suggest.at || 0) < 120000) {
+    bias[suggest.instead] = (bias[suggest.instead] || 0) + 1.2
+    if (suggest.task) bias[suggest.task] = (bias[suggest.task] || 0) - 0.8
+  }
+  const scored = (queue || []).map((t, i) => ({ t, i, prior: Math.max(0, 10 - i * 3), bias: Math.round((bias[t.id] || 0) * 100) / 100 }))
+    .map(x => ({ ...x, total: Math.round((x.prior + x.bias) * 100) / 100 }))
+  const ordered = [...scored].sort((a, b) => b.total - a.total || a.i - b.i).map(x => x.t)
+  return { ordered, scored, reordered: ordered.some((t, i) => t.id !== queue[i].id) }
+}
+function applyDbDecisionBias (q) {
+  try {
+    if (!q || q.length < 2 || !bot.entity) return q
+    const checks = kbExecutableChecks(kbLiveCtx(q[0].id))
+    const exp = {}; for (const t of q) exp[t.id] = retrieveExperience(t.id)
+    const d = dbDecisionBiasDecision(q, checks, exp, globalThis.__awarenessSuggest || null)
+    globalThis.__dbDecision = { at: new Date().toISOString(), before: q.map(t => t.id), after: d.ordered.map(t => t.id), scored: d.scored.map(x => ({ id: x.t.id, prior: x.prior, bias: x.bias, total: x.total })), checks: checks.slice(0, 5).map(c => c.id + ':' + c.score) }
+    memory.dbDecisionUse = memory.dbDecisionUse || { total: 0, reorders: 0, lastAt: null }
+    memory.dbDecisionUse.total++; memory.dbDecisionUse.lastAt = globalThis.__dbDecision.at
+    if (d.reordered) { memory.dbDecisionUse.reorders++; log('[db decision] DB_DECISION_WIRING_V1 queue', globalThis.__dbDecision.before.join('>'), '->', globalThis.__dbDecision.after.join('>'), 'bias', d.scored.map(x => x.t.id + ':' + x.bias).join(' '), 'checks', globalThis.__dbDecision.checks.join(',')) }
+    return d.ordered
+  } catch { return q }
+}
+
 // AWARENESS_V1 (2026-12-15): spatial memory, whole-scene threat + time budget, task feasibility,
 // executable rules (rules.json/knowledge.json), situation-keyed experience, goal scoring, planner brief.
 // Pure modules in runtime/; awareness.json is runtime-only (git-ignored). Kill switch MUSE_AWARENESS=0,
@@ -797,7 +838,7 @@ function buildInfoMemory (now = Date.now()) {
   try {
     if (typeof bot !== 'undefined' && bot.entity) {
       const pos = bot.entity.position
-      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, exhaustion: bot.foodExhaustion ?? null, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null }
+      self = { pos: [Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)], hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? null, exhaustion: bot.foodExhaustion ?? null, oxygen: bot.oxygenLevel ?? 20, xpLevel: bot.experience ? bot.experience.level : null, xpProgress: bot.experience ? +(bot.experience.progress || 0).toFixed(2) : null, heldItem: bot.heldItem ? bot.heldItem.name : null, dimension: bot.game ? bot.game.dimension : null, goal: typeof currentGoal !== 'undefined' ? currentGoal : null, enclosed: typeof isEnclosedNow === 'function' ? isEnclosedNow() : null, inWater: typeof physicallyInWater === 'function' ? physicallyInWater() : null, onGround: !!(bot.entity && bot.entity.onGround), freeSlots: typeof freeSlots === 'function' ? freeSlots() : null, effects: (() => { try { return Object.keys(bot.entity.effects || {}).length ? Object.keys(bot.entity.effects) : [] } catch { return [] } })(), pendingFurnace: memory.pendingFurnace ? { x: memory.pendingFurnace.x, y: memory.pendingFurnace.y, z: memory.pendingFurnace.z } : null, discardZones: (memory.discardZones || []).filter(z => !z.until || z.until > Date.now()).length } // INFO_DECISION_V1 self completeness: enclosed/water/ground/freeSlots/effects/pendingFurnace/discardZones
       for (const i of inv()) inventory[i.name] = (inventory[i.name] || 0) + i.count
       const slot = idx => { const i = bot.inventory.slots[idx]; return i ? { name: i.name, count: i.count, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null } : null }
       equipment = { head: slot(5), torso: slot(6), legs: slot(7), feet: slot(8), mainHand: slot(bot.inventory.selectedItem ? 36 + bot.quickBarSlot : 36), offHand: slot(45), tools: inv().filter(i => /_(pickaxe|axe|sword|shovel|hoe)$/.test(i.name) || i.name === 'shield' || i.name === 'bow').map(i => ({ name: i.name, durability: (i.maxDurability && i.durabilityUsed != null) ? i.maxDurability - i.durabilityUsed : null, maxDurability: i.maxDurability || null })) }
@@ -1544,6 +1585,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
       else push('nightShelter', 'Night tradeoff chooses shelter: seal/return to base first, then work', ['stone_sword'])
       if (reserve.carryRaw > 0 && chooseFuel(1)[0]) push('cookFood', 'At night cook all raw food inside shelter', []) // RAW_EAT_V1 無燃料不排cookFood迴圈,餓時生食效用判斷直接吃
       if (needsStorage() || reserve.carryCooked > FOOD_TARGET.carry || (reserve.deficitCarry > 0 && reserve.chestCooked > 0)) push('chestStore', 'shelter chest balances cooked food and excess supplies', [])
+      if (reserve.satietyUrgency >= 6) push('eat', 'Eat restocked cooked food before night mining (satiety urgency ' + reserve.satietyUrgency + ')', []) // DANMAKU_ARCH:上岸後目標切挖礦卻未排進食,開箱補給後先吃再挖
       if (memory.farm && _rQ.enclosed && bot.entity.position.distanceTo(new Vec3(memory.farm.x, memory.farm.y, memory.farm.z)) <= 24) push('farmCycle', 'Sealed base night farming', ['stone_hoe']) // audit2225:臨時封洞≠基地,農場174格外夜間排farmCycle挖穿庇護外出致死亡#89;與nightWork baseDist<=24一致
       { const nmQ = nightMine(); if (nmQ.ok) push('staircaseMine', 'Underground mining inside shelter:' + nmQ.reason, ['stone_pickaxe','wooden_pickaxe']) }
       push('organizeInventory', 'Organize backpack inside shelter', [])
@@ -1616,7 +1658,7 @@ function planQueue () { // FOOD_CORE_V1 planQueue
   } catch { return taskQueue }
 }
 function refreshQueue (reason) {
-  taskQueue = planQueue()
+  taskQueue = applyDbDecisionBias(planQueue()) // DB_DECISION_WIRING_V1
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
@@ -3456,6 +3498,7 @@ function writeStateSnapshot () { try { syncInfoMemory() } catch {} // INFO_MEMOR
       advancements: readAdvancements(), taskFailures, failureBreaker: memory.failureBreaker || {}, failureLog: (memory.failureLog || []).slice(-8), milestones: { bed: memory.bed || null, farm: !!memory.farm, animalPen: !!memory.animalPen, treehouse: !!memory.treehouse, starterBase: memory.starterBase || null, nightsHp15: memory.nightsHp15 || 0 },
       skills: memory.skills || {}, blocks43: BLOCKS43, parallelActions: PARALLEL_ACTIONS, handUseBusy, worldQueryCount: Object.keys(WORLD_QUERIES).length, world: runWorldQueries(),
       knowledgeRetrieval: globalThis.__knowledgeRetrieval || null, knowledgeUse: memory.knowledgeUse || null, // KB_RETRIEVAL_V1
+      dbDecision: globalThis.__dbDecision || null, dbDecisionUse: memory.dbDecisionUse || null, // DB_DECISION_WIRING_V1
       humanTechniques: KNOWLEDGE.humanTechniques ? { categories: Object.keys(KNOWLEDGE.humanTechniques.categories || {}).length, rules: Object.values(KNOWLEDGE.humanTechniques.categories || {}).reduce((a, c) => a + (c.rules || []).length, 0) } : null, // NO_BLOCK_V1: full rules live in knowledge.json; serializing 340 rules every snapshot blocked the loop
       strategy: KNOWLEDGE.strategy ? { principle: KNOWLEDGE.strategy.principle, stages: (KNOWLEDGE.strategy.stages || []).map(s => ({ id: s.id, name: s.name, order: s.order, gate: s.gate, tasks: s.tasks, advancements: s.advancements || [] })), ironOrder: KNOWLEDGE.strategy.ironOrder, rules: KNOWLEDGE.strategy.rules, doNotUse: KNOWLEDGE.strategy.doNotUse, skillGaps: KNOWLEDGE.strategy.skillGaps } : null
     }
@@ -3695,6 +3738,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
         try {
           while (Date.now() < _deadline) {
             const _d = Math.hypot(_gx - bot.entity.position.x, _gz - bot.entity.position.z)
+            if (Date.now() - (globalThis.__inplaceJumpStopAt || 0) < 10000) { log('[manual walk] INPLACE_JUMP_V1 guard stopped in-place jumping, abort manual walk and re-plan'); break }
             if (_d <= _range + 0.5) break
             const _hWalk = nearestHostile(8); let _hWalkVisible = false; try { _hWalkVisible = _hWalk ? bot.canSeeEntity(_hWalk) : false } catch {}
             if (_hWalk && (_hWalkVisible || bot.entity.position.distanceTo(_hWalk.position) < 2.5)) { log('[manual walk] Visible hostile approaching, abort', _hWalk.name); break } // 審計1255:舊版hp<8一律中止,hp0.7柱頂無敵對也移動0格永遠下不來;落差檢查已防摔傷,低血白天仍須能走去找食物/樹
@@ -3707,11 +3751,12 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
             for (let gy = Math.floor(bot.entity.position.y) + 2; gy > bot.entity.position.y - 6; gy--) { const gb = bot.blockAt(new Vec3(_fx, gy, _fz)); if (gb && gb.boundingBox === 'block') { _ground = gy; break } if (gb && ['water', 'lava'].includes(gb.name)) { _ground = -999; break } }
             if (_ground === null || _ground < bot.entity.position.y - 1 - safeMaxDropDown(bot.health)) { log('[manual walk] Drop/water ahead, abort groundY=', _ground, 'hp=', bot.health.toFixed(1), 'safeDrop=', safeMaxDropDown(bot.health), 'LOWHP_FALL_V1'); break } // LOWHP_FALL_V1: fixed 3-block drop is lethal at hp<1
             bot.setControlState('forward', true)
-            bot.setControlState('jump', _ground > bot.entity.position.y - 0.5)
+            bot.setControlState('jump', _ground > bot.entity.position.y - 0.5 && _ground <= bot.entity.position.y + 0.5 && bot.blockAt(new Vec3(_fx, _ground + 2, _fz))?.boundingBox !== 'block') // INPLACE_JUMP_V1: only jump a true 1-block step with head clearance, never hop against a 2+ wall / low ceiling
             await sleep(300)
             const _dNow = Math.hypot(_gx - bot.entity.position.x, _gz - bot.entity.position.z)
             if (_dNow < _bestD - 0.5) { _bestD = _dNow; _bestAt = Date.now() } else if (Date.now() - _bestAt > 3500) { log('[manual walking] Target distance: no progress for 3.5s, aborting best=', _bestD.toFixed(1), posStr()); break }
-            if (bot.entity.position.distanceTo(_lastPos) < 0.1) { _stuckMs += 300; if (_stuckMs >= 2400) { log('[manual walking] stuck, aborting', posStr()); break } } else { _stuckMs = 0; _lastPos = bot.entity.position.clone() }
+            // INPLACE_JUMP_V1 horizontal only: vertical hop displacement used to reset the stuck timer
+            if (Math.hypot(bot.entity.position.x - _lastPos.x, bot.entity.position.z - _lastPos.z) < 0.1) { _stuckMs += 300; if (_stuckMs >= 2400) { log('[manual walking] stuck, aborting', posStr()); break } } else { _stuckMs = 0; _lastPos = bot.entity.position.clone() }
           }
         } finally { try { bot.clearControlStates() } catch {} }
         const _d2 = Math.hypot(_gx - bot.entity.position.x, _gz - bot.entity.position.z)
@@ -3829,7 +3874,7 @@ async function digPathBridgePillar (goal) {
       const target = new Vec3(feet.x, feet.y, feet.z)
       const bodyInCell = Math.abs(bot.entity.position.x - (target.x + 0.5)) < 0.8 && Math.abs(bot.entity.position.z - (target.z + 0.5)) < 0.8 && bot.entity.position.y < target.y + 1
       const ok = bodyInCell ? false : await placeAt(target, mat)
-      await sleep(300); bot.setControlState('jump', false); await sleep(200)
+      bot.setControlState('jump', false); await sleep(300); await sleep(200) // INPLACE_JUMP_V1 release jump before landing wait, no re-jump on pillar top
       if (ok && bot.entity.position.y > y0 + 0.5) progressed = true; else break
     }
     return progressed
@@ -3898,7 +3943,8 @@ async function digPathTunnel (goal) {
     await gotoOnce(new goals.GoalNear(front.x + 0.5, targetY, front.z + 0.5, 0), 6000, 'Dig path forward')
     if (bot.entity.position.distanceTo(before) < 0.4) {
       bot.setControlState('forward', true); bot.setControlState('jump', dyGoal > 0.5)
-      await sleep(700); bot.clearControlStates()
+      for (let _w = 0; _w < 7; _w++) { await sleep(100); if (bot.entity.position.distanceTo(before) > 0.5) break } // INPLACE_JUMP_V1 release on progress, do not hold jump against the tunnel wall
+      bot.clearControlStates()
     }
     steps++
     // 暗處照明:腳下光<=7且火把>4,每4步插一支
@@ -4051,6 +4097,41 @@ setInterval(()=>{
     if(typeof lastExploreAng!=='undefined') lastExploreAng=(lastExploreAng||0)+Math.PI/2 // 換區方向
   }
 },2000)
+// INPLACE_JUMP_V1 (2026-12-16 user: sometimes jumps in place): several loops
+// held jump for a fixed duration (stairUp 1.4s, manual escape 2.2s, pillar
+// landing sleep) and pathfinder/manual-walk retry jumping against a wall,
+// so the bot visibly bunny-hops with zero displacement. Fixed-duration
+// holds below now release on progress / abort when stuck, and this guard
+// is the backstop: >=4 jump starts in ~8s with no net horizontal or
+// vertical displacement on dry land -> clear jump/forward/sprint, cancel
+// the pathfinder goal so the caller re-plans (dig/detour) instead of
+// hopping. Water bobbing, eating float, combat and vehicle are exempt;
+// successful pillaring/stair-climbing gains height, so it never triggers.
+function inplaceJumpDecision (s = {}) {
+  if (!s || s.inWater || s.vehicle || s.exempt) return { stop: false, reason: 'exempt' }
+  const jumps = s.jumps || 0; const spanMs = s.spanMs || 0
+  const netHoriz = s.netHoriz ?? 999; const netY = s.netY ?? 0
+  if (jumps >= 4 && spanMs >= 2000 && netHoriz < 0.7 && Math.abs(netY) < 0.7) return { stop: true, reason: 'repeated-jump-no-displacement' }
+  return { stop: false, reason: 'progress-or-few-jumps' }
+}
+const _jumpStarts = []; let _jumpPrevGround = true; let _jumpGuardCooldown = 0
+setInterval(() => {
+  if (!started || !bot.entity || bot.health <= 0) { _jumpStarts.length = 0; return }
+  const p = bot.entity.position; const ground = !!bot.entity.onGround
+  const vy = bot.entity.velocity ? bot.entity.velocity.y : 0
+  if (_jumpPrevGround && !ground && vy > 0.12) _jumpStarts.push({ t: Date.now(), x: p.x, y: p.y, z: p.z, skill: currentSkill || '' })
+  _jumpPrevGround = ground
+  while (_jumpStarts.length && Date.now() - _jumpStarts[0].t > 8000) _jumpStarts.shift()
+  if (_jumpStarts.length < 4 || Date.now() < _jumpGuardCooldown) return
+  const a = _jumpStarts[0]
+  const exempt = physicallyInWater() || !!bot.vehicle || globalThis.__eatingInWater || globalThis.__inWaterReflex || globalThis.__inCombatReflex || currentSkill === 'escapeWater'
+  const dec = inplaceJumpDecision({ jumps: _jumpStarts.length, spanMs: Date.now() - a.t, netHoriz: Math.hypot(p.x - a.x, p.z - a.z), netY: p.y - a.y, inWater: physicallyInWater(), vehicle: !!bot.vehicle, exempt })
+  if (!dec.stop) return
+  _jumpGuardCooldown = Date.now() + 15000; _jumpStarts.length = 0
+  globalThis.__inplaceJumpStopAt = Date.now()
+  log('[inplace jump guard] INPLACE_JUMP_V1 repeated jumps with no displacement, clearing jump and cancelling path goal skill=', currentSkill || 'none', posStr())
+  if (inSingleSlot()) { for (const c of ['jump', 'forward', 'sprint']) { try { bot.setControlState(c, false) } catch {} } try { bot.pathfinder.setGoal(null) } catch {} }
+}, 200)
 // OFFHAND_V1 副手善用(2026-12-14使用者):戰鬥/夜間盾牌優先,挖礦探索無盾火把,
 // 低血食物、圖騰、方塊依情境切換;切副手不動主手工具,放置/進食可直接用副手。
 const OFFHAND_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'dirt', 'netherrack', 'stone', 'deepslate']
@@ -4607,9 +4688,75 @@ function recordPlaceMemory (kind, what, pos) {
     const key = `${what}@${x},${y},${z}`
     const ex = list.find(e => e.key === key)
     const dim = (typeof bot !== 'undefined' && bot.game && bot.game.dimension) || 'overworld'; if (Array.isArray(memory.places.tombstones)) memory.places.tombstones = memory.places.tombstones.filter(t => !(t.name === what && t.x === x && t.y === y && t.z === z)); if (ex) { ex.at = Date.now(); ex.seenAt = ex.at; ex.x = x; ex.y = y; ex.z = z; ex.name = what; ex.what = what; ex.pos = [x, y, z]; ex.source = 'observed'; ex.dimension = dim } else list.push({ key, what, name: what, x, y, z, pos: [x, y, z], at: Date.now(), seenAt: Date.now(), source: 'observed', dimension: dim }) // INFO_CACHE_ARCH_V1
-    if (list.length > 200) list.splice(0, list.length - 200)
+    if (list.length > 200) { // INFO_DECISION_V1: evict lowest value x freshness, not FIFO (live lists saturated at 200 with sand/kelp/bat spam evicting ores/logs)
+      const _now = Date.now(); const _keep = e => infoFactValue(e.name || e.what) * (0.25 + 0.75 * Math.max(0, 1 - (_now - (e.seenAt || e.at || _now)) / 604800000))
+      list.sort((a, b) => _keep(b) - _keep(a)); list.length = 200 }
     saveMemory(); try { touchInfoMemory('place:' + kind + ':' + what) } catch {} // INFO_EVENT_V1 資源/動物/危險發現即更新
   } catch {}
+}
+
+// INFO_DECISION_V1 (2026-12-16 user: is the info cache complete, does it
+// actually affect decisions?) Audit finding: categories resources/
+// workstations/crops/water/animals/dangers/structures were write-only for
+// local decisions (only planner-brief counts), and every list was capped
+// FIFO at 200 so low-value spam (sand/kelp/bat/skeleton sightings) evicted
+// ores/logs/beds. Fix: value-aware retention + a scored cached-place lookup
+// that local skills consult before blind explore, verifying on arrival and
+// forgetting/tombstoning facts that no longer match the world.
+function infoFactValue (name) {
+  const n = String(name || '')
+  if (/diamond|netherite|ancient_debris|emerald/.test(n)) return 100
+  if (/_ore$|obsidian|spawner|end_portal|nether_portal|enchanting_table|anvil|brewing_stand/.test(n)) return 80
+  if (/_log$|_bed$|crafting_table|furnace|smoker|blast_furnace|chest|barrel|shulker/.test(n)) return 60
+  if (/cow|pig|sheep|chicken|rabbit|villager|wheat|carrots|potatoes|beetroots|melon|pumpkin|sweet_berry|hay_block/.test(n)) return 50
+  if (/lava|creeper|skeleton|zombie|spider|enderman|witch|pillager/.test(n)) return 40
+  if (/sand|gravel|kelp|bat|torch|_door$|dirt|stone$|cobblestone|seagrass|fern|grass$/.test(n)) return 5
+  return 25
+}
+const INFO_KIND_TTL = { resources: 604800000, gathered: 604800000, workstations: 2592000000, beds: 2592000000, containers: 2592000000, structures: 7776000000, crops: 259200000, water: 2592000000, animals: 3600000, herds: 3600000, villages: 2592000000, dangers: 86400000, unreachable: 900000 }
+function cachedPlaceDecision (entries, names, pos, opts = {}) {
+  const now = opts.now || Date.now(); const ttl = opts.ttlMs || 604800000; const maxDist = opts.maxDist || 128
+  const want = names && names.length ? new Set(names) : null
+  const unreach = new Set((opts.unreachable || []).filter(e => now - (e.seenAt || e.at || 0) < 900000).map(e => Math.floor(e.x ?? e.pos?.[0]) + ',' + Math.floor(e.y ?? e.pos?.[1] ?? 0) + ',' + Math.floor(e.z ?? e.pos?.[2])))
+  const ranked = []
+  for (const e of (entries || [])) {
+    if (!e) continue
+    const name = e.name || e.what; if (want && !want.has(name)) continue
+    const x = e.x ?? (Array.isArray(e.pos) ? e.pos[0] : null); const y = e.y ?? (Array.isArray(e.pos) ? e.pos[1] : 0); const z = e.z ?? (Array.isArray(e.pos) ? e.pos[2] : null)
+    if (!Number.isFinite(+x) || !Number.isFinite(+z)) continue
+    if (unreach.has(Math.floor(x) + ',' + Math.floor(y) + ',' + Math.floor(z))) continue
+    const seenAt = e.seenAt || e.at || null; const age = seenAt ? now - seenAt : ttl
+    if (age > ttl * 2) continue // expired: hypothesis too old to travel for
+    const confidence = Math.max(0.05, Math.min(1, 1 - age / (ttl * 2)))
+    const dist = Math.hypot(x - pos.x, y - pos.y, z - pos.z); if (dist > maxDist || dist < (opts.minDist || 0)) continue
+    const dy = y - pos.y
+    const score = infoFactValue(name) * confidence + (opts.need || 0) - dist * 0.35 - Math.abs(dy) * 1.2 - (dy > 12 ? 30 : 0)
+    ranked.push({ name, x: Math.floor(x), y: Math.floor(y), z: Math.floor(z), dist: Math.round(dist), dy: Math.round(dy), confidence: +confidence.toFixed(2), score: +score.toFixed(1), seenAt })
+  }
+  ranked.sort((a, b) => b.score - a.score)
+  return { best: ranked[0] || null, ranked: ranked.slice(0, 5), reason: ranked[0] ? 'cached ' + ranked[0].name + ' d' + ranked[0].dist + ' conf' + ranked[0].confidence + ' score' + ranked[0].score : 'no usable cached place' }
+}
+function cachedPlaces (kind, names, opts = {}) {
+  try {
+    const pl = memory.places || {}
+    const entries = [...(pl[kind] || []), ...(kind === 'resources' ? (pl.gathered || []) : []), ...(kind === 'animals' ? (pl.herds || []) : [])]
+    return cachedPlaceDecision(entries, names, bot.entity.position, { ttlMs: INFO_KIND_TTL[kind] || 604800000, unreachable: pl.unreachable || [], ...opts })
+  } catch { return { best: null, ranked: [], reason: 'cache lookup failed' } }
+}
+async function gotoCachedPlace (kind, names, opts = {}) {
+  const dec = cachedPlaces(kind, names, opts)
+  if (!dec.best) { log('[info decision] INFO_DECISION_V1', kind, dec.reason, '- falling back to live scan/explore'); return null }
+  const b = dec.best; const target = new Vec3(b.x, b.y, b.z)
+  log('[info decision] INFO_DECISION_V1 using cached', kind, dec.reason, 'at', b.x, b.y, b.z, opts.label || '')
+  const ok = await gotoNear(target, opts.near || 3, Math.min(60000, 15000 + b.dist * 400))
+  const here = bot.entity.position.distanceTo(target)
+  if (!ok && here > 16) { recordPlaceMemory('unreachable', b.name, target); log('[info decision] cached', b.name, 'unreachable, marked 15min, dist left', Math.round(here)); return null }
+  // verify on arrival: a cached block fact that no longer matches is forgotten
+  if (opts.verifyBlock !== false && here <= 24) {
+    const blk = bot.blockAt(target)
+    if (blk && blk.name !== b.name && !(names || []).includes(blk.name)) { forgetPlaceMemory(b.name, target); log('[info decision] cached', b.name, 'gone (now', blk.name + '), forgotten+tombstoned'); return null }
+  }
+  return target
 }
 
 // INFO_EVENT_MUTATION_V1: event-driven add/remove/update of basic cached facts.
@@ -5204,7 +5351,7 @@ async function ensureTable () {
     if (b && b.name === 'crafting_table') log('[crafting table] nearby crafting table unreachable distance', bot.entity.position.distanceTo(near[0]).toFixed(1), 'Place beside me instead')
   }
   if (!has('crafting_table')) {
-    if (Math.max(...PLANKS.map(n => count(n))) < 4) { log('[crafting table] fewer than 4 planks of same type, cannot craft crafting table', PLANKS.filter(n => count(n)).map(n => n + 'x' + count(n)).join(' ')); return null } // audit-1025
+    if (Math.max(...PLANKS.map(n => count(n))) < 4) { const _ct = await gotoCachedPlace('workstations', ['crafting_table'], { maxDist: 96, label: 'ensureTable cannot craft' }); if (_ct) { const _cb = bot.blockAt(_ct); if (_cb && _cb.name === 'crafting_table' && bot.entity.position.distanceTo(_ct) <= 5) return _cb } log('[crafting table] fewer than 4 planks of same type, cannot craft crafting table', PLANKS.filter(n => count(n)).map(n => n + 'x' + count(n)).join(' ')); return null } // audit-1025 INFO_DECISION_V1 cached table before giving up
     if (countAny(PLANKS) < 4) return null
     if (!await craft('crafting_table')) return null
   }
@@ -6139,7 +6286,7 @@ async function gatherLogs (target = 10) {
     // 又選黑名單水岸邊的樹走回水裡,低氧反射連環觸發。砍樹目標避開黑名單水岸16格。
     const _sb2 = memory.shoreBlacklist
     const pts = findBlocks(LOGS, 48, 128).filter(p => p.y <= bot.entity.position.y + 5 && p.y >= bot.entity.position.y - 4 && !failedPts.has(p.toString()) && !(_sb2 && _sb2.until > Date.now() && Math.hypot(p.x-_sb2.x, p.z-_sb2.z) < 16 && p.distanceTo(bot.entity.position) > 8)) // 審計0155:count32 全是樹冠高處 log 被 y 過濾掉,畫面有白樺幹卻報找不到樹去探索;放寬取樣與高差
-    if (!pts.length) { log('[tree not found] Move directionally to new area to find trees'); await explore(32, null, 'relocate', true); fails++; continue }
+    if (!pts.length) { const _cachedTree = await gotoCachedPlace('resources', LOGS, { maxDist: 160, label: 'gatherWood no live tree' }); if (_cachedTree) continue; log('[tree not found] Move directionally to new area to find trees'); await explore(32, null, 'relocate', true); fails++; continue } // INFO_DECISION_V1 cached logs before blind explore
     // 優先低處的樹幹; audit2055:dy+4樹冠oak_log(17,76,849)被樹葉擋Block not in view,
     // 近距高處原木壓過可達樹幹致整天卡同一棵;dy>2先降一級,只剩高處才挖高處
     const _logScore = p => (p.y - bot.entity.position.y > 2 ? 100 : 0) + p.distanceTo(bot.entity.position) + Math.max(0, p.y - bot.entity.position.y) * 3
@@ -6201,7 +6348,8 @@ function eatDecisionFor (name, ctx) {
   const poisonCost = v[2] * (5.5 + Math.max(0, 12 - hp) * 0.3) * (food > 6 ? 1 : 0.4) // 快餓死時中毒成本相對低,先活下來
   const cookCost = RAW_COOKED_GAIN[name] ? (RAW_COOKED_GAIN[name] - v[0]) * (ctx.cookOpp || 0) * Math.max(0.15, 1 - need * 0.7) : 0
   const score = gain * (0.6 + need) + satGain * 0.25 * (0.5 + need * 0.5) - poisonCost - cookCost // VITALS_INFO_V1 capped satGain, not nominal
-  return { name, score: Math.round(score * 100) / 100, need: Math.round(need * 100) / 100, gain, satGain: Math.round(satGain * 100) / 100, saturation: sat, poisonCost: Math.round(poisonCost * 100) / 100, cookCost: Math.round(cookCost * 100) / 100, cookOpp: ctx.cookOpp || 0 }
+  const _fp = (typeof KNOWLEDGE !== 'undefined' && KNOWLEDGE.foodPriority) || []; const _fpi = _fp.indexOf(name); const kbFoodBias = _fpi >= 0 ? (_fp.length - _fpi) * 0.01 : 0 // DB_DECISION_WIRING_V1 knowledge.json foodPriority was unread; small tie-breaker only
+  return { name, score: Math.round((score + kbFoodBias) * 100) / 100, kbFoodBias, need: Math.round(need * 100) / 100, gain, satGain: Math.round(satGain * 100) / 100, saturation: sat, poisonCost: Math.round(poisonCost * 100) / 100, cookCost: Math.round(cookCost * 100) / 100, cookOpp: ctx.cookOpp || 0 }
 }
 function cookOpportunity () { // 有爐有燃料=留生食煮划算;無燃料/無爐=機會成本低
   try {
@@ -6587,7 +6735,7 @@ async function pillarStep () {
       break
     }
   }
-  bot.setControlState('jump', false)
+  bot.setControlState('jump', false) // INPLACE_JUMP_V1 release before landing sleep, else it re-jumps in place on the new pillar block
   await sleep(500)
   const ok = placed && bot.blockAt(feet)?.boundingBox === 'block' && bot.entity.position.y > startY + 0.5
   if (ok) memory.metrics.pillarSuccess = (memory.metrics.pillarSuccess || 0) + 1
@@ -6790,7 +6938,13 @@ async function stairUp (steps = 10, abortAtDusk = false) {
         const beforeY = bot.entity.position.y
         await lookAtSmooth(p.offset(dx + 0.5, 1.5, dz + 0.5))
         bot.setControlState('forward', true); bot.setControlState('jump', true); bot.setControlState('sprint', true)
-        await sleep(1400)
+        // INPLACE_JUMP_V1: fixed 1.4s hold kept jumping on the landing step /
+        // against the next wall after a successful hop; release jump as soon
+        // as the step is gained, abort the hold early when stuck head-clipping.
+        { const _t0 = Date.now(); const _p0 = bot.entity.position.clone()
+          while (Date.now() - _t0 < 1400) { await sleep(100)
+            if (bot.entity.position.y > beforeY + 0.5) { bot.setControlState('jump', false); if (bot.entity.onGround) break }
+            else if (Date.now() - _t0 > 750 && Math.hypot(bot.entity.position.x - _p0.x, bot.entity.position.z - _p0.z) < 0.15 && bot.entity.onGround) break } }
         bot.setControlState('forward', false); bot.setControlState('jump', false); bot.setControlState('sprint', false)
         let ok = bot.entity.position.y > beforeY + 0.5
         log('[staircase escape]', dx, dz, 'ok=', ok, posStr())
@@ -6804,7 +6958,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
             await digPos(p.offset(dx, 0, dz), ['iron_pickaxe', 'stone_pickaxe', 'stone_axe'], { enclosedEscape: true })
             await lookAtSmooth(p.offset(dx + 0.5, 0.5, dz + 0.5))
             bot.setControlState('forward', true); bot.setControlState('sprint', true)
-            await sleep(1400)
+            for (let _w = 0; _w < 14; _w++) { await sleep(100); if (Math.hypot(bot.entity.position.x - beforePos.x, bot.entity.position.z - beforePos.z) > 0.7) break } // INPLACE_JUMP_V1 stop at arrival
             bot.setControlState('forward', false); bot.setControlState('sprint', false)
             const moved = Math.hypot(bot.entity.position.x - beforePos.x, bot.entity.position.z - beforePos.z)
             ok = moved > 0.7
@@ -7022,9 +7176,15 @@ async function unstuckMove () {
       if (b && b.boundingBox === 'block' && b.name !== 'bedrock') await digBlock(b, ['stone_pickaxe', 'stone_axe'])
     }
     bot.setControlState('forward', true)
-    bot.setControlState('jump', true)
+    // INPLACE_JUMP_V1: blind 2.2s forward+jump+sprint held against a wall is
+    // literal in-place jumping; jump only with head clearance, poll progress,
+    // abort this direction when stuck instead of hopping for the full hold.
+    bot.setControlState('jump', bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))?.boundingBox !== 'block')
     bot.setControlState('sprint', true)
-    await sleep(2200)
+    { const _t0 = Date.now(); const _p0 = bot.entity.position.clone()
+      while (Date.now() - _t0 < 2200) { await sleep(150)
+        if (bot.entity.position.distanceTo(start) > 3) break
+        if (Date.now() - _t0 > 750 && Math.hypot(bot.entity.position.x - _p0.x, bot.entity.position.z - _p0.z) < 0.15 && bot.entity.onGround) { log('[manual escape] INPLACE_JUMP_V1 stuck against wall, stop jumping this direction', posStr()); break } } }
     bot.setControlState('forward', false)
     bot.setControlState('jump', false)
     bot.setControlState('sprint', false)
@@ -7990,7 +8150,7 @@ async function combatLoop (h) {
   if (!['fight','approachFight'].includes(dec.action) || dec.target !== h.name) { log('[combat survival] Refusing to engage', h.name, 'Judgment=', dec.action, dec.reason); return false }
   await equipBestArmor()
   await equipBest(['diamond_sword','iron_sword','stone_sword','iron_axe','stone_axe','wooden_sword','wooden_axe','iron_pickaxe','stone_pickaxe','wooden_pickaxe']); // COMBAT_TRY_V2 木劍/鎬也是武器 if (has('shield') && bot.inventory.slots[45]?.name !== 'shield') { try { await bot.equip(item('shield'), 'off-hand') } catch {} }
-  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; const _hpStart = bot.health // audit2125止損
+  const start = Date.now(); let hits = 0; let strafeDir = 1; let lastStrafe = 0; let lastHit = 0; let _stuckAt = 0; let _stuckPos = null; let _lastBoxedJumpAt = 0; const _hpStart = bot.health // INPLACE_JUMP_V1 boxed/wall-stuck jump cooldown // audit2125止損
   log('[skill-combat] Strafing cooldown, engage', h.name, 'hp=', bot.health.toFixed(1))
   while (Date.now() - start < 20000 && h.isValid && bot.health > 4) {
     if (_hpStart - bot.health >= 8 && hits <= 1) { log('[combat stop-loss] hp', _hpStart.toFixed(1), '->', bot.health.toFixed(1), 'Hits only', hits, 'below, win-rate model does not match reality, retreat and seal hole'); break } // audit2125 // COMBAT_WINCHANCE:判定勝算已決定迎戰,迴圈只守hp<=4底線(舊版hp>=14與判定hp>=10不一致,10-13血揮0下)
@@ -8005,11 +8165,11 @@ async function combatLoop (h) {
     const _mv = combatMoveDecision({ dHoriz: d, dy: dyMob, strafeDir, clear: _clear })
     if (_mv.flipStrafe) strafeDir = -strafeDir
     for (const c of ['forward', 'back', 'left', 'right']) bot.setControlState(c, !!_mv[c])
-    if (_mv.jump && bot.entity.onGround) { bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 180) }
+    if (_mv.jump && bot.entity.onGround && (_mv.reason !== 'boxed-jump' || (Date.now() - _lastBoxedJumpAt > 2500 && bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))?.boundingBox !== 'block'))) { if (_mv.reason === 'boxed-jump') _lastBoxedJumpAt = Date.now(); bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 180) } // INPLACE_JUMP_V1 boxed-in used to hop every loop iteration in place
     // 卡牆偵測:想移動但700ms位移<0.25=被方塊卡住,換橫移邊+跳+log,不站樁被打
     if (!_stuckAt || Date.now() - _stuckAt > 700) {
       if (_stuckPos && (_mv.forward || _mv.back || _mv.left || _mv.right) && bot.entity.position.distanceTo(_stuckPos) < 0.25 && bot.entity.onGround) {
-        strafeDir = -strafeDir; bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 200)
+        strafeDir = -strafeDir; if (Date.now() - _lastBoxedJumpAt > 1500) { _lastBoxedJumpAt = Date.now(); bot.setControlState('jump', true); setTimeout(() => { try { bot.setControlState('jump', false) } catch {} }, 200) } // INPLACE_JUMP_V1 wall-stuck jump at most every 1.5s
         log('[combat wall-stuck] insufficient displacement, jumping from other side clear=', JSON.stringify(_clear), 'mv=', _mv.reason, posStr())
       }
       _stuckAt = Date.now(); _stuckPos = bot.entity.position.clone()
@@ -9137,12 +9297,13 @@ async function digInNow (reason = '') {
         await Promise.race([bot.lookAt(new Vec3(c.x + 0.5, c.y + 0.5, c.z + 0.5)), sleep(800)]) // audit1723: lookAt force=true 同步卡死event loop 100%CPU逾5分,改非force+逾時
         // audit0125:固定時長盲衝+sprint會衝過軟土柱落入柱後水體(01:24-25連續6次水中自救);
         // 不疾跑,每100ms檢查到達/入水即停,逾時上限不變
-        bot.setControlState('forward', true); bot.setControlState('jump', true)
-        { const _t0 = Date.now(); const _budget = Math.min(2200, 700 + c.d * 500)
+        bot.setControlState('forward', true); bot.setControlState('jump', c.y > bot.entity.position.y + 0.5) // INPLACE_JUMP_V1 only jump when the column is actually a step up, not bunny-hop on flat ground
+        { const _t0 = Date.now(); const _budget = Math.min(2200, 700 + c.d * 500); const _p0 = bot.entity.position.clone()
           while (Date.now() - _t0 < _budget) {
             const _p = bot.entity.position
             if (Math.hypot(_p.x - (c.x + 0.5), _p.z - (c.z + 0.5)) < 0.6) break
             if (isInWaterNow()) { log('[dig-in seal] stop if entering water while moving pillar, do not blindly charge', posStr()); break }
+            if (Date.now() - _t0 > 650 && Math.hypot(_p.x - _p0.x, _p.z - _p0.z) < 0.15 && bot.entity.onGround) { log('[dig-in seal] INPLACE_JUMP_V1 stuck moving to soft column, stop jumping', posStr()); break }
             await sleep(100)
           } }
       } catch {} finally { for (const ctl of ['forward','jump','sprint']) { try { bot.setControlState(ctl, false) } catch {} } }

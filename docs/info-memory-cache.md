@@ -89,3 +89,22 @@ stays in `memory.taskExperience`/`completedTasks`):
   (food, inventory, gear, mining, resources, scan, travel, safety); world
   domains (storage, shelter, base, farm, exploration, village, portal)
   survive and keep ageing toward their TTL.
+
+## Decision use and completeness (INFO_DECISION_V1)
+
+Audit (2026-12-16): self/inventory/equipment/progress/world/anchors/
+chests+contents/stock/food(vitals)/nearby/tasks/recentEffects were complete
+and decision-referenced (live vitals, chest retrieve/store, reserve stock,
+planner brief). Gaps found live: resources/crops/water/animals/dangers all
+saturated the 200 cap, FIFO eviction let sand/kelp/bat/skeleton spam evict
+ores/logs; and those categories were write-only for local skills (only
+planner-brief counts), so gatherWood blind-explored instead of walking to a
+remembered tree. Fixes: value x freshness retention (`infoFactValue`),
+scored `cachedPlaceDecision` (value x confidence - distance - |dy|, expired
+excluded, unreachable marks honoured), `gotoCachedPlace` verify-on-arrival
+with forget/tombstone on mismatch, wired into gatherLogs (cached logs
+before blind explore) and ensureTable (cached table when it cannot craft).
+Self also carries enclosed/inWater/onGround/freeSlots/effects/
+pendingFurnace/discardZones. Known limits: chest contents only as fresh as
+last open (12/17 known live), exhaustion may be null (not exposed by the
+client), far facts stay hypotheses until verified on arrival.
