@@ -54,10 +54,11 @@ const sleep = async ms => {
   const end = Date.now() + ms
   while (true) {
     if (globalThis.__deathAt && currentSkill && globalThis.__deathAt > currentSkillAt && Date.now() - globalThis.__deathAt < 120000) { globalThis.__policyCancel = true; throw new Error('DEATH_INTERRUPT') } // 審計0225死亡#15:死亡後舊mineCoal繼續跑67s空背包探索挖煤,舊任務必須中止
-    if ((currentSkill || globalThis.__execOwner) && globalThis.__suffocationReflex && globalThis.__execOwner !== 'suffocationRescue' && currentSkill !== 'suffocationRescue') { globalThis.__policyCancel = true; throw new Error('SUFFOCATION_INTERRUPT') } // DEATH171:頭在實心方塊內窒息掉血14s,無反射搶佔gatherWood
-    if ((currentSkill || globalThis.__execOwner) && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && globalThis.__execOwner !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃; DEATH110:escapeEnclosed經runSurvival執行currentSkill為空,舊守衛不中斷其sleep,水下續挖耗氧溺死
-    if ((currentSkill || globalThis.__execOwner) && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__execOwner !== 'escapeWater' && globalThis.__execOwner !== 'fleeOrFight' && globalThis.__execOwner !== 'suffocationRescue' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
-    try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__migrationBusy && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn'].includes(currentSkill)) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
+    let _inSuffRescue = false; try { _inSuffRescue = typeof inSuffocationRescueContext === 'function' && inSuffocationRescueContext() } catch {} // DEATH201:救援自身sleep豁免(ALS context),原任務仍被中斷
+    if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && globalThis.__suffocationReflex && globalThis.__execOwner !== 'suffocationRescue' && currentSkill !== 'suffocationRescue') { globalThis.__policyCancel = true; throw new Error('SUFFOCATION_INTERRUPT') } // DEATH171:頭在實心方塊內窒息掉血14s,無反射搶佔gatherWood
+    if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && globalThis.__execOwner !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃; DEATH110:escapeEnclosed經runSurvival執行currentSkill為空,舊守衛不中斷其sleep,水下續挖耗氧溺死
+    if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__execOwner !== 'escapeWater' && globalThis.__execOwner !== 'fleeOrFight' && globalThis.__execOwner !== 'suffocationRescue' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
+    try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__migrationBusy && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn','escapeEnclosed'].includes(currentSkill) /* AUDIT0425 escapeEnclosed safety-reflex exempt like unstuck; MINDCRAFT_REFLEX_INTERRUPT killed its stair digs while sealed */) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
     try { if (currentSkill && Date.now() - (globalThis.__restockDeferCheckAt || 0) > 2000) { globalThis.__restockDeferCheckAt = Date.now(); globalThis.__restockDeferHit = typeof restockDeferNow === 'function' && restockDeferNow(currentSkill) } if (currentSkill && globalThis.__restockDeferHit) { globalThis.__restockDeferHit = false; globalThis.__policyCancel = true; throw new Error('FOOD_RESTOCK_INTERRUPT') } } catch (e) { if (e.message === 'FOOD_RESTOCK_INTERRUPT') throw e } // FOOD_RESTOCK_DEFER_V2:已在跑的craftChain/挖礦跨入飢餓且箱中有熟食時中斷,回主迴圈先取食進食
     if (globalThis.__circleInterrupt && !globalThis.__strategyRetrieveBusy) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
@@ -3688,7 +3689,11 @@ async function runSurvival (name, fn) {
   if (_skillContext.getStore()?.survival) return fn() // ARBITER_V1 ALS: only true nesting inlines; parallel chain must wait for slot
   if (_skillContext.getStore() && !_execOwner) return fn() // inside a queued skill: already single execution
   const t0 = Date.now()
-  while ((_skillRunning || reflexBusy) && Date.now() - t0 < 30000 && bot.health > 0) await sleep(200)
+  // DEATH201: suffocationRescue slot-wait must not use sleep() (it throws
+  // SUFFOCATION_INTERRUPT for the preempted task) and must not wait 30s
+  // while suffocating; bridge step actuates meanwhile, detector relaunches.
+  const _waitCap = name === 'suffocationRescue' ? 4000 : 30000
+  while ((_skillRunning || reflexBusy) && Date.now() - t0 < _waitCap && bot.health > 0) await (name === 'suffocationRescue' ? new Promise(r => setTimeout(r, 200)) : sleep(200))
   if (_skillRunning || reflexBusy) { log('[arbitration] Execution slot wait timed out, skip', name, 'running=', _skillRunning ? _skillRunning.name : 'reflex'); return false }
   _execOwner = name; globalThis.__execOwner = name
   try { return await _skillContext.run({ survival: name }, fn) } finally { _execOwner = null; globalThis.__execOwner = null; setImmediate(_pumpSkills) }
@@ -3723,7 +3728,7 @@ const _resealFails = new Map() // cell -> { n, until }
 setInterval(() => {
   try {
     if (!started || !bot.entity || bot.health <= 0) return
-    if (typeof suffocatingNow === 'function' && suffocatingNow() && globalThis.__execOwner !== 'suffocationRescue') { if (!globalThis.__suffocationReflex) log('[suffocation reflex] DEATH171 eye inside solid block, preempting', currentSkill || globalThis.__execOwner || 'task', posStr(), 'hp=', bot.health.toFixed(1)); globalThis.__suffocationReflex = true; globalThis.__policyCancel = true } // DEATH171 detector: flag only, rescue actuates inside the execution slot
+    if (typeof suffocatingNow === 'function' && suffocatingNow() && globalThis.__execOwner !== 'suffocationRescue') launchSuffocationRescue('fsm-detector') // DEATH201:detector即刻actuate(停dig/goto+啟動救援),不再只設旗標等主迴圈
     const r = survivalTick(); if (!r) return
     const { inp, st, violations } = r
     if (st.reason !== 'same' && !st.held) _throttledLog('fsm:' + st.reason, '[survival state machine]', st.reason, 'hp=', bot.health.toFixed(1), 'enemy distance=', inp.hostileDist === 99 ? '-' : inp.hostileDist.toFixed(1), 'Sealed faces=', inp.enclosure.sides, 'Roof=', inp.enclosure.roof, posStr())
@@ -3776,7 +3781,7 @@ function survivalState () {
   } catch { return 'unknown' }
 }
 function _pumpSkills () {
-  if (_skillRunning || _execOwner || !_skillQueue.length) return
+  if (_skillRunning || _execOwner || globalThis.__suffocationRescueBusy || !_skillQueue.length) return // DEATH201:救援進行中不派下一技能平行搶控制
   const entry = _skillQueue.shift(); _skillRunning = entry
   if (entry.name === 'fleeOrFight') { globalThis.__combatReflex = true; globalThis.__inCombatReflex = true }
   if (entry.name === 'escapeWater') { globalThis.__waterReflex = true; globalThis.__inWaterReflex = true }
@@ -4777,6 +4782,147 @@ function sealedExitThreatNow (radius = 16, envelopeDist = 12) {
   const inputs = hs.map(h => ({ name: h.name, d: h.d, e: h.e, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0, recentDamageMs, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(h.e) : null }))
   return sealedExitWaitDecision({ hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', enclosed: isEnclosedNow(), envelopeDist, exitWaterEvidence: exitWaterEvidenceNow(), hostiles: inputs })
 }
+// AUDIT0425_SEALED_EXIT_ALT_DIG_V1 (2026-12-22 audit-0425): sealed at
+// (11.4,61,822.5) hp14/food10, creeper@2.9 dy0 outside the seal wall,
+// closing=0, zero damage for 30+ min across a full day into night, zero
+// wood/food income. sealedExitHostileDecision priced the creeper
+// risk=2.09-2.61 (blast dmg20, hitsToDie=1, pack countFactor) against a
+// fixed exitBenefit=0.060 forever: stillSecs / no-approach / no-damage
+// evidence and the cost of waiting itself never entered the price, and
+// AUDIT1025 unreachable evidence only shrank the envelope to min 3
+// blocks (creeper@2.9 stayed inside). escapeIfEnclosed had a daytime
+// wait>180s dig-away cap, but its wait clock was keyed to the exact
+// floored cell (moving one cell reset it) and the live dispatch was
+// mostly unstuck, whose guard had no wait accumulation at all:
+// sleep(3000) return false, re-dispatched for hours. Correct behaviour
+// is not opening the wall toward the creeper (blast hitsToDie=1); it is
+// pricing waiting continuously -- waited time, hunger scarcity,
+// daylight -- against digging an alternative exit whose direction is
+// priced by exit-point distance to each holding hostile (blast /
+// ranged / teleport / melee reach are mechanism facts, class A),
+// dig time (hardness/tool mechanism via bot.digTime), corridor
+// wetness/drop, and no-approach/no-damage observation evidence.
+// Measured closing, fresh damage, contact range, and spawn darkness
+// all raise the alt-dig price / lower the wait price continuously, so
+// they keep the seal; a stationary creeper holding the only priced
+// exit through daylight eventually loses to digging away from it.
+// Safety-reflex argmax information, not a strategy quota: no fixed
+// wait threshold decides, the two continuous prices cross.
+function sealedExitAltDigDecision (i = {}) { // pure, unit-tested
+  const holding = i.holding || []
+  const waitedSecs = Math.max(0, i.waitedSecs || 0)
+  const hp = i.hp ?? 20; const food = i.food ?? 20
+  const tod = i.tod == null ? null : ((i.tod % 24000) + 24000) % 24000
+  const dayFactor = i.spawnDarkness ? 0 : tod == null ? 1 : tod < 11000 ? 1 : tod < 14000 ? (14000 - tod) / 3000 : tod > 22500 ? Math.min(1, (tod - 22500) / 1500) : 0 // mechanism: surface spawn window tod13188-22812 (clear)
+  const dmgTable = { zombie: 3, husk: 3, zombie_villager: 3, drowned: 5, spider: 2, cave_spider: 2, skeleton: 3, stray: 3, creeper: 20, enderman: 7, witch: 4, pillager: 4, phantom: 3 } // mechanism: damage per hit / blast
+  const reachTable = { creeper: 3, skeleton: 10, stray: 10, pillager: 10, witch: 10, drowned: 10, enderman: 8 } // mechanism: blast radius / ranged reach / teleport approach; melee contact ~2
+  const vulnFactor = (1 + Math.max(0, 14 - hp) / 14) * (1 + Math.max(0, 10 - food) / 20)
+  const priced = holding.map(h => {
+    const dmgPerHit = (dmgTable[h.name] || 3) * (1 - Math.min(0.6, (i.armor || 0) * 0.12)) * (i.shield ? 0.7 : 1)
+    const hitsToDie = Math.max(1, Math.ceil(hp / Math.max(0.1, dmgPerHit)))
+    const lethality = (1 / hitsToDie) * Math.exp(-Math.max(0, hitsToDie - 2) * 0.35)
+    const closing = h.hostileClosingSpeed ?? h.closingSpeed ?? 0
+    const damageFresh = h.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, h.recentDamageMs) / 8000)
+    const obsSecs = Math.min(Math.max(0, h.stillSecs || 0), h.recentDamageMs == null ? Infinity : Math.max(0, h.recentDamageMs) / 1000) // a landed hit proves reach; evidence rebuilds only from then
+    const calm = 1 / (1 + Math.exp((closing - 0.6) / 0.25))
+    const tau = ['skeleton', 'stray', 'pillager', 'witch', 'drowned'].includes(h.name) ? 15 : 45 // mechanism: ranged shot interval ~1-2s falsifies a firing line faster than melee pathing
+    const evidence = (h.name === 'enderman' || h.name === 'spider' || h.name === 'cave_spider') ? 0 : (1 - Math.exp(-obsSecs / tau)) * calm * (1 - damageFresh) // neutral-state mobs are owned by neutral evidence, not no-approach
+    const contact = 1 / (1 + Math.exp(((h.d ?? 99) - 2.2) / 0.4)) // mechanism: melee contact / creeper ignite range ~2-3 blocks
+    return { ...h, lethality, closing, damageFresh, evidence, contact, reach: reachTable[h.name] ?? 2 }
+  })
+  const aquaticLeth = Math.max(0, ...priced.filter(h => h.name === 'drowned' || h.name === 'guardian' || h.name === 'elder_guardian').map(h => h.lethality * (1 - h.evidence)))
+  const ranked = (i.candidates || []).map(c => {
+    let exposure = 0
+    priced.forEach((h, ix) => {
+      const exitDist = (c.hostileDists && c.hostileDists[ix] != null) ? c.hostileDists[ix] : (c.hostileDist ?? 99)
+      const eff = Math.max(0, exitDist - h.reach)
+      let e = h.lethality * 30 * Math.exp(-eff / 4) * (1 - 0.75 * h.evidence)
+      if (exitDist < h.reach) e += h.lethality * 40 * (1 - exitDist / h.reach) // exiting inside blast/melee/teleport reach of the holder
+      e *= (1 + Math.max(0, h.closing) * 2.5) * (1 + 3 * h.contact) // measured approach / contact: the holder can follow to the new exit
+      e += h.damageFresh * h.lethality * 40 // fresh damage proves it can reach/hit now
+      e += h.lethality * 50 * h.contact * h.contact // contact range: reflex owns the holder, digging any wall risks breach/ignite
+      exposure += e
+    })
+    const wet = Math.max(0, Math.min(1, c.wetness ?? Math.max(c.waterAdjacency || 0, c.routeWater || 0)))
+    const wetPenalty = wet * 22 * (0.7 + 0.3 * vulnFactor) * (1 + 2.5 * aquaticLeth) // DEATH154: wet exit is the drowned's medium
+    const digCost = Math.max(0, c.digMs || 0) / 1000 * 0.5
+    const dropPenalty = Math.max(0, (c.drop || 0) - 3) * 2 // mechanism: fall damage past 3 blocks
+    const fluidPenalty = c.fluid ? 60 : 0 // mechanism: digging into adjacent water/lava floods the pocket
+    const nightPenalty = (1 - dayFactor) * 30 * (0.6 + 0.4 * vulnFactor) // spawn darkness outside: exiting trades a seal for spawning ground
+    const score = digCost + exposure + wetPenalty + dropPenalty + fluidPenalty + nightPenalty
+    return { ...c, wetness: +wet.toFixed(3), digCost: +digCost.toFixed(2), exposure: +exposure.toFixed(2), wetPenalty: +wetPenalty.toFixed(2), nightPenalty: +nightPenalty.toFixed(2), score: +score.toFixed(2) }
+  }).sort((a, b) => a.score - b.score)
+  const best = ranked[0] || null
+  const scarcity = Math.exp(-Math.max(0, food) / 6) // hunger mechanism: waiting burns the food that cannot be replaced while sealed
+  const waitCost = (2 + 26 * (1 - Math.exp(-waitedSecs / 240))) * (0.55 + 0.45 * dayFactor) * (1 + 0.8 * scarcity)
+  const action = best && holding.length && waitCost > best.score ? 'altDig' : 'wait'
+  return { action, best, ranked, waitCost: +waitCost.toFixed(2), waitedSecs: Math.round(waitedSecs), dayFactor: +dayFactor.toFixed(3),
+    evidence: priced.map(h => ({ name: h.name, d: h.d, evidence: +h.evidence.toFixed(3), closing: h.closing, contact: +h.contact.toFixed(3) })),
+    reason: `AUDIT0425 waited=${Math.round(waitedSecs)}s waitCost=${waitCost.toFixed(2)} best=${best ? best.dx + ',' + best.dz + ' score=' + best.score + ' exposure=' + best.exposure + ' dig=' + best.digCost + ' wet=' + best.wetPenalty + ' night=' + best.nightPenalty : 'none'} dayFactor=${dayFactor.toFixed(2)} holding=${priced.map(h => h.name + '@' + (+h.d).toFixed(1) + ' ev=' + h.evidence.toFixed(2) + ' closing=' + h.closing).join(',')} -> ${action}` }
+}
+// AUDIT0425: one shared sealed-wait clock for every dispatch path
+// (unstuck / escapeEnclosed / dawn exit / watchdog), anchored to the
+// sealed episode instead of the exact floored cell: moving one cell
+// inside the pocket no longer resets the accumulated wait, and a
+// brief holding flicker does not either. Anchor radius and flicker
+// grace are class C engineering bounds (episode identity), not
+// strategy thresholds; the decision above prices waitedSecs
+// continuously. Reset when the bot is no longer enclosed (episode
+// over) or has moved well away from the anchor.
+function sealedWaitAccumNow (holding) {
+  try {
+    const now = Date.now(); const pos = bot.entity.position
+    if (typeof isEnclosedNow === 'function' && !isEnclosedNow()) { globalThis.__sealedWaitSince = 0; globalThis.__sealedWaitAnchor = null; globalThis.__sealedWaitSecs = 0; return 0 }
+    const anchor = globalThis.__sealedWaitAnchor
+    if (anchor && Math.hypot(pos.x - anchor.x, pos.y - anchor.y, pos.z - anchor.z) > 8) { globalThis.__sealedWaitSince = 0; globalThis.__sealedWaitAnchor = null } // class C episode-identity bound
+    if (holding && holding.length) {
+      if (!globalThis.__sealedWaitSince) { globalThis.__sealedWaitSince = now; globalThis.__sealedWaitAnchor = { x: pos.x, y: pos.y, z: pos.z } }
+      globalThis.__sealedWaitLastHoldingAt = now
+    } else if (globalThis.__sealedWaitSince && now - (globalThis.__sealedWaitLastHoldingAt || 0) > 120000) { globalThis.__sealedWaitSince = 0; globalThis.__sealedWaitAnchor = null } // class C flicker grace
+    const secs = globalThis.__sealedWaitSince ? (now - globalThis.__sealedWaitSince) / 1000 : 0
+    globalThis.__sealedWaitSecs = secs
+    return secs
+  } catch { return globalThis.__sealedWaitSecs || 0 }
+}
+function sealedExitAltDigNow (holding) { // live inputs for the pure pricing above
+  const p = bot.entity.position.floored()
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+  const base = (typeof audit1855ExitCandidatesNow === 'function') ? audit1855ExitCandidatesNow(p, dirs) : dirs.map(([dx, dz]) => ({ dx, dz }))
+  const candidates = base.map(c => {
+    let digMs = 0
+    for (const dy of [0, 1, 2]) { const b = bot.blockAt(p.offset(c.dx, dy, c.dz)); if (b && b.boundingBox === 'block') { try { digMs += bot.digTime(b) } catch { digMs += 3000 } } }
+    const exitX = p.x + c.dx * 3; const exitZ = p.z + c.dz * 3 // exit point the stair emerges toward (class C pricing sample)
+    const hostileDists = (holding || []).map(h => h.e && h.e.position ? Math.hypot(exitX - h.e.position.x, exitZ - h.e.position.z) : 99)
+    let fluid = false; try { fluid = !!(typeof stairDirFluid === 'function' && stairDirFluid(p, c.dx, c.dz)) } catch {}
+    return { ...c, digMs, hostileDists, fluid }
+  })
+  let spawnDarkness = false; try { const r = nightRisk(); spawnDarkness = !!(r && r.surfaceSpawn) } catch {}
+  return sealedExitAltDigDecision({ holding, candidates, waitedSecs: sealedWaitAccumNow(holding), hp: bot.health, food: bot.food,
+    armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield',
+    tod: bot.time ? bot.time.timeOfDay : null, spawnDarkness })
+}
+// AUDIT0425 executor: dig the priced alternative exit with stairUp
+// (direction pinned via __sealedAltDig, consumed by stairUp ordering),
+// never the pathfinder dig-path or a pillar emergence beside the
+// holder. Backoff between no-progress attempts is class C engineering
+// anti-spin; progress (position change) re-arms immediately.
+async function sealedAltDigOut (dec) {
+  if (!dec || dec.action !== 'altDig' || !dec.best) return false
+  const now = Date.now(); const pos = bot.entity.position
+  const last = globalThis.__sealedAltDigAttempt
+  if (last && now - last.at < 45000 && Math.hypot(pos.x - last.x, pos.y - last.y, pos.z - last.z) < 1.5) { log('[sealed alt-dig] AUDIT0425 backoff, last attempt made no progress', dec.reason, posStr()); await sleep(3000); return false }
+  globalThis.__sealedAltDigAttempt = { at: now, x: pos.x, y: pos.y, z: pos.z }
+  globalThis.__sealedAltDig = { dx: dec.best.dx, dz: dec.best.dz, until: now + 180000 } // class C commit window; stairUp reprices hostiles every step
+  log('[sealed alt-dig] AUDIT0425_SEALED_EXIT_ALT_DIG_V1 digging alternative exit away from holder', dec.reason, posStr())
+  sheltered = false; setGoal('Dig alternative exit away from sealed-exit holder')
+  const start = pos.clone()
+  try { await stairUp(12, true) } catch (e) { log('[sealed alt-dig] stairUp exception', e.message, posStr()) }
+  const moved = bot.entity.position.distanceTo(start)
+  const clear = typeof surfaceClearDecision === 'function' ? surfaceClearDecision({ enclosed: isEnclosedNow(), roofedUnderground: roofedUndergroundNow() }).clear : !isEnclosedNow()
+  log('[sealed alt-dig] AUDIT0425 result moved=', moved.toFixed(1), 'clear=', clear, posStr())
+  if (clear || moved > 2.5) { globalThis.__sealedWaitSince = 0; globalThis.__sealedWaitAnchor = null; globalThis.__sealedWaitSecs = 0; return true }
+  return moved > 0.8
+}
 function gazeAlignmentNow (e) {
   try {
     if (!e || !e.position || !bot.entity) return null
@@ -4915,6 +5061,7 @@ function waterContactReflexDecision (i = {}) { // pure, unit-tested
     reason: `hostile=${i.hostileName || 'none'} dist=${(+d).toFixed(1)} count=${count} damageFresh=${damageFresh.toFixed(2)} closing=${(i.closingSpeed || 0).toFixed(1)} hp=${hp} oxygen=${o2} eyeWater=${!!i.eyeWater} weapon=${!!i.weapon} shield=${!!i.shield} trappedSecs=${Math.round(i.trappedSecs || 0)} contact=${contactPressure.toFixed(2)} continue=${continueValue.toFixed(2)} DEATH177 -> ${action}` }
 }
 function requestReflex (reason, ev) {
+  if (globalThis.__suffocationRescueBusy) { reflexPending = reason; return } // DEATH201:窒息救援優先於戰鬥反射,不平行打架
   // COMBAT_SURVIVAL_V4:敵對12格/苦力怕10格/無盾骷髏16格/hp<=12 立即反射;先中斷主任務搶回控制權
   let near = typeof nearestHostile === 'function' ? nearestHostile(16) : null
   // COMBAT_DAMAGE_REFLEX_V1: recent damage is attacker evidence even if the
@@ -5056,7 +5203,7 @@ for (const t of ['damage', 'low_hp', 'hostile_near']) eventBus.on(t, ev => { if 
 // shelter work are exempt. Score is safety-reflex information, not a
 // strategy quota.
 function nonCombatInterruptDecision (i = {}) {
-  const exempt = ['fleeOrFight', 'escapeWater', 'eat', 'sleep', 'unstuck', 'digIn']
+  const exempt = ['fleeOrFight', 'escapeWater', 'eat', 'sleep', 'unstuck', 'digIn', 'escapeEnclosed'] // AUDIT0425: escapeEnclosed is the same safety-reflex class as unstuck/digIn; it was the only escape skill the watchdog could kill (creeper@2.9 closing=0 sealed, pressure 0.64-0.80, stair digs aborted all day). Dig vigilance (DEATH127 enclosedDigHostileDecision) still aborts its digs on measured closing / contact / fresh damage, and the sealed-exit guards price dig-vs-wait before it starts.
   // DEATH152_UNSEALED_SHELTER_INTERRUPT_V1 (2026-12-18 death #152): an
   // unsealed nightShelter at the shore (3,62,921) was blanket-exempt, so
   // no interrupt fired while a trident drowned closed 20.2->2.0 over ~40s
@@ -5270,6 +5417,7 @@ setInterval(() => {
   try {
     if (!started || !bot.entity || bot.health <= 0) return
     try { observeHostilesNow(hostilesWithin(24).map(x => x.e)) } catch {} // AUDIT0955_OBSERVATION_CONTINUITY_V1 observation runs even during reflexes, for every nearby hostile, not only the nearest during a field task
+    try { if (Date.now() - (globalThis.__sealedWaitTickAt || 0) > 5000 && typeof isEnclosedNow === 'function' && isEnclosedNow()) { globalThis.__sealedWaitTickAt = Date.now(); sealedWaitAccumNow(sealedExitThreatNow(24, 9).holding.filter(h => h.d > 2.5)) } } catch {} // AUDIT0425 sealed-wait clock accumulates on every dispatch path, not only when unstuck/escape happens to run (class C 5s tick)
     if (globalThis.__inCombatReflex || globalThis.__inWaterReflex || globalThis.__migrationBusy) return
     // AUDIT1055: clear a leaked interrupt flag even while idle, before
     // the no-skill return that used to preserve it forever.
@@ -5474,7 +5622,7 @@ function suffocationDecision (i = {}) { // pure, unit-tested
 function eyeBlockNow () { try { return bot.blockAt(bot.entity.position.offset(0, 1.62, 0)) } catch { return null } }
 function suffocatingNow () { try { const b = eyeBlockNow(); return suffocationDecision({ eyeBlock: b ? { name: b.name, boundingBox: b.boundingBox, transparent: b.transparent } : null }).suffocating } catch { return false } }
 async function suffocationRescue () {
-  globalThis.__suffocationReflex = false
+  globalThis.__suffocationReflex = true // DEATH201:救援期間保持旗標,原任務sleep/dig/goto持續被中斷讓位;launcher在眼清後清除
   for (let round = 0; round < 4 && bot.health > 0; round++) {
     const eye = eyeBlockNow()
     if (!suffocatingNow()) { log('[suffocation rescue] DEATH171 eye clear', posStr(), 'hp=', bot.health.toFixed(1)); return true }
@@ -5494,9 +5642,9 @@ async function suffocationRescue () {
       await sleep(700)
       try { bot.setControlState('forward', false); bot.setControlState('jump', false) } catch {}
     } else if (dec.action === 'digHead' && eye) {
-      await digBlock(eye, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'iron_shovel', 'stone_shovel', 'wooden_shovel', 'iron_axe', 'stone_axe', 'wooden_axe'])
+      await digBlock(eye, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'iron_shovel', 'stone_shovel', 'wooden_shovel', 'iron_axe', 'stone_axe', 'wooden_axe'], { suffocationRescue: true })
     } else if (dec.action === 'dropFeet' && feet) {
-      await digBlock(feet, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'iron_shovel', 'stone_shovel', 'wooden_shovel'])
+      await digBlock(feet, ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'iron_shovel', 'stone_shovel', 'wooden_shovel'], { suffocationRescue: true })
       await sleep(400)
     } else break
   }
@@ -5504,6 +5652,97 @@ async function suffocationRescue () {
   log('[suffocation rescue] DEATH171 still suffocating, falling back to unstuckMove', posStr())
   return unstuckMove()
 }
+
+// DEATH201_SUFFOCATION_ACTUATE_V1 (2026-12-21 death #201): detector fired at
+// 14:57:00Z (hp 11.8, unstuck ladder-digging inside collectDrops) but only
+// set flags; the running task was parked in a bot.dig/pathfinder promise
+// that never passes through the custom sleep(), so SUFFOCATION_INTERRUPT
+// never threw, mainLoop never reached suffocatingNow(), suffocationRescue
+// never ran, and muse suffocated in a wall 5s later. Fix: the detector
+// actuates immediately -- abort pathfinder goal / digging / control keys so
+// the in-flight dig/goto releases, policy-cancel the original task (not a
+// failure), and dispatch the guarded rescue through runSurvival (reflex
+// priority intent in single-driver mode, execution slot standalone). If the
+// slot still has not released shortly after the abort (task parked in some
+// other promise, or a protected intent that cannot be preempted), a
+// controls-only bridge step toward a head-clear neighbour actuates anyway;
+// it yields the moment the real rescue starts, so the two never fight.
+// Guard flag prevents re-entry; rescue sleep/dig/goto are exempt via ALS
+// context. Timings are safety-reflex engineering parameters, not strategy.
+function inSuffocationRescueContext () { try { return _skillContext.getStore()?.survival === 'suffocationRescue' } catch { return false } }
+function throwIfSuffocation (where = '') {
+  if (inSuffocationRescueContext() || !suffocatingNow()) return false
+  globalThis.__suffocationReflex = true; globalThis.__policyCancel = true
+  launchSuffocationRescue(where || 'throwIfSuffocation')
+  throw new Error('SUFFOCATION_INTERRUPT')
+}
+async function suffocationBridgeStep () {
+  // Controls-only emergency step while the execution slot is still held by
+  // a stuck/protected task. No dig/goto (single-driver blocks those outside
+  // the slot); stepping to a head-clear neighbour needs neither.
+  for (let round = 0; round < 4 && bot.health > 0 && suffocatingNow() && !globalThis.__suffocationRescueActuating; round++) {
+    const pp = bot.entity.position.floored()
+    const clear = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ dx, dz,
+      feet: bot.blockAt(pp.offset(dx, 0, dz)), head: bot.blockAt(pp.offset(dx, 1, dz)) }))
+      .filter(c => c.feet?.boundingBox !== 'block' && c.head?.boundingBox !== 'block')
+    if (!clear.length) { log('[suffocation bridge] DEATH201 no head-clear neighbour, waiting for slot rescue', posStr(), 'hp=', bot.health.toFixed(1)); return false }
+    const c = clear[0]
+    log('[suffocation bridge] DEATH201 slot not released, emergency step to head-clear neighbour', c.dx, c.dz, posStr(), 'hp=', bot.health.toFixed(1))
+    try { await bot.lookAt(pp.offset(c.dx + 0.5, 1.62, c.dz + 0.5)) } catch {}
+    try { bot.setControlState('forward', true); bot.setControlState('jump', true) } catch {}
+    for (let i = 0; i < 7 && suffocatingNow() && !globalThis.__suffocationRescueActuating; i++) await new Promise(r => setTimeout(r, 100))
+    try { bot.setControlState('forward', false); bot.setControlState('jump', false) } catch {}
+  }
+  return !suffocatingNow()
+}
+function launchSuffocationRescue (source = 'detector') {
+  if (globalThis.__suffocationRescueBusy) return false // re-entry guard
+  if (!bot.entity || bot.health <= 0 || !suffocatingNow()) return false
+  if (globalThis.__execOwner === 'suffocationRescue' || inSuffocationRescueContext()) return false
+  globalThis.__suffocationRescueBusy = true
+  globalThis.__suffocationReflex = true; globalThis.__policyCancel = true
+  log('[suffocation reflex] DEATH201 eye inside solid block, actuating immediately via', source, 'preempting', currentSkill || globalThis.__execOwner || 'task', posStr(), 'hp=', bot.health.toFixed(1))
+  // Release the in-flight dig/goto NOW: these promises do not pass through
+  // sleep(), which was the death #201 starvation mechanism.
+  try { bot.pathfinder.setGoal(null) } catch {}
+  try { bot.stopDigging() } catch {}
+  try { bot.clearControlStates() } catch {}
+  ;(async () => {
+    try {
+      const rescue = runSurvival('suffocationRescue', async () => {
+        globalThis.__suffocationRescueActuating = true
+        try { return await _skillContext.run({ survival: 'suffocationRescue' }, () => suffocationRescue()) }
+        finally { globalThis.__suffocationRescueActuating = false }
+      })
+      rescue.catch(e => log('[suffocation rescue] DEATH201 dispatch error', e.message))
+      // Bridge only if the slot rescue has not started actuating promptly
+      // (stuck non-sleep promise / protected intent) and still suffocating;
+      // repeat while the slot stays held so actuation never stalls.
+      await new Promise(r => setTimeout(r, 1200))
+      const _bridgeT0 = Date.now()
+      while (bot.health > 0 && suffocatingNow() && !globalThis.__suffocationRescueActuating && Date.now() - _bridgeT0 < 25000) {
+        await suffocationBridgeStep()
+        if (bot.health > 0 && suffocatingNow() && !globalThis.__suffocationRescueActuating) await new Promise(r => setTimeout(r, 800))
+      }
+      // Do not let a never-settling queued rescue hold the busy guard after
+      // the eye is clear (bridge saved us); the queued rescue no-ops on
+      // eye-clear when it eventually dispatches.
+      await Promise.race([rescue, (async () => { let clearSince = 0; const w0 = Date.now(); while (Date.now() - w0 < 90000) { if (!suffocatingNow() && !globalThis.__suffocationRescueActuating) { if (!clearSince) clearSince = Date.now(); if (Date.now() - clearSince > 1000) return } else clearSince = 0; await new Promise(r => setTimeout(r, 400)) } })()])
+    } catch (e) { log('[suffocation rescue] DEATH201 launcher error', e.message) }
+    finally {
+      globalThis.__suffocationRescueBusy = false
+      globalThis.__suffocationRescueActuating = false
+      if (!suffocatingNow()) { globalThis.__suffocationReflex = false; log('[suffocation rescue] DEATH201 eye clear after rescue', posStr(), 'hp=', bot.health.toFixed(1)) }
+      try { bot.clearControlStates() } catch {}
+      setImmediate(_pumpSkills)
+    }
+  })()
+  return true
+}
+// DEATH201 fast detector: suffocation damage outruns the 2s FSM tick (death
+// #201 hp 11.8 -> 0 in ~5s); sample eye-block every 500ms and actuate.
+// Safety-reflex engineering cadence, not a strategy threshold.
+setInterval(() => { try { if (started && bot.entity && bot.health > 0 && suffocatingNow()) launchSuffocationRescue('fast-detector') } catch {} }, 500)
 // WATER_PREEMPT_V1 (2026-12-15 drowned): escapeWater intent queued at priority 98
 // but gatherWood->explore->goto->digPath swallowed every interrupt as a plain
 // goto failure and retried new directions for ~25s until oxygen hit 0. The
@@ -8518,6 +8757,7 @@ async function withTimeout (promise, ms, label) {
 
 let __gotoSeq = 0, __gotoActive = null // EXEC_SERIAL_V2: pathfinder goto single-flight, concurrent goto = sync A* thrash
 async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
+  throwIfSuffocation('goto:' + label) // DEATH201:goto不經sleep,窒息時競速中斷讓位救援
   if (label !== 'flee') throwIfWaterEmergency('goto:' + label) // WATER_PREEMPT_V1
   if (singleDriverBlock('goto:' + label)) return false // INTENT_V1
   if (!bot.entity || bot.health <= 0) return false // audit1455:死亡不啟動goto
@@ -8537,7 +8777,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
   __gotoActive = { seq: __myGoto, label }
   try {
     bot.pathfinder.tickTimeout = label === 'flee' ? 12 : 5 // NO_BLOCK_V2 A* sync budget cut // CPU優化:A*預設每tick40ms吃滿主執行緒,日常12ms/逃跑25ms
-    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (label !== 'flee' && waterEmergency()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('WATER_REFLEX_INTERRUPT')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy || globalThis.__combatReflex)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
+    const _deathWatch = new Promise((_, rej) => { const _iv = setInterval(() => { if (__gotoSeq !== __myGoto) { clearInterval(_iv); rej(new Error('GOTO_PREEMPTED')) } else if (!bot.entity || bot.health <= 0) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; rej(new Error('DEATH_INTERRUPT_GOTO')) } else if (!inSuffocationRescueContext() && suffocatingNow()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; globalThis.__policyCancel = true; launchSuffocationRescue('goto-watch:' + label); rej(new Error('SUFFOCATION_INTERRUPT')) } else if (label !== 'flee' && waterEmergency()) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('WATER_REFLEX_INTERRUPT')) } else if (label !== 'flee' && !globalThis.__inCombatReflex && !globalThis.__digInRelocate && (reflexBusy || digInBusy || globalThis.__combatReflex)) { clearInterval(_iv); try { bot.pathfinder.setGoal(null) } catch {}; rej(new Error('GOTO_PREEMPTED')) } }, 200); setTimeout(() => clearInterval(_iv), ms + 1000) }) // audit1455死亡#43:死後逃跑goto跑24s逾時; audit2055死亡#48/#49:反射digIn啟動後父任務goto/撤退仍並行搶控制,反射進行中非逃跑goto立即讓位(不計失敗)
     const moving = withTimeout(Promise.race([bot.pathfinder.goto(goal), _deathWatch]), ms, label)
     moving.catch(() => {}) // 先掛 handler，移動中選工具期間不觸發 unhandled rejection
     // 移動中預先選工具：到達即可直接動作，不停下來換手
@@ -8606,7 +8846,7 @@ async function gotoOnce (goal, ms = 45000, label = 'move', toolNames = null) {
     return true
   } catch (e) {
     if (__gotoActive && __gotoActive.seq === __myGoto) __gotoActive = null
-    if (/WATER_REFLEX_INTERRUPT/.test(e.message)) throw e // WATER_PREEMPT_V1: never swallow as goto failure/retry
+    if (/WATER_REFLEX_INTERRUPT|SUFFOCATION_INTERRUPT/.test(e.message)) throw e // WATER_PREEMPT_V1 + DEATH201: never swallow as goto failure/retry
     if (/GOTO_PREEMPTED/.test(e.message)) { log('[goto serialization] Old goto preempted and ended', label); return false }
     bot.pathfinder.setGoal(null)
     if (bot.health <= 0 || /DEATH_INTERRUPT/.test(e.message)) { try { bot.clearControlStates() } catch {}; log('[goto death abort]', label, 'Not counted as failure, do not continue fleeing'); return false } // audit1455
@@ -9494,7 +9734,7 @@ function digBlock (block, toolNames = [], opts = {}) {
   const key = block.position.toString()
   // audit2055 P0死亡#81:digBlockInner內gotoNear成功->goto順路採集挖同一oak_log(17,76,849),
   // 同key去重回傳activeDigPromise等自己=死鎖11分鐘整天乾等,夜間苦力怕炸死;重入檢查必須在去重之前
-  if (digInnerActive) { log('[digging reentry rejected]', key, 'in progress=', activeDigKey, 'avoid digChain self-wait deadlock'); return Promise.resolve(false) }
+  if (digInnerActive && !opts.suffocationRescue && !inSuffocationRescueContext()) { log('[digging reentry rejected]', key, 'in progress=', activeDigKey, 'avoid digChain self-wait deadlock'); return Promise.resolve(false) } // DEATH201:救援dig非巢狀(平行鏈),排進digChain等被中止的原dig釋放,不拒絕
   if (globalThis.__pickCraftActive) { log('[digging deferred] pickaxe crafting in progress, nested dig rejected to avoid digChain deadlock', key); return Promise.resolve(false) }
   if (globalThis.__digPrePhaseActive) { log('[digging deferred] DIG_PREPHASE_DEADLOCK_V1 nested dig during dig pre-phase rejected to avoid digChain self-wait', key); return Promise.resolve(false) }
   if (activeDigKey === key && activeDigPromise) { log('[digging dedup] Same target already being dug; do not issue duplicate order', key); return activeDigPromise }
@@ -9555,6 +9795,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
   let targetPos = block.position.clone()
   const maxAttempts = opts.keepJump ? 6 : 3 // WATER_DIG_LOCK_V1:水中浮沉中斷同目標續挖次數放寬(氧氣中止仍保命)
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (!opts.suffocationRescue) throwIfSuffocation('dig:' + block.name) // DEATH201:非救援挖掘窒息即讓位
     throwIfWaterEmergency('dig:' + block.name) // DEATH110:非escapeWater挖掘(脫困階梯等)頭沉水即讓位水反射,不重試水下慢挖;escapeWater自身挖掘由waterEmergency豁免
     let fresh = bot.blockAt(targetPos)
     if (!fresh || fresh.name === 'air' || fresh.name === 'cave_air') return true
@@ -9664,6 +9905,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     let hostileAbort = false // audit1455
     let oxygenAbort = false // audit1525死亡#71:水中挖掘氧氣<=6中止,不續挖到溺死
     let waterAbort = false // DEATH110:挖掘中途水灌入/頭沉水,非水反射挖掘立即停挖讓位
+    let suffocationAbort = false // DEATH201:挖掘中眼入實心塊,停挖讓位窒息救援(dig promise不經sleep)
     if (opts.keepJump && !opts.sealedCommit && digMs > 6000) { const _h0 = typeof nearestHostile === 'function' ? nearestHostile(8) : null; if (_h0) { log('[digging aborted] underwater slow-dig estimate', Math.round(digMs / 1000), 's>6s and hostile', _h0.name, bot.entity.position.distanceTo(_h0.position).toFixed(1), 'blocks <=8, do not keep digging, swim/seal off instead', fresh.name); busyLooking = false; bot.museDigging = bot.duetDigging = null; if (handUseBusy === 'dig') handUseBusy = ''; return false } }
     // WATER_DIG_LOCK_V1:挖掘全程鎖定目標,浮沉不漂移
     const digStartedAt = Date.now()
@@ -9691,6 +9933,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
       if (opts.keepJump && !digLock) { try { bot.setControlState('jump', true) } catch {} } // 有鎖定迴圈時跳躍由浮沉補償控制,不每500ms強制按跳加大浮沉
       if (!waterAbort && waterEmergency()) { waterAbort = true; globalThis.__waterReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH110 water emergency during non-escape dig, stop digging and yield to escapeWater oxygen=', bot.oxygenLevel, fresh.name); try { bot.stopDigging() } catch {} }
+      if (!suffocationAbort && !opts.suffocationRescue && !inSuffocationRescueContext() && suffocatingNow()) { suffocationAbort = true; globalThis.__suffocationReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH201 suffocation during dig, stop digging and yield to suffocationRescue', fresh.name, posStr()); try { bot.stopDigging() } catch {}; launchSuffocationRescue('dig-vigilance') }
       if ((opts.keepJump || opts.enclosedEscape) && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6 && digMs - (Date.now() - digStartedAt) > oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500) { oxygenAbort = true; log('[digging alert] DEATH126 underwater digging remaining time exceeds oxygen+hp budget oxygen=', bot.oxygenLevel, 'Abort digging, float up/swim sideways instead', fresh.name); try { bot.stopDigging() } catch {} }
       if (opts.keepJump && !opts.sealedCommit && !oxygenAbort) { const _rd155 = waterDigRetryDecision({ eyeWater: eyeInWater(), oxygen: bot.oxygenLevel ?? 20, digMs, elapsedMs: Date.now() - digStartedAt, attempt }); if (_rd155.action === 'abort_breathe') { oxygenAbort = true; log('[digging alert] DEATH155 water dig retry re-priced over oxygen budget, abort to breathe instead of spending hp tank', _rd155.reason, fresh.name); try { bot.stopDigging() } catch {} } }
       try {
@@ -9727,6 +9970,7 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
       }
     } catch (e) {
       if (waterAbort) { clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; throw new Error('WATER_REFLEX_INTERRUPT') } // DEATH110:unwind脫困/一般任務,釋放執行槽給escapeWater
+      if (suffocationAbort) { clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; throw new Error('SUFFOCATION_INTERRUPT') } // DEATH201:unwind原任務(policy-cancel不計失敗),釋放執行槽給窒息救援
       if (hostileAbort || oxygenAbort || bot.health <= 0) { log('[digging aborted] Hostile/low oxygen/death abort; do not resume digging same target', fresh.name, 'hp=', bot.health); clearDigTimers(); if (handUseBusy === 'dig') handUseBusy = ''; busyLooking = false; bot.museDigging = bot.duetDigging = null; return false } // audit1455
       log('[digging interrupted]', fresh.name, 'at', targetPos.toString(), e.message, `Attempt ${attempt} progress about ${Math.round(Math.min(1,(Date.now()-digStartedAt)/digMs)*100)}% lock corrections ${digLockCorrections}, continue digging same target`)
       try { bot.stopDigging() } catch {}
@@ -13200,6 +13444,7 @@ async function stairUp (steps = 10, abortAtDusk = false) {
     let _dirs = pref ? [pref, ...[[1,0],[-1,0],[0,1],[0,-1]].filter(d => !(d[0] === pref[0] && d[1] === pref[1]) && !(d[0] === -pref[0] && d[1] === -pref[1])), [-pref[0], -pref[1]]] : [[1,0],[-1,0],[0,1],[0,-1]]
     { const _hS = typeof nearestHostile === 'function' ? nearestHostile(9) : null; if (_hS) { const _hx = _hS.position.x - bot.entity.position.x; const _hz = _hS.position.z - bot.entity.position.z; _dirs = [..._dirs].sort((a, b) => (a[0] * _hx + a[1] * _hz) - (b[0] * _hx + b[1] * _hz)) } } // audit0855封閉脫困朝遠離敵方;audit0925半開口isEnclosedNow=false排序失效,脫困方向不再保證遠離骷髏;有敵9格內一律遠離排序
     try { const _exit1855 = audit1855SealedExitDecision({ candidates: audit1855ExitCandidatesNow(p, _dirs), vulnerability: audit1855VulnerabilityNow() }); const _rank1855 = new Map(_exit1855.ranked.map((r, ix) => [r.dx + ',' + r.dz, ix])); _dirs = [..._dirs].sort((a, b) => (_rank1855.get(a[0] + ',' + a[1]) ?? 9) - (_rank1855.get(b[0] + ',' + b[1]) ?? 9)); if (_exit1855.best && _exit1855.best.wetness > 0) log('[stair exit pricing] AUDIT1855_DEATH178_RESET_SHORE_EXIT_V1', _exit1855.reason, posStr()) } catch {} // AUDIT1855_DEATH178 dig direction priced vs water beyond the wall, dry direction first
+    { const _alt0425 = globalThis.__sealedAltDig; if (_alt0425 && Date.now() < _alt0425.until) { _dirs = [[_alt0425.dx, _alt0425.dz], ..._dirs.filter(d => !(d[0] === _alt0425.dx && d[1] === _alt0425.dz) && !(d[0] === -_alt0425.dx && d[1] === -_alt0425.dz))] } } // AUDIT0425 priced alternative-exit direction first; the opposite (holder-side) wall is never opened while committed, perpendicular dirs remain as fallback
     for (const [dx,dz] of _dirs) {
       const _fluid = stairDirFluid(p, dx, dz); if (_fluid) { log('[stair unstuck] direction', dx, dz, 'Adjacent', _fluid.name, _fluid.position.toString(), 'No digging, switch to dry direction', posStr()); continue } // audit1455死亡#43:朝已知水體東挖進水坑
       const head = bot.blockAt(p.offset(dx,2,dz)); const mid = bot.blockAt(p.offset(dx,1,dz)); const low = bot.blockAt(p.offset(dx,0,dz))
@@ -13293,7 +13538,7 @@ async function unstuckMove () {
   { const _r = nightRisk()
     if (duskShelterHold() && !physicallyInWater() && isEnclosedNow()) { if (Date.now() - (globalThis.__escGuardLogAt || 0) > 30000) { globalThis.__escGuardLogAt = Date.now(); log('[manual escape] Dusk approaching mob-spawn/mob-spawn darkness: sealed counts as shelter; do not dig out tod=', _r.tod, _r.level, 'Seconds to mob spawn=', _r.secondsToSpawn, posStr()) } await sleep(4000); return false } } // audit1625死亡#44; audit0155緊迴圈退避
   // audit0155死亡#55:ensureSurfaceAccess脫困失敗備案走unstuckMove,同樣封閉+敵貼近+低血不挖出,防備案繞過等待守衛
-  { if (isEnclosedNow()) { const _seU = sealedExitThreatNow(24, 9); const _holdU = _seU.holding.filter(h => h.d > 2.5); if (_holdU.length) { log('[manual escape] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 hostile holds sealed exit (' + _holdU[0].holdKind + '); do not dig out', _holdU[0].name, _holdU[0].d.toFixed(1), 'blocks hp=', bot.health.toFixed(1), _holdU[0].decision.reason); await sleep(3000); return false } if (_seU.released.length) log('[manual escape] AUDIT1855_NEUTRAL_SEALED_EXIT_V1 priced-neutral hostile does not hold sealed exit', _seU.released.map(h => h.decision.reason).join('; '), posStr()) } } // 審計0835:只有真封閉才不挖出;DEATH154 scan covers exit-dig+ashore closing ETA, priced wait holds beyond the 9-block envelope
+  { if (isEnclosedNow()) { const _seU = sealedExitThreatNow(24, 9); const _holdU = _seU.holding.filter(h => h.d > 2.5); if (_holdU.length) { const _altU = sealedExitAltDigNow(_holdU); if (_altU.action === 'altDig') return await sealedAltDigOut(_altU); log('[manual escape] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 hostile holds sealed exit (' + _holdU[0].holdKind + '); do not dig out', _holdU[0].name, _holdU[0].d.toFixed(1), 'blocks hp=', bot.health.toFixed(1), _holdU[0].decision.reason, _altU.reason); await sleep(3000); return false } if (_seU.released.length) log('[manual escape] AUDIT1855_NEUTRAL_SEALED_EXIT_V1 priced-neutral hostile does not hold sealed exit', _seU.released.map(h => h.decision.reason).join('; '), posStr()) } } // 審計0835:只有真封閉才不挖出;DEATH154 scan covers exit-dig+ashore closing ETA, priced wait holds beyond the 9-block envelope; AUDIT0425 waiting is priced against digging an alternative exit away from the holder, shared wait clock across dispatch paths
   // 審計0525 P1:地表開闊(頭頂淨空、四面非封閉、腳下實心)時explore失敗觸發手動脫困柱高到y74再摔落hp8.5->4.5。
   // 開闊地表不是困住:不挖路/不柱高,水平換方向移動即可;低血尤其禁止柱高後跳下。
   { // 審計1255:高處柱頂先沿柱下降,openSurface水平移動落差>3全跳過會永遠回false擋住下降分支
@@ -14659,12 +14904,17 @@ async function escapeIfEnclosed () {
       for (let _w = 0; _w < 10 && bot.health > 0; _w++) { await sleep(2500); if (nearestHostile(2.6)) break; if (!sealedExitThreatNow(24, 9).holding.some(h => h.d > 2.5)) break }
       const _holdAfterE = sealedExitThreatNow(24, 9).holding.filter(h => h.d > 2.5)
       if (_holdAfterE.length && !nearestHostile(2.6)) {
-        // audit0855:陰影骷髏白天不燒不走,無上限等待=死鎖(food只降)。同封閉點白天累計等待>180s改朝遠離敵方階梯挖出(敵側牆不拆);夜間仍等。
-        const _escKey = bot.entity.position.floored().toString()
-        if (globalThis.__escWaitKey !== _escKey) { globalThis.__escWaitKey = _escKey; globalThis.__escWaitSince = Date.now() }
-        const _todE = bot.time ? bot.time.timeOfDay : 6000
-        if (_todE < 10000 && Date.now() - (globalThis.__escWaitSince || Date.now()) > 180000) { log('[escape wait limit] daytime sealed wait>180s enemy still present', _holdAfterE[0].name, _holdAfterE[0].d.toFixed(1), ' blocks; dig stairs out away from enemy instead', posStr()) } else { sheltered = true; /* audit0325死亡#57同上 */ globalThis.__policyCancel = true; log('[escape wait] DEATH154 hostile still holds sealed exit (' + _holdAfterE[0].holdKind + '); stay sealed, do not dig out', _holdAfterE[0].name, _holdAfterE[0].d.toFixed(1), ' blocks', _holdAfterE[0].decision.reason); return false }
-      } else { globalThis.__escWaitKey = null; globalThis.__escWaitSince = 0 }
+        // audit0855:陰影骷髏白天不燒不走,無上限等待=死鎖(food只降)。
+        // AUDIT0425: the old cell-keyed daytime wait>180s cap reset when
+        // the bot moved one cell and never accumulated on the unstuck
+        // dispatch path. Waiting is now priced continuously (shared
+        // sealed-wait clock, hunger scarcity, daylight/spawn darkness)
+        // against digging a priced alternative exit away from the
+        // holder; closing / fresh damage / contact / night keep the seal.
+        const _altE = sealedExitAltDigNow(_holdAfterE)
+        if (_altE.action === 'altDig') return await sealedAltDigOut(_altE)
+        sheltered = true; /* audit0325死亡#57同上 */ globalThis.__policyCancel = true; log('[escape wait] DEATH154 hostile still holds sealed exit (' + _holdAfterE[0].holdKind + '); stay sealed, do not dig out', _holdAfterE[0].name, _holdAfterE[0].d.toFixed(1), ' blocks', _holdAfterE[0].decision.reason, _altE.reason); return false
+      }
     }
   }
   const p = bot.entity.position.floored()
@@ -18281,7 +18531,7 @@ async function mainLoop () {
       if (Date.now() < (globalThis.__startupDangerUntil || 0) && !isEnclosedNow()) { const _h = nearestHostile(16); if ((_h || bot.health < 12 || nightExposed()) && nightTradeoff().choice !== 'continue' && !globalThis.__digInBusy && !globalThis.__reflexBusy) { if (Date.now() - (globalThis.__startupDangerLogAt || 0) > 10000) { globalThis.__startupDangerLogAt = Date.now(); log('[startup danger] After restart, hostile/low health/night exposure: seal a cave first, do not run planned tasks hp=', bot.health, 'Hostile=', _h ? _h.name : 'none') } await runSurvival('digIn', () => digInNow('Startup danger, seal hole first')); await sleep(300); continue } }
       if (waterReflexBusy || reflexBusy) { await sleep(500); continue } // 自救/戰鬥反射進行中,主迴圈不搶控制(審計0225死亡#15:避開溺屍後mineCoal立刻覆蓋逃跑)
       if (reflexPending) { const _rp = reflexPending; reflexPending = null; if (nearestHostile(16)) { log('[event bus] task boundary retriggers pending reflex', _rp); requestReflex(_rp); await sleep(300); continue } } // ARBITER_V1: pending was cleared without acting
-      if (suffocatingNow()) { await runSurvival('suffocationRescue', () => suffocationRescue()); continue } // DEATH171 suffocation outranks every queued task
+      if (suffocatingNow()) { if (!launchSuffocationRescue('mainLoop')) await new Promise(r => setTimeout(r, 300)); continue } // DEATH201 launcher actuates immediately; busy guard prevents duplicate rescue
       if (physicallyInWater() && ((bot.oxygenLevel ?? 20) <= 16 || eyeInWater())) { await runSurvival('escapeWater', () => escapeWater()); continue } // 溺斃修復:主迴圈亦先自救
       // 反射層：保命優先，結束後回規劃任務
       // AUDIT2255: fleeOrFight itself only acts on a hostile within 24

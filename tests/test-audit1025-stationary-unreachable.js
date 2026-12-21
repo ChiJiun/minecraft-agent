@@ -39,9 +39,15 @@ assert.strictEqual(enclosedDigHostileDecision({ hostileName: 'zombie', hostileDi
 const base = { skill: 'escapeEnclosed', hostileName: 'zombie', hostileDist: 7.3, hostileCount: 3, closingSpeed: 0, hostileClosingSpeed: 0, hp: 17.3, canSprint: true, weapon: false, shield: false, armorPoints: 0, enclosed: false, los: true, recentDamageMs: null }
 const wLive = nonCombatInterruptDecision({ ...base, stillSecs: 600 })
 assert.strictEqual(wLive.interrupt, false, 'stationary zombie no interrupt, pressure ' + wLive.pressure)
-assert.strictEqual(nonCombatInterruptDecision({ ...base, stillSecs: 0 }).interrupt, true, 'fresh zombie interrupts')
-assert.strictEqual(nonCombatInterruptDecision({ ...base, stillSecs: 600, hostileClosingSpeed: 2.0, closingSpeed: 2.0 }).interrupt, true, 'closing zombie interrupts')
-assert.strictEqual(nonCombatInterruptDecision({ ...base, stillSecs: 600, recentDamageMs: 300 }).interrupt, true, 'fresh damage interrupts')
+// AUDIT0425 supersedes escapeEnclosed watchdog interrupts: it is a
+// safety-reflex skill exempt like unstuck (sealed stationary creeper
+// aborted its stair digs all day); DEATH127 dig vigilance above still
+// aborts its digs on fresh/closing/damage. Field tasks keep the
+// watchdog interrupt pricing asserted here.
+assert.strictEqual(nonCombatInterruptDecision({ ...base, skill: 'gatherWood', stillSecs: 0 }).interrupt, true, 'fresh zombie interrupts field task')
+assert.strictEqual(nonCombatInterruptDecision({ ...base, skill: 'gatherWood', stillSecs: 600, hostileClosingSpeed: 2.0, closingSpeed: 2.0 }).interrupt, true, 'closing zombie interrupts field task')
+assert.strictEqual(nonCombatInterruptDecision({ ...base, skill: 'gatherWood', stillSecs: 600, recentDamageMs: 300 }).interrupt, true, 'fresh damage interrupts field task')
+assert.strictEqual(nonCombatInterruptDecision({ ...base, stillSecs: 0 }).interrupt, false, 'escapeEnclosed exempt, dig vigilance owns abort')
 
 // Sealed-exit envelope: stationary zombie priced exit but envelope-held.
 const sealedExitHostileDecision = eval('(' + extract('sealedExitHostileDecision').replace('function sealedExitHostileDecision', 'function') + ')')
