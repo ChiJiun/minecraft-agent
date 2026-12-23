@@ -57,8 +57,9 @@ const sleep = async ms => {
     let _inSuffRescue = false; try { _inSuffRescue = typeof inSuffocationRescueContext === 'function' && inSuffocationRescueContext() } catch {} // DEATH201:救援自身sleep豁免(ALS context),原任務仍被中斷
     if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && globalThis.__suffocationReflex && globalThis.__execOwner !== 'suffocationRescue' && currentSkill !== 'suffocationRescue') { let _eyeClear1255 = false; try { _eyeClear1255 = typeof suffocatingNow === 'function' && !suffocatingNow() } catch {} if (_eyeClear1255 && !globalThis.__suffocationRescueActuating) { globalThis.__suffocationReflex = false; if (Date.now() - (globalThis.__staleSuffocationLogAt || 0) > 30000) { globalThis.__staleSuffocationLogAt = Date.now(); console.log(new Date().toISOString(), '[suffocation reflex] AUDIT1255 cleared leaked flag, eye clear and no rescue actuating, hp=', bot.health) } } else { globalThis.__policyCancel = true; throw new Error('SUFFOCATION_INTERRUPT') } } // DEATH171:頭在實心方塊內窒息掉血14s,無反射搶佔gatherWood // AUDIT1255: flag leaked from an 11:55 episode threw SUFFOCATION_INTERRUPT 719x in 30min with eye clear, hp constant 13 and zero rescue logs, policy-cancelling every shelter dig; the flag is an interrupt signal, not a latch (AUDIT1055 pattern) -- verify the eye before throwing, fresh suffocation re-sets it via the 500ms detector
     if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && globalThis.__waterReflex && !globalThis.__inWaterReflex && currentSkill !== 'escapeWater' && globalThis.__execOwner !== 'escapeWater') { globalThis.__policyCancel = true; throw new Error('WATER_REFLEX_INTERRUPT') } // 溺斃修復:氧氣低反射不等任務邊界/規劃; DEATH110:escapeEnclosed經runSurvival執行currentSkill為空,舊守衛不中斷其sleep,水下續挖耗氧溺死
-    if (!_inSuffRescue && (currentSkill || globalThis.__execOwner) && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__execOwner !== 'escapeWater' && globalThis.__execOwner !== 'fleeOrFight' && globalThis.__execOwner !== 'suffocationRescue' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
-    try { if (currentSkill && bot && bot.interrupt_code && !globalThis.__migrationBusy && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn','escapeEnclosed'].includes(currentSkill) /* AUDIT0425 escapeEnclosed safety-reflex exempt like unstuck; MINDCRAFT_REFLEX_INTERRUPT killed its stair digs while sealed */) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
+    let _escDigHold1455 = false; try { _escDigHold1455 = !!globalThis.__escapeDigBusy && typeof escapeDigInterruptNow === 'function' && !escapeDigInterruptNow().interrupt } catch {} // AUDIT1455 nested escape dig commits unless closing/contact/fresh-damage evidence
+    if (!_escDigHold1455 && !_inSuffRescue && (currentSkill || globalThis.__execOwner) && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__execOwner !== 'escapeWater' && globalThis.__execOwner !== 'fleeOrFight' && globalThis.__execOwner !== 'suffocationRescue' && !globalThis.__migrationBusy && globalThis.__combatReflex && !globalThis.__inCombatReflex) { globalThis.__policyCancel = true; throw new Error('COMBAT_REFLEX_INTERRUPT') } // audit0355:溺水自救不被戰鬥反射打斷 // COMBAT_SURVIVAL_V4:反射搶控制權,主任務不得覆蓋逃跑移動
+    try { if (!_escDigHold1455 && currentSkill && bot && bot.interrupt_code && !globalThis.__migrationBusy && !globalThis.__digInBusy && !globalThis.__reflexBusy && !globalThis.__strategyRetrieveBusy && !['fleeOrFight','escapeWater','eat','nightShelter','sealShelter','sleep','unstuck','digIn','escapeEnclosed'].includes(currentSkill) /* AUDIT0425 escapeEnclosed safety-reflex exempt like unstuck; MINDCRAFT_REFLEX_INTERRUPT killed its stair digs while sealed */) /* audit1625:空currentSkill主迴圈sleep拋中斷致黃昏死鎖暴露,digIn封洞豁免 */ { globalThis.__policyCancel = true; throw new Error('MINDCRAFT_REFLEX_INTERRUPT') } } catch (e) { if (e.message === 'MINDCRAFT_REFLEX_INTERRUPT') throw e }
     try { if (currentSkill && Date.now() - (globalThis.__nightDeferCheckAt || 0) > 2000) { globalThis.__nightDeferCheckAt = Date.now(); globalThis.__nightDeferHit = typeof nightFieldDeferNow === 'function' && nightFieldDeferNow(currentSkill) } if (currentSkill && globalThis.__nightDeferHit) { globalThis.__nightDeferHit = false; globalThis.__policyCancel = true; throw new Error('NIGHT_SHELTER_INTERRUPT') } } catch (e) { if (e.message === 'NIGHT_SHELTER_INTERRUPT') throw e } // AUDIT0055:任務跨入刷怪窗且agent選shelter,中斷回主迴圈封洞,不夜間遊蕩到死
     try { if (currentSkill && Date.now() - (globalThis.__restockDeferCheckAt || 0) > 2000) { globalThis.__restockDeferCheckAt = Date.now(); globalThis.__restockDeferHit = typeof restockDeferNow === 'function' && restockDeferNow(currentSkill) } if (currentSkill && globalThis.__restockDeferHit) { globalThis.__restockDeferHit = false; globalThis.__policyCancel = true; throw new Error('FOOD_RESTOCK_INTERRUPT') } } catch (e) { if (e.message === 'FOOD_RESTOCK_INTERRUPT') throw e } // FOOD_RESTOCK_DEFER_V2:已在跑的craftChain/挖礦跨入飢餓且箱中有熟食時中斷,回主迴圈先取食進食
     if (globalThis.__circleInterrupt && !globalThis.__strategyRetrieveBusy) { globalThis.__circleInterrupt=false; globalThis.__policyCancel=true; throw new Error('ANTI_CIRCLE_INTERRUPT') } // 防繞圈watchdog中斷無進展任務
@@ -12200,6 +12201,87 @@ function migrationBriefLine () {
   try { const d = migrationNow(); if (d.action === 'wait') return ''
     return '- Migration (MIGRATION_V1): ' + d.reason + '; action=' + d.action + '. A persistent ranged hostile at a dangerous respawn point will not leave at dawn: tunnel away underground, abandon low-value drops/chest there, rebuild basics (wood/tools/food) in the new area, and relocate bed/respawn when safe. Do not re-queue collectDrops/respawnChest into that area.\n' } catch { return '' }
 }
+// AUDIT1355_MIGRATION_DAYLIGHT_EXIT_V1 (2026-12-23 audit-1355): Day716
+// dawn tunnelled 24 blocks (05:35-05:43Z) yet nearestRanged went
+// 16.4 -> 13.4 -> 13.1 -> 8.9 -> 11.7 and distAnchor looped 20 -> 11 ->
+// 14, so the risk<0.75 exit never fired; night sealed mid-tunnel before
+// the ascent, and the next dawn repeated it. Food 11 -> 9, zero logs /
+// food / tools across two daytimes. Continuing to tunnel is priced by
+// evidence: threat actually receding per segment, net displacement
+// efficiency, and the remaining daylight budget (mechanism: surface
+// hostiles first spawn tod13188 clear; ascent dig time is observed
+// secs/segment x solid blocks above). When the tunnel is not buying
+// safety or daylight no longer covers ascent + surface work, ascend in
+// the tunnel direction instead of tunnelling into the night seal. The
+// segment counts are evidence-sample / anti-runaway engineering bounds,
+// not strategy quotas.
+function migrationTunnelDecision (s = {}) {
+  const segments = Math.max(0, +s.segments || 0)
+  const displacement = Math.max(0, +s.displacement || 0)
+  const nearRanged = s.nearRanged == null ? 999 : +s.nearRanged
+  const nearStart = s.nearRangedStart == null ? nearRanged : +s.nearRangedStart
+  const distAnchor = s.distAnchor == null ? 999 : +s.distAnchor
+  const tod = s.tod == null ? 6000 : +s.tod
+  const riskNow = Math.max(Math.exp(-Math.min(60, nearRanged) / 16) * 3, Math.exp(-Math.min(60, distAnchor) / 18) * 1.4)
+  const efficiency = displacement / Math.max(1, segments)
+  const threatGain = Math.min(999, nearRanged) - Math.min(999, nearStart)
+  const secsToSpawn = tod < 13188 ? (13188 - tod) / 20 : tod > 23000 ? ((24000 - tod) + 13188) / 20 : 0
+  const secsPerSegment = Math.min(30, Math.max(5, +s.secsPerSegment || 15))
+  const ascentSecs = Math.max(1, +s.ascentBlocks || 12) * secsPerSegment
+  const daylightBudget = secsToSpawn - ascentSecs
+  const continueScore = +(threatGain * 0.35 + efficiency * 1.2 - segments * 0.04).toFixed(2)
+  let action = 'continue'; let why = 'tunnel still buying safety/daylight'
+  if (segments >= 8 && riskNow < 0.75) { action = 'ascend'; why = 'risk decayed' } else if (segments >= 6 && continueScore < 0) { action = 'ascend'; why = 'threat not receding / looping tunnel' } else if (segments >= 4 && daylightBudget < 90) { action = 'ascend'; why = 'daylight budget covers ascent, not more tunnel + surface work' }
+  return { action, why, riskNow: +riskNow.toFixed(2), efficiency: +efficiency.toFixed(2), threatGain: +threatGain.toFixed(1), secsToSpawn: Math.round(secsToSpawn), ascentSecs: Math.round(ascentSecs), daylightBudget: Math.round(daylightBudget), continueScore,
+    reason: 'AUDIT1355_MIGRATION_DAYLIGHT_EXIT_V1 ' + action + ' (' + why + ') segments=' + segments + ' displacement=' + displacement.toFixed(1) + ' efficiency=' + efficiency.toFixed(2) + ' threatGain=' + threatGain.toFixed(1) + ' risk=' + riskNow.toFixed(2) + ' secsToSpawn=' + Math.round(secsToSpawn) + ' ascentSecs=' + Math.round(ascentSecs) + ' continueScore=' + continueScore }
+}
+// AUDIT1455_MIGRATION_ASCENT_COMMIT_V1 (2026-12-23 audit-1455): the
+// AUDIT1355 ascend decision fired 06:38:54Z (segments=26, risk decayed)
+// but 06:39:13Z logged MIGRATION_V1 done ascended=0 surfaced=false.
+// Two defects: (1) the hand-rolled ascent dug only the front dy1/dy2
+// cells, never its own ceiling, so the jump head-clipped and the step
+// was never gained, then a single no-progress check broke the loop;
+// (2) completion was priced on horizontal tunnel displacement
+// (moved>=8 -> done/return true/zeroProgress reset), so an ascent that
+// gained zero height still declared success and handed off underground.
+// Completion is now surface evidence only (not enclosed, no roof);
+// anything else is an explicit ascent failure that keeps zeroProgress
+// evidence and returns false so callers fall through to escape/stair
+// alternatives instead of treating the migration as done. The ascent
+// itself reuses stairUp (3-high headroom clearing, direction commit,
+// dig-low fallback) with alternate-direction retries priced by actual
+// gainedY. Attempt bounds are anti-runaway engineering, not quotas.
+function migrationAscentDecision (s = {}) {
+  const surfaced = !!s.surfaced
+  const gainedY = +(s.gainedY || 0)
+  const ascended = Math.max(0, +(s.ascended || 0))
+  if (surfaced) return { complete: true, outcome: 'surfaced', reason: 'AUDIT1455_MIGRATION_ASCENT_COMMIT_V1 surfaced gainedY=' + gainedY.toFixed(1) + ' ascended=' + ascended }
+  return { complete: false, outcome: 'ascent_failed', reason: 'AUDIT1455_MIGRATION_ASCENT_COMMIT_V1 not surfaced (enclosed/roof evidence remains) gainedY=' + gainedY.toFixed(1) + ' ascended=' + ascended + '; horizontal displacement is not ascent completion' }
+}
+// AUDIT1455: nested escape digs run under the surface task's name
+// (gatherWood/collectFood), so the AUDIT0425 escapeEnclosed exemption
+// never applied and MINDCRAFT/COMBAT reflex interrupts killed stair
+// digs every few seconds (06:39:14/21/29Z) while the holding hostile
+// was stationary, distant and had dealt no damage. While an escape dig
+// owns the slot, reflex interrupts are evidence-conditional (shared
+// AUDIT1255 urgency: contact, measured approach ETA, fresh damage);
+// stationary no-approach/no-damage evidence lets the dig commit, true
+// closing/contact/damage interrupts immediately as before.
+function escapeDigInterruptDecision (s = {}) {
+  if (!s.escapeDigBusy) return { interrupt: true, reason: 'no escape dig owns the slot' }
+  const ev = s.evidence || {}
+  return ev.urgent ? { interrupt: true, reason: 'AUDIT1455 urgent evidence interrupts escape dig: ' + (ev.reason || '') }
+    : { interrupt: false, reason: 'AUDIT1455 escape dig commits, no urgent evidence: ' + (ev.reason || '') }
+}
+function escapeDigInterruptNow () {
+  if (!globalThis.__escapeDigBusy) return { interrupt: true, reason: 'no escape dig owns the slot' }
+  const now = Date.now()
+  if (globalThis.__escapeDigEvAt && now - globalThis.__escapeDigEvAt < 1000 && globalThis.__escapeDigEv) return globalThis.__escapeDigEv
+  let dec
+  try { dec = escapeDigInterruptDecision({ escapeDigBusy: true, evidence: coolingExemptEvidenceNow('fleeOrFight') }) } catch { dec = { interrupt: true, reason: 'AUDIT1455 evidence unavailable, reflex runs' } }
+  globalThis.__escapeDigEvAt = now; globalThis.__escapeDigEv = dec
+  return dec
+}
 async function tunnelMigrateAway (dec) {
   if (globalThis.__migrationBusy) return true
   if (memory.migration && memory.migration.nextTryAt && Date.now() < memory.migration.nextTryAt && !memory.migration.active && (memory.migration.segments || 0) < 3) return false // MIGRATION_V1 partial tunnel resumes immediately
@@ -12230,17 +12312,24 @@ async function tunnelMigrateAway (dec) {
     let dir = dirs[0]
     log('[migration] MIGRATION_V1 tunnelling away from dangerous respawn area dir=', dir.dx, dir.dz, 'score=', dir.score.toFixed(1), dec ? dec.reason : '', posStr())
     let segments = 0; let turns = 0
+    const _tunnelStartAt = Date.now()
+    const _nearRangedStart = (() => { const r = hostilesWithin(48).filter(h => ['pillager','skeleton','stray','drowned','witch'].includes(h.name)); return r.length ? r[0].d : 999 })()
     while (segments < 40 && bot.health > 0) { // engineering anti-runaway cap
       const p = bot.entity.position
       const distAnchor = anchor ? Math.hypot(p.x-anchor.x, p.z-anchor.z) : 999
       const nearRanged = (() => { const r = hostilesWithin(48).filter(h => ['pillager','skeleton','stray','drowned','witch'].includes(h.name)); return r.length ? r[0].d : 999 })()
-      // Exit when marginal risk reduction no longer beats digging cost:
-      // risk decays exponentially with distance from threat/anchor.
-      const riskNow = Math.max(Math.exp(-Math.min(60, nearRanged)/16) * 3, Math.exp(-Math.min(60, distAnchor)/18) * 1.4) // MIGRATION_V1 threat/anchor are the same danger, do not double-count
-      if (segments >= 8 && riskNow < 0.75) break
-      { const _breach = nearestHostile(3); if (_breach && !isEnclosedNow()) { log('[migration] hostile breached tunnel', _breach.name, 'sealing/fleeing'); await sealShelter(); break } }
       const tod = bot.time ? bot.time.timeOfDay : 6000
-      if (tod > 11500 && tod < 23000) { log('[migration] night falling mid-tunnel, sealing in place'); await sealShelter(); break }
+      // AUDIT1355_MIGRATION_DAYLIGHT_EXIT_V1: price continuing vs
+      // ascending now (threat trend, displacement efficiency, daylight
+      // budget for the ascent + surface work).
+      { const _feet = p.floored(); let _ascentBlocks = 0
+        for (let _dy = 2; _dy <= 26; _dy++) { const _b = bot.blockAt(_feet.offset(0, _dy, 0)); if (_b && _b.boundingBox === 'block') _ascentBlocks++ }
+        const _td = migrationTunnelDecision({ segments, displacement: Math.hypot(p.x - from.x, p.z - from.z), nearRanged, nearRangedStart: _nearRangedStart, distAnchor, tod, ascentBlocks: Math.max(1, _ascentBlocks), secsPerSegment: segments > 0 ? (Date.now() - _tunnelStartAt) / 1000 / segments : 15 })
+        if (_td.action === 'ascend') { log('[migration]', _td.reason, posStr()); break } }
+      { const _breach = nearestHostile(3); if (_breach && !isEnclosedNow()) { log('[migration] hostile breached tunnel', _breach.name, 'sealing/fleeing'); await sealShelter(); break } }
+      // Dusk before first spawn (tod13188 clear) is still light enough to
+      // ascend; only the spawn window seals in place.
+      if (tod >= 13188 && tod < 23000) { log('[migration] spawn darkness mid-tunnel, sealing in place'); await sealShelter(); break }
       setGoal('Migrate away from dangerous respawn area (tunnel ' + segments + ' blocks, threat ' + (nearRanged>=999?'gone':nearRanged.toFixed(0)) + ' away)')
       const feet = p.floored(); const prev = feet.clone()
       let blocked = false
@@ -12293,37 +12382,47 @@ async function tunnelMigrateAway (dec) {
       if (sealName) { try { await placeAt(prev.offset(0,1,0), sealName) } catch {} }
       if (segments % 6 === 0) log('[migration] tunnel progress', segments, 'blocks, distAnchor=', Math.round(distAnchor), 'nearestRanged=', nearRanged>=999?'gone':nearRanged.toFixed(1), posStr(), 'inv=', invStr())
     }
-    // Staircase up to the surface in the tunnel direction.
+    // AUDIT1455_MIGRATION_ASCENT_COMMIT_V1: ascend with stairUp (3-high
+    // headroom, direction commit, dig-low fallback) instead of the
+    // hand-rolled front-only dig whose jump head-clipped its own
+    // ceiling. Cap scales with the solid column above -- engineering
+    // anti-runaway bound, not a strategy quota. A failed attempt is
+    // re-priced by actual gainedY and retried in an alternate
+    // direction; only surface evidence completes the migration.
+    const _ascentStartY = bot.entity.position.y
     let ascended = 0
-    while (ascended < 14 && bot.health > 0 && (isEnclosedNow() || hasRoofAbove())) { // engineering cap
-      const feet = bot.entity.position.floored()
-      let blocked = false
-      for (const dy of [2,1]) {
-        const t = feet.offset(dir.dx, dy, dir.dz); const b = bot.blockAt(t)
-        if (!b || b.boundingBox !== 'block') { if (b && ['water','lava'].includes(b.name)) blocked = true; continue }
-        if (['bedrock','obsidian'].includes(b.name) || !await digBlock(b, ['iron_pickaxe','stone_pickaxe','wooden_pickaxe','stone_axe','wooden_axe'])) { blocked = true; break }
-      }
-      if (blocked) break
-      const step = bot.blockAt(feet.offset(dir.dx, 0, dir.dz))
-      if (step && ['lava','fire','soul_fire'].includes(step.name)) { log('[migration] DEATH211 lava step in ascent, stopping', posStr()); break }
-      const target = new Vec3(feet.x + dir.dx + 0.5, feet.y + (step && step.boundingBox === 'block' ? 1 : 0), feet.z + dir.dz + 0.5)
-      try { await bot.lookAt(target.offset(0, 0.8, 0)); bot.setControlState('forward', true); bot.setControlState('jump', true); await sleep(900) } catch {}
-      finally { bot.setControlState('forward', false); bot.setControlState('jump', false) }
-      await sleep(250)
-      if (bot.entity.position.y <= feet.y + 0.2 && Math.hypot(bot.entity.position.x-(feet.x+0.5), bot.entity.position.z-(feet.z+0.5)) < 0.6) break
-      ascended++
+    const _ascentCap = (() => { const _f = bot.entity.position.floored(); let _n = 0; for (let _dy = 2; _dy <= 30; _dy++) { const _b = bot.blockAt(_f.offset(0, _dy, 0)); if (_b && _b.boundingBox === 'block') _n++ } return Math.min(28, Math.max(14, _n + 6)) })()
+    const _ascentDirs = [[dir.dx, dir.dz], ...dirs.map(d => [d.dx, d.dz]).filter(d => !(d[0] === dir.dx && d[1] === dir.dz))]
+    let _ascentTries = 0
+    for (let _attempt = 0; _attempt < _ascentDirs.length && _ascentTries < 8 && bot.health > 0 && (isEnclosedNow() || hasRoofAbove()); _attempt++, _ascentTries++) { // engineering anti-runaway bound on ascent retries
+      const _todA = bot.time ? bot.time.timeOfDay : 6000
+      if (_todA >= 13188 && _todA < 23000 && isEnclosedNow()) { log('[migration] AUDIT1455 spawn window while sealed, ascent waits sealed instead of digging out into darkness', posStr()); break }
+      globalThis.__stairPref = _ascentDirs[_attempt]; globalThis.__stairPrefAt = Date.now()
+      const _yBefore = bot.entity.position.y
+      let _stairOk = false
+      try { _stairOk = await stairUp(_ascentCap, false) } catch (e) { log('[migration] AUDIT1455 stairUp attempt', _attempt, 'exception', e.message, posStr()) }
+      const _gained = bot.entity.position.y - _yBefore
+      ascended = Math.max(0, Math.round(bot.entity.position.y - _ascentStartY))
+      log('[migration] AUDIT1455 ascent attempt', _attempt, 'dir=', _ascentDirs[_attempt].join(','), 'stairOk=', _stairOk, 'gainedY=', _gained.toFixed(1), 'ascended=', ascended, 'enclosed=', isEnclosedNow(), 'roof=', hasRoofAbove(), posStr())
+      if (!isEnclosedNow() && !hasRoofAbove()) break
+      if (_gained > 0.5) _attempt = -1 // progress evidence: keep ascending from the new height, directions re-priced
     }
     const movedTotal = Math.hypot(bot.entity.position.x-from.x, bot.entity.position.z-from.z)
     const surfaced = !isEnclosedNow() && !hasRoofAbove()
-    memory.migration = { active: false, completedAt: Date.now(), from: { x: Math.round(from.x), y: Math.round(from.y), z: Math.round(from.z) },
+    const _ascentDec = migrationAscentDecision({ surfaced, gainedY: bot.entity.position.y - _ascentStartY, ascended })
+    // AUDIT1355: a dusk ascent that did not surface must not leave the
+    // bot exposed in the spawn window.
+    { const _tod = bot.time ? bot.time.timeOfDay : 6000; if (!surfaced && _tod >= 13188 && _tod < 23000 && !isEnclosedNow()) { log('[migration] AUDIT1355 ascent did not surface in spawn window, sealing', posStr()); try { await sealShelter() } catch {} } }
+    const _prevZero = (memory.migration && memory.migration.zeroProgress) || 0
+    memory.migration = { active: false, completedAt: _ascentDec.complete ? Date.now() : null, ascentFailedAt: _ascentDec.complete ? null : Date.now(), from: { x: Math.round(from.x), y: Math.round(from.y), z: Math.round(from.z) },
       to: { x: Math.round(bot.entity.position.x), y: Math.round(bot.entity.position.y), z: Math.round(bot.entity.position.z) },
-      segments, ascended, surfaced, zeroProgress: 0,
-      nextTryAt: movedTotal >= 8 ? 0 : Date.now() + 5 * 60 * 1000 }
+      segments, ascended, surfaced, zeroProgress: _ascentDec.complete ? 0 : _prevZero + 1,
+      nextTryAt: _ascentDec.complete ? 0 : Date.now() + 60 * 1000 }
     saveMemory()
-    if (movedTotal >= 8) { sheltered = false; bot.museSheltered = false }
-    setGoal(surfaced ? 'Rebuild basics away from dangerous respawn area' : 'Migrated underground, continue to surface/supplies')
-    log('[migration] MIGRATION_V1 done segments=', segments, 'ascended=', ascended, 'moved=', movedTotal.toFixed(1), 'surfaced=', surfaced, posStr(), 'hp=', bot.health.toFixed(1), 'inv=', invStr())
-    return movedTotal >= 8
+    if (_ascentDec.complete) { sheltered = false; bot.museSheltered = false }
+    setGoal(surfaced ? 'Rebuild basics away from dangerous respawn area' : 'Migration ascent failed underground, escape to surface/supplies')
+    log('[migration]', _ascentDec.complete ? 'MIGRATION_V1 done' : 'MIGRATION_V1 ascent_failed', _ascentDec.reason, 'segments=', segments, 'ascended=', ascended, 'moved=', movedTotal.toFixed(1), 'surfaced=', surfaced, posStr(), 'hp=', bot.health.toFixed(1), 'inv=', invStr())
+    return _ascentDec.complete
   } catch (e) {
     const _movedPartial = Math.hypot(bot.entity.position.x-from.x, bot.entity.position.z-from.z)
     log('[migration] MIGRATION_V1 interrupted', e.message, 'partialMoved=', _movedPartial.toFixed(1), posStr())
@@ -15165,7 +15264,11 @@ function surfaceClearDecision (i = {}) {
   return { clear, reason: clear ? 'not enclosed and not roofed-underground; surface reachable' : `still ${i.enclosed ? 'enclosed' : 'roofed-underground'}; escape must dig, not report clear` }
 }
 // Mindcraft modes.unstuck 改寫：被庇護所/地形封住時挖開一面牆離開，避免探索無路徑無限迴圈
-async function escapeIfEnclosed () {
+async function escapeIfEnclosed () { // AUDIT1455 wrapper: nested escape (under gatherWood/collectFood) owns the dig slot for evidence-conditional reflex interrupts
+  globalThis.__escapeDigBusy = (globalThis.__escapeDigBusy || 0) + 1
+  try { return await escapeIfEnclosedInner() } finally { globalThis.__escapeDigBusy = Math.max(0, (globalThis.__escapeDigBusy || 1) - 1) }
+}
+async function escapeIfEnclosedInner () {
   if (duskShelterHold()) { if (isEnclosedNow()) { sheltered = true; if (Date.now() - (globalThis.__escGuardLogAt || 0) > 30000) { globalThis.__escGuardLogAt = Date.now(); log('[escape guard] dusk near mob spawn, sealed treated as shelter, do not dig out tod=', nightRisk().tod, 'Seconds to mob spawn=', nightRisk().secondsToSpawn) } await sleep(4000) } return false } // audit1625死亡#44; audit0155守衛瞬間回false被呼叫端緊迴圈重試,8秒洗版7723行+CPU空轉,加退避+log節流
   // audit0155死亡#55:天亮封閉庇護內殭屍3.7-5格在外,脫困挖石被挖掘警戒連續中止後挖開封頂,殭屍貼身1.7格hp10->0三秒死。
   // 封閉且敵在外(>2.5格)貼近(<=9)且低血/貼身時先封閉等待敵離開或天亮燒死,不挖出;敵已突破<=2.5不等待交戰鬥/脫困。
