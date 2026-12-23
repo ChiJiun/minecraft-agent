@@ -4668,14 +4668,28 @@ function endermanNeutralDecision (i = {}) {
   // continuously. Fresh sighting (stillSecs~0), gaze, fresh damage and
   // displacement closing still collapse evidence as before.
   const contactFactor = 0.55 + 0.45 * (1 - Math.exp(-Math.max(0, dist) / 2.5))
-  const neutralEvidence = stillEvidence * calmClosing * (1 - gaze) * (1 - damageFresh) * contactFactor
+  // DEATH227_ENDERMAN_APPROACH_MEMORY_V1 (death #227, 2026-12-23 21:15
+  // Taipei): an enderman closed to 1.0 blocks (closing 2.9, neutral
+  // evidence 0.191) interrupting craftChain, then teleported away;
+  // instantaneous closing went negative, evidence rebuilt, fleeOrFight
+  // priced watch/no-action with 240s cooling, mineIron resumed at the
+  // same spot, and the enderman teleported back to 1.9 and killed
+  // hp20 -> 0 during a slow dig-in seal. Teleporting away after a
+  // contact approach is the aggro pattern, not neutrality: the decayed
+  // peak approach (hostileApproachMemoryNow, ~15s tau, proximity
+  // weighted) keeps provocation evidence collapsed until it decays.
+  // A stationary contact neutral (AUDIT1955) records no approach, so
+  // its evidence still builds; gaze/damage/closing unchanged.
+  const approachMemory = Math.max(0, i.approachMemory || 0)
+  const memoryCalm = 1 / (1 + Math.exp((approachMemory - 1.0) / 0.4))
+  const neutralEvidence = stillEvidence * calmClosing * memoryCalm * (1 - gaze) * (1 - damageFresh) * contactFactor
   const factor = Math.exp(-3.2 * neutralEvidence) // AUDIT0425: exp(-2.2) asymptote pressure 0.66>0.62 at 6.1 blocks count3 closing0.6 canSprint=false evidence0.888, interrupt every 5s aborted escape digging, food1 trapped enclosed; stronger continuous decay, fresh sighting (evidence~0) keeps full DEATH129 pricing, gaze/damage/contact restore
-  return { factor: +factor.toFixed(3), neutralEvidence: +neutralEvidence.toFixed(3), stillEvidence: +stillEvidence.toFixed(3), calmClosing: +calmClosing.toFixed(3), gazeRisk: +gaze.toFixed(3), reason: neutralEvidence > 0.5 ? 'long-observed neutral enderman, no provocation evidence' : 'provocation not ruled out' }
+  return { factor: +factor.toFixed(3), neutralEvidence: +neutralEvidence.toFixed(3), stillEvidence: +stillEvidence.toFixed(3), calmClosing: +calmClosing.toFixed(3), approachMemory: +approachMemory.toFixed(3), memoryCalm: +memoryCalm.toFixed(3), gazeRisk: +gaze.toFixed(3), reason: neutralEvidence > 0.5 ? 'long-observed neutral enderman, no provocation evidence' : 'provocation not ruled out' }
 }
 function endermanNeutralEvidenceNow (e) { // AUDIT1955 shared live inputs so every gate prices the same provocation evidence
   try {
     if (!e || e.name !== 'enderman' || typeof endermanNeutralDecision !== 'function') return { factor: 1, neutralEvidence: 0 }
-    return endermanNeutralDecision({ hostileDist: bot.entity.position.distanceTo(e.position), stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(e) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(e) : null })
+    return endermanNeutralDecision({ hostileDist: bot.entity.position.distanceTo(e.position), stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(e) : 0, approachMemory: typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(e) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(e) : null }) // DEATH227 approach memory
   } catch { return { factor: 1, neutralEvidence: 0 } }
 }
 // AUDIT0055B_DAY_SPIDER_NEUTRAL_V1 (2026-12-18 audit-0055): Day318 late
@@ -4758,7 +4772,7 @@ function sealedExitHostileDecision (i = {}) { // pure, unit-tested
   const effDist = Math.max(0, dist - (rangeTable[i.hostileName] || 0))
   const proximity = Math.exp(-effDist / 8)
   const neutral = i.hostileName === 'enderman' && typeof endermanNeutralDecision === 'function'
-    ? endermanNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, closingSpeed: i.closingSpeed, hostileClosingSpeed: i.hostileClosingSpeed, recentDamageMs: i.recentDamageMs, gazeAlignment: i.gazeAlignment })
+    ? endermanNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, closingSpeed: i.closingSpeed, hostileClosingSpeed: i.hostileClosingSpeed, approachMemory: i.approachMemory, recentDamageMs: i.recentDamageMs, gazeAlignment: i.gazeAlignment })
     : { factor: 1, neutralEvidence: 0 }
   // Sealed + vertical separation: no teleport destination inside the
   // pocket and surface level is dy away (enderman, /8 as before).
@@ -4801,7 +4815,7 @@ function sealedExitWaitDecision (i = {}) { // pure: which hostiles hold a sealed
   const list = i.hostiles || []
   const holding = []; const released = []
   for (const h of list) {
-    const dec = sealedExitHostileDecision({ hp: i.hp, armor: i.armor, shield: i.shield, enclosed: i.enclosed, hostileCount: list.length, hostileName: h.name, hostileDist: h.d, dy: h.dy, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed, closingSpeed: h.closingSpeed, recentDamageMs: h.recentDamageMs, gazeAlignment: h.gazeAlignment, exitWaterEvidence: i.exitWaterEvidence ?? h.exitWaterEvidence })
+    const dec = sealedExitHostileDecision({ hp: i.hp, armor: i.armor, shield: i.shield, enclosed: i.enclosed, hostileCount: list.length, hostileName: h.name, hostileDist: h.d, dy: h.dy, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed, closingSpeed: h.closingSpeed, approachMemory: h.approachMemory, recentDamageMs: h.recentDamageMs, gazeAlignment: h.gazeAlignment, exitWaterEvidence: i.exitWaterEvidence ?? h.exitWaterEvidence })
     // Enderman: priced wait (neutral evidence can release). Other
     // hostiles: aggro-by-mechanism envelope wait stands (death55/57/63
     // unchanged) OR the continuous priced wait beyond the envelope
@@ -4838,7 +4852,7 @@ function exitWaterEvidenceNow () { // DEATH154 sensor: fraction of blocks around
 function sealedExitThreatNow (radius = 16, envelopeDist = 12) {
   const hs = hostilesWithin(radius)
   const recentDamageMs = globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null
-  const inputs = hs.map(h => { let _los = true; try { _los = bot.canSeeEntity(h.e) } catch {}; return { name: h.name, d: h.d, e: h.e, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), los: _los, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0, recentDamageMs, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(h.e) : null } }) // DEATH218_222 los distinguishes wall-separated contact from a breached seal
+  const inputs = hs.map(h => { let _los = true; try { _los = bot.canSeeEntity(h.e) } catch {}; return { name: h.name, d: h.d, e: h.e, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), los: _los, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0, approachMemory: typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0, recentDamageMs, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(h.e) : null } }) // DEATH218_222 + DEATH227 los distinguishes wall-separated contact from a breached seal
   return sealedExitWaitDecision({ hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', enclosed: isEnclosedNow(), envelopeDist, exitWaterEvidence: exitWaterEvidenceNow(), hostiles: inputs })
 }
 function sealedExitHoldingList (holding) { // DEATH218_222: a contact hostile outside the seal wall (no LOS, no fresh damage) still holds the exit; the old d>2.5 filter assumed breach and dug out into a thunderstorm zombie at 1.8 blocks. LOS contact / fresh damage = breached, fight/escape owns it.
@@ -5056,9 +5070,24 @@ function hostileClosingSpeedNow (e) {
     const inst = Math.max(-8, Math.min(8, (dx * ux + dz * uz) / dt)) // engineering cap: teleport/chase approach prior scale, not a strategy threshold
     const w = Math.min(1, dt / 1.5)
     const closing = t.closing == null ? inst : t.closing * (1 - w) + inst * w
-    track[key] = { x: e.position.x, y: e.position.y, z: e.position.z, at: now, closing }
+    // DEATH227: decayed peak approach, proximity-weighted so a distant
+    // wander teleport toward the bot prices far less than a contact
+    // charge/teleport-in; read by hostileApproachMemoryNow.
+    const _decayedPeak = (t.peakApproach || 0) * Math.exp(-Math.max(0, now - (t.peakAt || now)) / 15000)
+    const _candidate = Math.max(0, closing) * Math.exp(-Math.max(0, d - 4) / 6)
+    const peakApproach = Math.max(_decayedPeak, _candidate)
+    track[key] = { x: e.position.x, y: e.position.y, z: e.position.z, at: now, closing, peakApproach, peakAt: _candidate >= _decayedPeak ? now : (t.peakAt || now) }
     if (Object.keys(track).length > 64) for (const k of Object.keys(track)) if (now - track[k].at > 600000) delete track[k]
     return closing
+  } catch { return 0 }
+}
+function hostileApproachMemoryNow (e) { // DEATH227 decayed peak approach evidence for endermanNeutralDecision
+  try {
+    if (!e) return 0
+    const track = globalThis.__hostileClosingTrack || {}
+    const t = track[String(e.id != null ? e.id : e.name)]
+    if (!t || !t.peakApproach) return 0
+    return +(t.peakApproach * Math.exp(-Math.max(0, Date.now() - (t.peakAt || Date.now())) / 15000)).toFixed(3)
   } catch { return 0 }
 }
 function sealedCoverHoldDecision (i = {}) {
@@ -5208,7 +5237,7 @@ function requestReflex (reason, ev) {
     // AUDIT0355: long-observed neutral enderman is watch information.
     try {
       if (near.name === 'enderman') { // AUDIT1955 contact-range neutral evidence is priced inside the decision, no binary dist gate
-        const _neu = endermanNeutralDecision({ hostileDist: nearD, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(near) : 0, hostileClosingSpeed: hostileClosingSpeedNow(near), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, gazeAlignment: gazeAlignmentNow(near) }) // AUDIT0655 same closing source as watchdog
+        const _neu = endermanNeutralDecision({ hostileDist: nearD, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(near) : 0, hostileClosingSpeed: hostileClosingSpeedNow(near), approachMemory: typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(near) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, gazeAlignment: gazeAlignmentNow(near) }) // AUDIT0655 same closing source as watchdog
         if (_neu.neutralEvidence > 0.65) { if (!globalThis.__inCombatReflex) globalThis.__combatReflex = false; if (Date.now() - (globalThis.__neutralHoldLogAt || 0) > 30000) { globalThis.__neutralHoldLogAt = Date.now(); log('[event bus] AUDIT0355_ENDERMAN_NEUTRAL_EVIDENCE_V1', _neu.reason, 'evidence=', _neu.neutralEvidence, near.name + '@' + nearD.toFixed(1), 'hp=', bot.health) } return }
       }
     } catch {}
@@ -5357,7 +5386,7 @@ function nonCombatInterruptDecision (i = {}) {
   const proximity = Math.exp(-effDist / 7)
   const _closingForPressure = ((ranged && i.los === false) || teleport) && !(i.recentDamageMs != null && i.recentDamageMs < 6000) && i.hostileClosingSpeed != null ? i.hostileClosingSpeed : (i.closingSpeed || 0) // AUDIT1725: no firing line -> bot's own motion toward a tree is not the skeleton approaching; relative closing resumes the moment LOS/damage exists // DEATH218_222: enderman 13.9 relative closing 3.5 was the bot's own gatherWood walk (moved 29.9 blocks), pressure 1.516 interrupted and digIn sealed in daylight; provocation/approach is the enderman's own displacement (AUDIT0655), fresh damage restores relative pricing
   const closing = 1 + Math.max(0, Math.min(1.6, _closingForPressure / 2.5))
-  const neutral = teleport && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, closingSpeed: i.closingSpeed, hostileClosingSpeed: i.hostileClosingSpeed, recentDamageMs: i.recentDamageMs, gazeAlignment: i.gazeAlignment }) : i.hostileName === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, hostileClosingSpeed: i.hostileClosingSpeed ?? i.closingSpeed, recentDamageMs: i.recentDamageMs, tod: i.tod, lightLevel: i.lightLevel }) : { factor: 1, neutralEvidence: 0 } // AUDIT0355 + AUDIT0655 + AUDIT0055B daylight spider neutral evidence
+  const neutral = teleport && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, closingSpeed: i.closingSpeed, hostileClosingSpeed: i.hostileClosingSpeed, approachMemory: i.approachMemory, recentDamageMs: i.recentDamageMs, gazeAlignment: i.gazeAlignment }) : i.hostileName === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: dist, stillSecs: i.stillSecs, hostileClosingSpeed: i.hostileClosingSpeed ?? i.closingSpeed, recentDamageMs: i.recentDamageMs, tod: i.tod, lightLevel: i.lightLevel }) : { factor: 1, neutralEvidence: 0 } // AUDIT0355 + AUDIT0655 + AUDIT0055B daylight spider neutral evidence
   // AUDIT1855_NEUTRAL_SEALED_EXIT_V1: three neutral endermen counted as
   // a full aggro pack; pack pressure from a neutral mob scales with the
   // same evidence that prices the nearest one.
@@ -5584,7 +5613,7 @@ setInterval(() => {
       if (Object.keys(_obs1325).length > 64) for (const k of Object.keys(_obs1325)) if (now - _obs1325[k].lastAt > 600000) delete _obs1325[k]
     } catch {}
     let armorPoints = 0; try { armorPoints = liveStatusDecision().armorPoints || 0 } catch {}
-    const dec = nonCombatInterruptDecision({ skill, hostileName: h.name, hostileDist: h.d, hostileCount: Math.max(1, hs.filter(x => x.los).length), closingSpeed, recentDamageMs: globalThis.__lastDamageAt ? now - globalThis.__lastDamageAt : null, hp: bot.health, canSprint: bot.food > 6, weapon: inv().some(x => /_(sword|axe)$/.test(x.name)), shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', armorPoints, enclosed: isEnclosedNow(), coverValue: shelterCoverValueNow(), lowCover: (() => { try { const _p = bot.entity.position.floored(); return bot.blockAt(_p.offset(0, 2, 0))?.boundingBox === 'block' } catch { return false } })(), los, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, gazeAlignment: gazeAlignmentNow(h.e), hostileClosingSpeed, sealedRangedObsSecs, tod: bot.time ? bot.time.timeOfDay : null, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), nightExposed: typeof nightExposed === 'function' ? nightExposed() : false }) // AUDIT0225 + AUDIT1325 no-fire observation + AUDIT0355 neutral evidence inputs + AUDIT0655 closing source
+    const dec = nonCombatInterruptDecision({ skill, hostileName: h.name, hostileDist: h.d, hostileCount: Math.max(1, hs.filter(x => x.los).length), closingSpeed, recentDamageMs: globalThis.__lastDamageAt ? now - globalThis.__lastDamageAt : null, hp: bot.health, canSprint: bot.food > 6, weapon: inv().some(x => /_(sword|axe)$/.test(x.name)), shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', armorPoints, enclosed: isEnclosedNow(), coverValue: shelterCoverValueNow(), lowCover: (() => { try { const _p = bot.entity.position.floored(); return bot.blockAt(_p.offset(0, 2, 0))?.boundingBox === 'block' } catch { return false } })(), los, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, gazeAlignment: gazeAlignmentNow(h.e), hostileClosingSpeed, approachMemory: typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0, sealedRangedObsSecs, tod: bot.time ? bot.time.timeOfDay : null, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), nightExposed: typeof nightExposed === 'function' ? nightExposed() : false }) // AUDIT0225 + AUDIT1325 no-fire observation + AUDIT0355 neutral evidence inputs + AUDIT0655 closing source
     if (!dec.interrupt) { // AUDIT1055: pricing below interrupt releases any leaked flag; fresh pressure re-sets it below
       const _stale1055b = combatReflexStaleDecision({ flagSet: !!globalThis.__combatReflex, inReflex: !!globalThis.__inCombatReflex, nearestDist: h.d, interrupt: false })
       if (_stale1055b.clear) { globalThis.__combatReflex = false; if (now - (globalThis.__staleCombatReflexLogAt || 0) > 30000) { globalThis.__staleCombatReflexLogAt = now; log('[combat interrupt] AUDIT1055_STALE_COMBAT_REFLEX_V1 cleared leaked flag', _stale1055b.reason, h.name + '@' + h.d.toFixed(1), 'pressure', dec.pressure, 'hp=', bot.health.toFixed(1), 'food=', bot.food) } }
@@ -15700,13 +15729,21 @@ function watchClosingDecision (s = {}) {
   const closing = measured < -0.5 ? measured : Math.max(measured, expected)
   const dist = Math.max(0, s.dist ?? 99)
   const eta = closing > 0.05 ? Math.max(0, dist - reach) / closing : Infinity
-  const urgency = eta === Infinity ? 0 : Math.exp(-eta / 5)
+  // DEATH227_CONTACT_WATCH_V1: already inside melee reach is urgency
+  // even on a zero/negative closing tick (teleport-in then pause, or
+  // wall-stuck contact); ETA alone priced that as Infinity/score 0
+  // and watch returned no-action beside the mob. Contact urgency
+  // decays continuously beyond reach and is discounted by neutral
+  // evidence (factor near 0 = long-observed neutral, AUDIT1955) and
+  // by no-LOS separation; it never bans watch at range.
+  const contactUrgency = Math.exp(-Math.max(0, dist - reach) / 2.5) * (0.25 + 0.75 * neutralFactor) * losFactor
+  const urgency = Math.max(eta === Infinity ? 0 : Math.exp(-eta / 5), contactUrgency)
   const vulnerability = (1 - Math.min(0.6, Math.max(0, s.armor || 0) * 0.12)) * (s.shield ? 0.8 : 1) * (s.weapon ? 0.6 : 1.6) *
     (1 + Math.max(0, 12 - (s.hp ?? 20)) / 24) * ((s.food ?? 20) <= 6 ? 1.2 : 1)
-  const score = urgency * vulnerability * Math.exp(-Math.abs(s.dy || 0) / 6) * (s.enclosed ? 0.3 : 1)
+  const score = urgency * vulnerability * Math.exp(-Math.abs(s.dy || 0) / 6) * (s.enclosed && s.los === false ? 0.3 : 1) // DEATH227 enclosed discount only when separated (no LOS); a mob inside the enclosure with LOS is not absorbed by walls
   const cooldownSecs = s.cooldownSecs == null ? 999 : Math.max(0, s.cooldownSecs)
   const repeatCost = cooldownSecs < 20 ? 0.25 * (1 - cooldownSecs / 20) : 0
-  return { score: +score.toFixed(3), eta: eta === Infinity ? null : +eta.toFixed(2), closing: +closing.toFixed(2),
+  return { score: +score.toFixed(3), eta: eta === Infinity ? null : +eta.toFixed(2), closing: +closing.toFixed(2), contactUrgency: +contactUrgency.toFixed(3),
     urgency: +urgency.toFixed(3), vulnerability: +vulnerability.toFixed(3), act: score > 0.42 + repeatCost }
 }
 function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
@@ -15724,7 +15761,7 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   // continuously as hp/food fall), minus approach exposure.
   const deathCost = 2 + Math.max(0, 16 - (s.hp ?? 20)) * 0.55 + Math.max(0, 10 - (s.food ?? 20)) * 0.12
   const expectedHpLoss = Math.min(s.hp ?? 20, (wc.ttk / Math.max(0.1, wc.ttd)) * (s.hp ?? 20) * 0.55)
-  const _neutralPre = h.name === 'enderman' && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: h.d, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed ?? h.closingSpeed, recentDamageMs: h.recentDamageMs, gazeAlignment: h.gazeAlignment }) : h.name === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: h.d, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed ?? h.closingSpeed, recentDamageMs: h.recentDamageMs, tod: h.tod ?? s.tod, lightLevel: h.lightLevel }) : { factor: 1, neutralEvidence: 0 } // AUDIT1955 + AUDIT0055B provocation evidence prices threat expectation
+  const _neutralPre = h.name === 'enderman' && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: h.d, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed ?? h.closingSpeed, approachMemory: h.approachMemory, recentDamageMs: h.recentDamageMs, gazeAlignment: h.gazeAlignment }) : h.name === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: h.d, stillSecs: h.stillSecs, hostileClosingSpeed: h.hostileClosingSpeed ?? h.closingSpeed, recentDamageMs: h.recentDamageMs, tod: h.tod ?? s.tod, lightLevel: h.lightLevel }) : { factor: 1, neutralEvidence: 0 } // AUDIT1955 + AUDIT0055B provocation evidence prices threat expectation
   const mechanismRisk = (h.name === 'creeper' ? Math.exp(-Math.max(0, h.d - 2) / 2.5) * 3.2 : ['enderman', 'witch'].includes(h.name) ? 1.6 : 0) * _neutralPre.factor
   const fightEU = wc.chance * (3.2 + threat.score * 1.4) + isolation * 0.5 - (1 - wc.chance) * deathCost - expectedHpLoss * 0.08 - mechanismRisk - surround.score * 0.9 - (realWeapon ? 0 : 1.1) - (ranged && !s.shield ? 0.8 : 0)
   // AUDIT1655_COMBAT_APPROACH_INFO_V1 (2026-12-16 audit 16:55 Taipei):
@@ -15800,7 +15837,7 @@ function combatSnapshot () {
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), nightTradeoff: nightTradeoff(), // NIGHT_TRADEOFF_V1:暴露是事實,是否庇護看權衡; audit0325白天敵對交戰鬥反射
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
     enclosed: (() => { try { return isEnclosedNow() } catch { return false } })(), scaffold: (() => { try { return scaffoldCount() } catch { return 0 } })(), lowCover: (() => { try { const _p = bot.entity.position.floored(); return bot.blockAt(_p.offset(0, 2, 0))?.boundingBox === 'block' } catch { return false } })(), // AUDIT1655 + DEATH129 2-high roof excludes enderman
-    hostiles: hostilesWithin(24).map(h => { let los = true; try { los = bot.canSeeEntity(h.e) } catch {}; const closingSpeed = typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0; return { name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z, los, closingSpeed: +closingSpeed.toFixed(2), hostileClosingSpeed: +closingSpeed.toFixed(2), /* AUDIT1955 displacement closing, last raw-velocity caller removed */ stillSecs: +hostileStillSecsNow(h.e).toFixed(1), gazeAlignment: gazeAlignmentNow(h.e), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, tod: bot.time ? bot.time.timeOfDay : null } }), fleeNoProgress: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? globalThis.__fleeNoProgress.count : 0, food: bot.food // batch3 threat facts + AUDIT1725 observation info
+    hostiles: hostilesWithin(24).map(h => { let los = true; try { los = bot.canSeeEntity(h.e) } catch {}; const closingSpeed = typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0; return { name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z, los, closingSpeed: +closingSpeed.toFixed(2), hostileClosingSpeed: +closingSpeed.toFixed(2), /* AUDIT1955 displacement closing, last raw-velocity caller removed */ stillSecs: +hostileStillSecsNow(h.e).toFixed(1), approachMemory: +(typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0).toFixed(3), gazeAlignment: gazeAlignmentNow(h.e), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, tod: bot.time ? bot.time.timeOfDay : null } }), fleeNoProgress: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? globalThis.__fleeNoProgress.count : 0, food: bot.food // batch3 threat facts + AUDIT1725 observation info
   }
 }
 async function placeBarrierToward (h) {
@@ -16000,7 +16037,7 @@ async function fleeOrFight () {
     // regardless of distance or kite cooldown; still/stale/geared watch
     // keeps returning false so field work is not held hostage.
     const _h0 = snap.hostiles[0] || {}
-    const _wc = watchClosingDecision({ name: h.name, dist: d, closingSpeed: _h0.closingSpeed, stillSecs: _h0.stillSecs, los: _h0.los, dy: _h0.dy, armor: snap.armor, shield: snap.shield, weapon: /_(sword|axe)$/.test(snap.weaponName || ''), hp: bot.health, food: bot.food, enclosed: snap.enclosed, cooldownSecs: (Date.now() - (globalThis.__watchMoveAwayAt || 0)) / 1000, neutralFactor: h.name === 'enderman' && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, closingSpeed: _h0.closingSpeed, recentDamageMs: _h0.recentDamageMs, gazeAlignment: _h0.gazeAlignment }).factor : h.name === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, hostileClosingSpeed: _h0.hostileClosingSpeed ?? _h0.closingSpeed, recentDamageMs: _h0.recentDamageMs, tod: _h0.tod }).factor : 1 }) // AUDIT0055B
+    const _wc = watchClosingDecision({ name: h.name, dist: d, closingSpeed: _h0.closingSpeed, stillSecs: _h0.stillSecs, los: _h0.los, dy: _h0.dy, armor: snap.armor, shield: snap.shield, weapon: /_(sword|axe)$/.test(snap.weaponName || ''), hp: bot.health, food: bot.food, enclosed: snap.enclosed, cooldownSecs: (Date.now() - (globalThis.__watchMoveAwayAt || 0)) / 1000, neutralFactor: h.name === 'enderman' && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, closingSpeed: _h0.closingSpeed, approachMemory: _h0.approachMemory, recentDamageMs: _h0.recentDamageMs, gazeAlignment: _h0.gazeAlignment }).factor : h.name === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, hostileClosingSpeed: _h0.hostileClosingSpeed ?? _h0.closingSpeed, recentDamageMs: _h0.recentDamageMs, tod: _h0.tod }).factor : 1 }) // AUDIT0055B
     if (!_wc.act) return false
     log('[combat survival] DEATH133 watch closing score', _wc.score, 'eta', _wc.eta, 'closing', _wc.closing, h.name, 'distance', d.toFixed(1), 'kiting instead of watch no-action', posStr())
     globalThis.__watchMoveAwayAt = Date.now(); const _p = bot.entity.position
