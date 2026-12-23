@@ -12314,6 +12314,47 @@ function escapeDigInterruptNow () {
   globalThis.__escapeDigEvAt = now; globalThis.__escapeDigEv = dec
   return dec
 }
+
+// DEATH229_TUNNEL_DIRECTION_EXPOSURE_V1 (death #229, 2026-12-23 21:37
+// Asia/Taipei): hp6/food14, no food/armor, pillager 8.9 away;
+// tunnelMigrateAway advanced only 5 blocks in 17s while threat distance
+// went 8.9 -> 6.2, then fell y66 -> 59 into water and was shot dead.
+// Direction score was awayThreat*6 + awayAnchor*4 - digCost over dy0/1
+// only: open-air cells cost 0 to "dig", so an exposed lakeshore line
+// beat a sealed dirt/stone tunnel whose dig cost is charged per cell,
+// and the floor (dy-1) was never probed, so missing/water floor read
+// as free. Mechanics info priced continuously instead: an open step
+// with no cover above is exposure to a ranged firing line
+// (exp(-dist/16) envelope, decayed by no-fire evidence -- long still
+// observation, no own approach, no landed damage -- and restored by
+// closing/fresh damage, scaled by low-hp vulnerability); missing
+// floor is bridge material/time or a fall, water floor is entering
+// water under fire, lava floor is DEATH211 full loss. Dig cost stays
+// in the score; it just no longer outvotes exposure when a firing
+// threat is actually evidenced, and a calm distant holder does not
+// block the cheap open direction forever.
+function migrationDirectionDecision (s = {}) {
+  const t = s.threat || {}
+  const dist = t.dist == null ? 999 : Math.max(0, +t.dist)
+  const hp = s.hp == null ? 20 : Math.max(0, +s.hp)
+  let obsSecs = Math.max(0, t.stillSecs || 0)
+  if (t.recentDamageMs != null) obsSecs = Math.min(obsSecs, Math.max(0, t.recentDamageMs) / 1000)
+  const calm = 1 / (1 + Math.exp((((t.closingSpeed) || 0) - 1.0) / 0.4))
+  const hpMargin = Math.max(0.2, Math.min(1, (hp - 4) / 16))
+  const geometry = t.los === false ? 1 : 1 / (1 + Math.exp(-(dist - 10) / 2))
+  const noFireEvidence = dist >= 999 ? 0 : (1 - Math.exp(-obsSecs / 25)) * calm * hpMargin * geometry
+  const noFireFactor = Math.exp(-2.6 * noFireEvidence)
+  const vulnerability = 1 + Math.max(0, 20 - hp) / 20
+  const exposurePerStep = dist >= 999 ? 0 : 4 * Math.exp(-dist / 16) * noFireFactor * vulnerability
+  const bridgeCost = s.hasBridge ? 2 : 9
+  const dirs = (s.candidates || []).map(c => {
+    const exposureCost = (c.exposedSteps || 0) * exposurePerStep
+    const floorCost = (c.missingFloorSteps || 0) * bridgeCost + (c.dropSteps || 0) * 3 + (c.waterFloorSteps || 0) * 6 + (c.lavaFloorSteps || 0) * 50
+    const score = (c.awayThreat || 0) * 6 + (c.awayAnchor || 0) * 4 - (c.digCost || 0) - exposureCost - floorCost
+    return { dx: c.dx, dz: c.dz, score: +score.toFixed(2), digCost: +(c.digCost || 0).toFixed(1), exposureCost: +exposureCost.toFixed(2), floorCost: +floorCost.toFixed(2), exposedSteps: c.exposedSteps || 0, missingFloorSteps: c.missingFloorSteps || 0, waterFloorSteps: c.waterFloorSteps || 0, lavaFloorSteps: c.lavaFloorSteps || 0 }
+  }).sort((a, b) => b.score - a.score)
+  return { dirs, exposurePerStep: +exposurePerStep.toFixed(3), noFireEvidence: +noFireEvidence.toFixed(3), noFireFactor: +noFireFactor.toFixed(3), reason: 'DEATH229_TUNNEL_DIRECTION_EXPOSURE_V1 exposure/step=' + exposurePerStep.toFixed(2) + ' dist=' + (dist >= 999 ? 'none' : dist.toFixed(1)) + ' noFire=' + noFireEvidence.toFixed(2) + ' hp=' + hp }
+}
 async function tunnelMigrateAway (dec) {
   if (globalThis.__migrationBusy) return true
   if (memory.migration && memory.migration.nextTryAt && Date.now() < memory.migration.nextTryAt && !memory.migration.active && (memory.migration.segments || 0) < 3) return false // MIGRATION_V1 partial tunnel resumes immediately
@@ -12330,17 +12371,42 @@ async function tunnelMigrateAway (dec) {
     const hardness = n => /bedrock|obsidian/.test(n) ? 99 : /water|lava/.test(n) ? 50
       : /stone|andesite|diorite|granite|deepslate|cobblestone|_ore$/.test(n) ? 2.6
       : /gravel|sand/.test(n) ? 1.1 : /dirt|grass|clay|mud|podzol|mycelium|snow|moss/.test(n) ? 0.5 : 1
-    const dirs = [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz]) => {
-      let cost = 0
-      for (let i = 1; i <= 10; i++) for (const dy of [0,1]) {
-        const b = bot.blockAt(bot.entity.position.floored().offset(dx*i, dy, dz*i))
-        cost += b && b.boundingBox === 'block' ? hardness(b.name) : 0
-        if (b && ['water','lava'].includes(b.name)) cost += 50
+    // DEATH229: probe the whole column per step (dy-1 floor, dy0/1
+    // body, dy2 cover) and price exposure/floor continuously; open
+    // air is not free under an evidenced firing line, and a missing
+    // or water floor is a fall/entry cost, not zero.
+    const _feet0 = bot.entity.position.floored()
+    const _cands229 = [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz]) => {
+      let cost = 0; let exposedSteps = 0; let missingFloorSteps = 0; let dropSteps = 0; let waterFloorSteps = 0; let lavaFloorSteps = 0
+      for (let i = 1; i <= 10; i++) {
+        let _bodySolid = false
+        for (const dy of [0,1]) {
+          const b = bot.blockAt(_feet0.offset(dx*i, dy, dz*i))
+          if (b && b.boundingBox === 'block') { cost += hardness(b.name); _bodySolid = true }
+          if (b && ['water','lava'].includes(b.name)) cost += 50
+        }
+        const _cover = bot.blockAt(_feet0.offset(dx*i, 2, dz*i))
+        if (!_bodySolid && !(_cover && _cover.boundingBox === 'block')) exposedSteps++
+        const _floor = bot.blockAt(_feet0.offset(dx*i, -1, dz*i))
+        if (_floor && ['lava','fire','soul_fire','magma_block'].includes(_floor.name)) lavaFloorSteps++
+        else if (_floor && _floor.name === 'water') waterFloorSteps++
+        else if (!_floor || _floor.boundingBox !== 'block') {
+          const _below = bot.blockAt(_feet0.offset(dx*i, -2, dz*i))
+          if (_below && ['lava','fire','soul_fire'].includes(_below.name)) lavaFloorSteps++
+          else if (_below && _below.name === 'water') waterFloorSteps++
+          else if (_below && _below.boundingBox === 'block') dropSteps++
+          else missingFloorSteps++
+        }
       }
       const awayThreat = threat ? (dx*(from.x-threat.x) + dz*(from.z-threat.z)) / Math.max(1, Math.hypot(from.x-threat.x, from.z-threat.z)) : 0
       const awayAnchor = anchor ? (dx*(from.x-anchor.x) + dz*(from.z-anchor.z)) / Math.max(1, Math.hypot(from.x-anchor.x, from.z-anchor.z)) : 0
-      return { dx, dz, score: awayThreat * 6 + awayAnchor * 4 - cost }
-    }).sort((a,b) => b.score - a.score)
+      return { dx, dz, digCost: cost, exposedSteps, missingFloorSteps, dropSteps, waterFloorSteps, lavaFloorSteps, awayThreat, awayAnchor }
+    })
+    const _threat229 = ranged[0] && ranged[0].e ? ranged[0] : null
+    let _los229 = true; try { if (_threat229) _los229 = bot.canSeeEntity(_threat229.e) } catch {}
+    const _dirDec229 = migrationDirectionDecision({ candidates: _cands229, hp: bot.health, hasBridge: ['cobblestone','cobbled_deepslate','dirt','gravel',...PLANKS].some(n => has(n)), threat: _threat229 ? { dist: _threat229.d, los: _los229, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(_threat229.e) : 0, closingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(_threat229.e) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null } : null })
+    const dirs = _dirDec229.dirs
+    log('[migration]', _dirDec229.reason, 'dirs=', dirs.map(d => d.dx + ',' + d.dz + ':' + d.score + '(dig' + d.digCost + '/exp' + d.exposureCost + '/floor' + d.floorCost + ')').join(' '))
     let dir = dirs[0]
     log('[migration] MIGRATION_V1 tunnelling away from dangerous respawn area dir=', dir.dx, dir.dz, 'score=', dir.score.toFixed(1), dec ? dec.reason : '', posStr())
     let segments = 0; let turns = 0
