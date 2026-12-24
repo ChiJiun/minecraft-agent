@@ -38,8 +38,15 @@ case "$mode" in
     else
       pkg="$(cd "$(dirname "$0")/.." && pwd)"
       if [ -d "$pkg/tests" ]; then
-        echo "deploy test gate: targeted tests"
-        (cd "$pkg" && node tests/test-comment-swallow.js && node tests/test-food-info.js && node tests/test-night-flee-surround.js && node tests/test-harness.js >/dev/null && node tests/test-no-hardcoded-numbers.js) || { echo "refusing deploy: deploy test gate failed"; exit 1; }
+        # DEPLOY_GATE_FULL_V1: the whole suite, so a bot.js missing a
+        # repo-side fix (whose test is in tests/) is refused before restart.
+        if [ -f "$pkg/tests/run-all.js" ]; then
+          echo "deploy test gate: full suite (tests/run-all.js)"
+          (cd "$pkg" && node tests/run-all.js) || { echo "refusing deploy: deploy test gate failed (npm test)"; exit 1; }
+        else
+          echo "deploy test gate: targeted tests"
+          (cd "$pkg" && node tests/test-comment-swallow.js && node tests/test-food-info.js && node tests/test-night-flee-surround.js && node tests/test-harness.js >/dev/null && node tests/test-no-hardcoded-numbers.js) || { echo "refusing deploy: deploy test gate failed"; exit 1; }
+        fi
       fi
     fi
     last_start=$("${SSH[@]}" 'systemctl show mc-bot -p ActiveEnterTimestamp --value')
