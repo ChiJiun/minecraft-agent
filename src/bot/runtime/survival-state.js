@@ -88,6 +88,31 @@ function dawnExitWait (hp, hostiles, tod, waitedMs) {
   return hp <= 12 || near[0].d <= 6
 }
 
+// DAWN_EXIT_CAP_V1 (2026-12-25 review, live: bot sat sealed at 08:28
+// game time, hp 9 / food 12 / no food, goal "Dawn low HP wait for remaining
+// enemies to clear", moving 1-2 blocks). Three holes in the old dawn wait:
+//  1. the 180s anti-deadlock cap only applied before tod 10000, so a priced
+//     holder (DEATH154, e.g. a drowned that never burns) could hold the exit
+//     all afternoon;
+//  2. waiting "for low hp" gains nothing when the bot cannot regenerate
+//     (food < 18 and no edible item carried), it only burns daylight;
+//  3. the wait clock was keyed to the exact block, so shuffling one block
+//     restarted it (the episode anchor below fixes that in bot.js).
+// Waiting still wins while a hostile is within 6, or low hp can actually
+// regenerate; the cap covers all daylight (tod < 12000) and is shorter when
+// waiting cannot heal (its only value then is a dawn mob burning/leaving).
+function dawnExitHoldDecision ({ hp = 20, hostiles = [], pricedHolders = 0, tod = 6000, waitedMs = 0, canRegen = true, capMs = 180000, noRegenCapMs = 60000 } = {}) {
+  const daylight = tod < 12000
+  const cap = canRegen ? capMs : noRegenCapMs
+  const near = (hostiles || []).filter(h => h.d <= 12 && !(tod < 10000 && (h.name === 'spider' || h.name === 'cave_spider'))).sort((a, b) => a.d - b.d)
+  if (!near.length && !pricedHolders) return { wait: false, reason: 'clear' }
+  if (daylight && waitedMs > cap) return { wait: false, reason: `daylight cap ${Math.round(cap / 1000)}s reached (canRegen=${canRegen})` }
+  if (near.length && near[0].d <= 6) return { wait: true, reason: `hostile ${near[0].name} at ${near[0].d.toFixed(1)}` }
+  if (near.length && hp <= 12) return { wait: true, reason: canRegen ? 'low hp, can regenerate' : 'low hp, waiting for hostile to burn/leave (no regen)' }
+  if (pricedHolders) return { wait: true, reason: 'priced holder beyond 12' }
+  return { wait: false, reason: 'hostile not close and hp ok' }
+}
+
 // A ridden entity sits within ~2 blocks of its rider. A vehicle that is
 // invalid, has no position, or is farther than 4 blocks is a stale local
 // state (#62). onGround is NOT used: physics stops while riding, so the
@@ -163,4 +188,4 @@ function checkInvariants ({ state, enclosure = {}, shelteredFlag = false, risk =
   return out
 }
 
-module.exports = { S, STATES: S, TABLE, DIRS, enclosureReport, scoreExitSides, dawnExitWait, isPhantomVehicle, classify, canPreempt, step, checkInvariants }
+module.exports = { S, STATES: S, TABLE, DIRS, enclosureReport, scoreExitSides, dawnExitWait, dawnExitHoldDecision, isPhantomVehicle, classify, canPreempt, step, checkInvariants }
