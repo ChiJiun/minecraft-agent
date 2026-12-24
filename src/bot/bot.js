@@ -16563,14 +16563,14 @@ function observeHostilesNow (entities) {
 function threatScoreDecision (s = {}, h = {}) {
   const mob = MOB_STATS[h.name] || { hp: 20, dmg: 3, interval: 1 }
   const d = Math.max(0.5, h.d ?? 12)
-  const ranged = ['skeleton', 'stray', 'pillager', 'drowned'].includes(h.name)
-  const reach = ranged ? 16 : h.name === 'creeper' ? 6 : 3.2 // mechanism: arrow range / explosion radius / melee reach
+  const ranged = ['skeleton', 'stray', 'pillager', 'drowned', 'witch'].includes(h.name) // DEATH244 witch splash potions are ranged magic, not melee
+  const reach = h.name === 'witch' ? 10 : ranged ? 16 : h.name === 'creeper' ? 6 : 3.2 // mechanism: witch potion throw ~10 / arrow range / explosion radius / melee reach
   const proximity = Math.exp(-Math.max(0, d - reach * 0.4) / (reach * 0.9))
   const approach = 1 + Math.max(0, Math.min(1.5, (h.closingSpeed ?? 0) / 4))
   const damageRate = (mob.dmg / mob.interval) / 3
   const losFactor = h.los === false ? 0.35 : 1
   const heightFactor = Math.exp(-Math.abs(h.dy || 0) / 5)
-  const defence = 1 - Math.min(0.65, (s.armor || 0) * 0.09 + (s.shield ? 0.22 : 0))
+  const defence = 1 - Math.min(0.65, (s.armor || 0) * 0.09 + (s.shield ? 0.22 : 0)) * (h.name === 'witch' ? 0.35 : 1) // DEATH244 poison/harming magic largely bypasses armor, splash bypasses shield facing
   const vulnerability = 1 + Math.max(0, (14 - (s.hp ?? 20))) / 14 + Math.max(0, (8 - (s.food ?? 20))) / 24
   const score = +(proximity * approach * damageRate * losFactor * heightFactor * defence * vulnerability).toFixed(3)
   return { score, proximity: +proximity.toFixed(3), approach: +approach.toFixed(2), damageRate: +damageRate.toFixed(2), losFactor, heightFactor: +heightFactor.toFixed(2), defence: +defence.toFixed(2), vulnerability: +vulnerability.toFixed(2), ranged }
@@ -16594,8 +16594,8 @@ function threatScoreDecision (s = {}, h = {}) {
 // distance/cooldown. A geared bot, a still/stale mob, or a no-LOS
 // enclosed mob keeps the old watch behaviour; nothing is banned.
 function watchClosingDecision (s = {}) {
-  const ranged = ['skeleton', 'stray', 'pillager', 'drowned'].includes(s.name)
-  const reach = ranged ? 16 : s.name === 'creeper' ? 6 : 3.2 // mechanism: arrow range / blast / melee reach
+  const ranged = ['skeleton', 'stray', 'pillager', 'drowned', 'witch'].includes(s.name) // DEATH244 witch inside potion envelope is already at contact
+  const reach = s.name === 'witch' ? 10 : ranged ? 16 : s.name === 'creeper' ? 6 : 3.2 // mechanism: witch potion ~10 / arrow range / blast / melee reach
   const prior = ranged ? 0.8 : s.name === 'spider' || s.name === 'cave_spider' ? 3 : s.name === 'creeper' ? 2.4 : s.name === 'enderman' ? 2.6 : 2.2
   const stillEvidence = 1 - Math.exp(-Math.max(0, s.stillSecs || 0) / 90)
   const losFactor = s.los === false ? 0.35 : 1
@@ -16643,7 +16643,7 @@ function watchClosingDecision (s = {}) {
 // firing line at the same speed). A fed, armored bot still prices a
 // short approach as worth it; nothing is banned.
 function death238RangedApproachDecision (s = {}, h = {}) {
-  const ranged = ['skeleton', 'stray', 'pillager', 'drowned'].includes(h.name)
+  const ranged = ['skeleton', 'stray', 'pillager', 'drowned', 'witch'].includes(h.name) // DEATH244 closing through splash-potion envelope is priced too
   if (!ranged) return { cost: 0, expectedHp: 0, approachSecs: 0, shots: 0, reason: 'not-ranged' }
   const mob = MOB_STATS[h.name] || { hp: 20, dmg: 3, interval: 1.6 }
   const closingDist = Math.max(0, (h.d ?? 0) - 3.2)
@@ -16708,6 +16708,42 @@ function death242SealVsFleeDecision (s = {}, h = {}) {
   const fleePenalty = Math.min(3, fleeExpectedHp / hp * vulnerability)
   const digInBonus = Math.max(-1.5, Math.min(3, (fleeExpectedHp - sealExpectedHp) / hp * vulnerability))
   return { digInBonus: +digInBonus.toFixed(3), fleePenalty: +fleePenalty.toFixed(3), separationRate: +separationRate.toFixed(2), sealSecs, fleeExpectedHp: +fleeExpectedHp.toFixed(2), sealExpectedHp: +sealExpectedHp.toFixed(2), vulnerability: +vulnerability.toFixed(3), reason: 'DEATH242 sealVsFlee sep=' + separationRate.toFixed(1) + ' sealSecs=' + sealSecs + ' fleeExpHp=' + fleeExpectedHp.toFixed(1) + ' sealExpHp=' + sealExpectedHp.toFixed(1) + ' digInBonus=' + digInBonus.toFixed(2) + ' fleePenalty=' + fleePenalty.toFixed(2) }
+}
+// DEATH244_WITCH_MAGIC_ENVELOPE_V1 (death #244, 2026-12-25 00:58
+// Taipei): stone shore, hp9, no armor, no carried food, witch ~9.9
+// blocks with LOS. threatScoreDecision/watchClosingDecision priced
+// witch as melee (reach 3.2): threat 0.006, closingScore 0.001,
+// watch 0.864 won, fleeOrFight policy-deferred with 240s cooling,
+// position barely moved (-3.4,64,968.5 -> 969.5) while splash
+// potions landed hp9 -> 8 -> 7 -> 4 -> 2 -> 1 -> 0 in ~32s.
+// Mechanics: a witch throws splash potions (poison/harming/
+// slowness/weakness) from ~10 blocks; poison and harming are magic
+// damage armor does not absorb and splash area ignores shield
+// facing, and slowness/weakness degrade the escape itself. Inside
+// the envelope with LOS the witch is already at contact -- closing
+// speed ~0 is a firing position, not safety. Exposure is continuous:
+// envelope distance, LOS/cover, fresh-damage evidence, hp/armor/
+// shield/carried-food vulnerability, and defer/no-progress evidence
+// (each deferred round inside the envelope is more expected potion
+// damage, so flee/barrier/digIn gain value instead of cooling
+// empty). A witch far outside the envelope, behind cover with no
+// damage, or vs a geared fed bot keeps watch/fight pricing.
+function death244WitchMagicDecision (s = {}, h = {}) {
+  if (h.name !== 'witch') return { exposure: 0, watchPenalty: 0, fleeBonus: 0, digInBonus: 0, fightPenalty: 0, reason: 'not-witch' }
+  const dist = Math.max(0, h.d ?? 99)
+  const envelope = 1 / (1 + Math.exp((dist - 10) / 2.2)) // mechanism: splash-potion throw envelope ~10
+  const losFactor = h.los === false ? (s.enclosed ? 0.08 : 0.3) : 1
+  const damageFresh = h.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, h.recentDamageMs) / 8000)
+  const stillEvidence = 1 - Math.exp(-Math.max(0, h.stillSecs || 0) / 60)
+  const noFire = damageFresh > 0.05 ? 0 : stillEvidence * (h.los === false ? 0.8 : 0.35) // long no-damage observation decays, weaker with open LOS; a landed potion resets it
+  const vulnerability = (0.7 + 0.9 * Math.max(0, 20 - (s.hp ?? 20)) / 20) *
+    (1 / (1 + Math.max(0, s.armor || 0) * 0.06)) * (s.shield ? 0.9 : 1) *
+    ((s.cooked || 0) > 0 ? 0.8 : 1.2) * (1 + 0.3 * Math.max(0, 6 - (s.food ?? 20)) / 6)
+  const deferEvidence = 1 - Math.exp(-Math.max(0, s.fleeNoProgress || 0) / 2) // deferred/no-separation rounds inside the envelope compound expected damage
+  const exposure = envelope * losFactor * vulnerability * (1 - 0.7 * noFire) * (1 + damageFresh) * (1 + 0.6 * deferEvidence)
+  return { exposure: +exposure.toFixed(3), envelope: +envelope.toFixed(3), damageFresh: +damageFresh.toFixed(3), vulnerability: +vulnerability.toFixed(3),
+    watchPenalty: +(exposure * 1.1).toFixed(3), fleeBonus: +(exposure * 0.9).toFixed(3), digInBonus: +(exposure * 0.55).toFixed(3), fightPenalty: +(exposure * 0.5).toFixed(3),
+    reason: 'DEATH244 witchMagic d=' + dist.toFixed(1) + ' envelope=' + envelope.toFixed(2) + ' exposure=' + exposure.toFixed(2) + ' fresh=' + damageFresh.toFixed(2) + ' defer=' + deferEvidence.toFixed(2) }
 }
 function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   const hs = (s.hostiles || []).filter(h => h.d < 32).sort((a, b) => a.d - b.d)
@@ -16776,19 +16812,20 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   const escapePenalty = noSprint * mobChase * Math.exp(-Math.max(0, h.d - 3) / 12) * 1.1 * neutral.factor
   const sealExposure = typeof death240SealExposureDecision === 'function' ? death240SealExposureDecision(s, h) : { cost: 0 } // DEATH240 standing still placing seal blocks at contact under fresh hits is exposure, not cover
   const sealVsFlee242 = typeof death242SealVsFleeDecision === 'function' ? death242SealVsFleeDecision(s, h) : { digInBonus: 0, fleePenalty: 0 } // DEATH242 expected-damage seal vs flee
+  const witch244 = typeof death244WitchMagicDecision === 'function' ? death244WitchMagicDecision(s, h) : { watchPenalty: 0, fleeBonus: 0, digInBonus: 0, fightPenalty: 0, reason: '' } // DEATH244 witch magic envelope exposure
   const utilities = {
-    fight: +(fightEU - (h.d > 4 ? approachCost + rangedApproach.cost : rangedApproach.cost * 0.2)).toFixed(3),
-    approachFight: +(fightEU - approachCost + isolation * 0.35 - rangedApproach.cost).toFixed(3),
-    watch: +(0.35 - threatEff * 1.5 - closingDec.score * 1.2 + Math.min(0.35, h.d / 40) + obs.stillEvidence * 0.2 - (teleportMob && !s.lowCover ? coverBonus * 0.9 : 0) + (teleportMob && s.lowCover ? 1.2 : 0)).toFixed(3), // DEATH129
-    flee: +(threatEff * 2.4 + closingDec.score * 1.0 - 0.35 - (s.nightExposed ? 0.15 : 0) - noProgressCost - escapePenalty - sealVsFlee242.fleePenalty - (teleportMob ? coverBonus * 0.55 : 0)).toFixed(3), // DEATH129 + DEATH144 + DEATH242 flee exposure expected damage
+    fight: +(fightEU - (h.d > 4 ? approachCost + rangedApproach.cost : rangedApproach.cost * 0.2) - witch244.fightPenalty).toFixed(3), // DEATH244
+    approachFight: +(fightEU - approachCost + isolation * 0.35 - rangedApproach.cost - witch244.fightPenalty).toFixed(3), // DEATH244
+    watch: +(0.35 - threatEff * 1.5 - closingDec.score * 1.2 + Math.min(0.35, h.d / 40) + obs.stillEvidence * 0.2 - (teleportMob && !s.lowCover ? coverBonus * 0.9 : 0) + (teleportMob && s.lowCover ? 1.2 : 0) - witch244.watchPenalty).toFixed(3), // DEATH129 + DEATH244 watch inside potion envelope is exposure
+    flee: +(threatEff * 2.4 + closingDec.score * 1.0 - 0.35 - (s.nightExposed ? 0.15 : 0) - noProgressCost - escapePenalty - sealVsFlee242.fleePenalty - (teleportMob ? coverBonus * 0.55 : 0) + witch244.fleeBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH242 + DEATH244 separation breaks the potion envelope
     pillarOrFlee: +((s.scaffold || 0) >= 3 ? threatEff * 1.7 + coverBonus * 0.75 - 0.35 - noProgressCost : -9).toFixed(3), // DEATH129 pillar+cap fallback when digging cover is impossible
-    barrierFlee: +(threatEff * 2.1 + closingDec.score * 0.7 + (ranged || h.name === 'creeper' ? 0.75 : -0.25) * barrierExposure - 0.3 - noProgressCost - escapePenalty * 0.55 - sealVsFlee242.fleePenalty * 0.55).toFixed(3), // DEATH144 + DEATH242 barrier slows pursuit, partial flee exposure
-    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor).toFixed(3), // DEATH129 + DEATH144 + DEATH240 + DEATH242 seal-vs-flee expected damage
+    barrierFlee: +(threatEff * 2.1 + closingDec.score * 0.7 + (ranged || h.name === 'creeper' ? 0.75 : -0.25) * barrierExposure - 0.3 - noProgressCost - escapePenalty * 0.55 - sealVsFlee242.fleePenalty * 0.55 + witch244.fleeBonus * 0.85).toFixed(3), // DEATH144 + DEATH242 + DEATH244 barrier breaks splash LOS
+    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor + witch244.digInBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH240 + DEATH242 + DEATH244 sealing breaks splash LOS
     fleeEat: +(threatEff * 1.8 + closingDec.score * 0.6 + ((s.cooked || 0) > 0 ? Math.max(0, 12 - (s.hp ?? 20)) * 0.16 + 0.35 : -1.1) - escapePenalty - sealVsFlee242.fleePenalty).toFixed(3) // DEATH144 + DEATH242 fleeEat hp desire only counts with food to eat
   }
   if (h.d <= 4) utilities.approachFight = -99 // already in reach: fight is the same act without approach cost (mechanism)
   const action = Object.entries(utilities).sort((a, b) => b[1] - a[1])[0][0]
-  return { action, target: h.name, sealExposure, sealVsFlee242, neutralEvidence: neutral.neutralEvidence, neutralFactor: neutral.factor, winChance: wc.chance, surround, threat, obs, closing: closingDec, threatEff: +threatEff.toFixed(3), rangedApproach, utilities, expectedHpLoss: +expectedHpLoss.toFixed(1), record: action === 'fight' || action === 'approachFight', reason: 'expected utility argmax ' + JSON.stringify(utilities) + ' threat=' + threat.score + ' win=' + wc.chance + ' (kill ' + wc.ttk + 's/survival ' + wc.ttd + 's) surround=' + surround.score + ' DEATH133 closingScore=' + closingDec.score + ' eta=' + closingDec.eta + ' ' + rangedApproach.reason + ' ' + (sealVsFlee242.reason || '') }
+  return { action, target: h.name, sealExposure, sealVsFlee242, witch244, neutralEvidence: neutral.neutralEvidence, neutralFactor: neutral.factor, winChance: wc.chance, surround, threat, obs, closing: closingDec, threatEff: +threatEff.toFixed(3), rangedApproach, utilities, expectedHpLoss: +expectedHpLoss.toFixed(1), record: action === 'fight' || action === 'approachFight', reason: 'expected utility argmax ' + JSON.stringify(utilities) + ' threat=' + threat.score + ' win=' + wc.chance + ' (kill ' + wc.ttk + 's/survival ' + wc.ttd + 's) surround=' + surround.score + ' DEATH133 closingScore=' + closingDec.score + ' eta=' + closingDec.eta + ' ' + rangedApproach.reason + ' ' + (sealVsFlee242.reason || '') + ' ' + (witch244.reason || '') }
 }
 function hostilesWithin (r = 16) {
   return Object.values(bot.entities)
