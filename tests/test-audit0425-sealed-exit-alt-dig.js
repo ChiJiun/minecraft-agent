@@ -19,13 +19,16 @@
 // (DEATH127 dig vigilance still aborts on closing/contact/damage).
 const fs = require('fs'); const assert = require('assert'); const path = require('path')
 const src = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
+globalThis.death236UnstuckYieldDecision = require('./harness/extract').globalDecl('death236UnstuckYieldDecision') // test harness: bot.js helper the extracted code calls
 assert.ok(src.includes('AUDIT0425_SEALED_EXIT_ALT_DIG_V1'), 'marker')
 assert.ok(src.includes('sealedExitAltDigNow(_holdU)'), 'unstuck guard prices alt-dig')
 assert.ok(src.includes('sealedExitAltDigNow(_holdAfterE)'), 'escape guard prices alt-dig')
-assert.ok(src.includes('sealedWaitAccumNow(sealedExitThreatNow(24, 9)'), 'watchdog accumulates shared sealed-wait clock')
+assert.ok(/sealedWaitAccumNow\((sealedExitHoldingList\()?sealedExitThreatNow\(24, 9\)/.test(src), 'watchdog accumulates shared sealed-wait clock') // later wrapped in sealedExitHoldingList
 assert.ok(!src.includes('__escWaitKey'), 'cell-keyed wait clock gone')
-assert.ok(src.includes("'unstuck', 'digIn', 'escapeEnclosed']"), 'escapeEnclosed combat-interrupt exempt')
-assert.ok(src.includes("'unstuck','digIn','escapeEnclosed']"), 'escapeEnclosed mindcraft-reflex exempt')
+// exemption lists may be reordered/extended; each must still hold all three
+const _exempt = [...src.matchAll(/\[[^\]\n]{0,240}\]/g)].map(m => m[0]).filter(a => ['unstuck', 'digIn', 'escapeEnclosed'].every(k => a.includes("'" + k + "'")))
+assert.ok(_exempt.some(a => a.includes(", 'escapeEnclosed'")), 'escapeEnclosed combat-interrupt exempt')
+assert.ok(_exempt.some(a => a.includes(",'escapeEnclosed'")), 'escapeEnclosed mindcraft-reflex exempt')
 const seg = src.slice(src.indexOf('function endermanNeutralDecision'), src.indexOf('function gazeAlignmentNow'))
 const { sealedExitWaitDecision, sealedExitAltDigDecision, nonCombatInterruptDecision } =
   new Function(seg + ';' + src.slice(src.indexOf('function nonCombatInterruptDecision'), src.indexOf('// AUDIT1055_STALE_COMBAT_REFLEX_V1')) + ';return {sealedExitWaitDecision, sealedExitAltDigDecision, nonCombatInterruptDecision}')()

@@ -47,7 +47,7 @@ assert.strictEqual(scarce.fuelCapacity, 0)
 // KB coverage: furnace detail + new game-rule categories
 const kb = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data/knowledge.json'), 'utf8'))
 const cats = kb.humanTechniques.categories
-assert.strictEqual(Object.keys(cats).length, 28)
+assert.ok(Object.keys(cats).length >= 28, 'KB categories ' + Object.keys(cats).length) // grows as categories are added
 const smelt = cats.smeltingFuel.rules.join('\n')
 for (const kw of ['lava bucket 100', 'coal block 80', 'dried kelp block 20', 'blaze rod 12', 'blast furnace', 'hopper', 'charcoal']) assert(smelt.includes(kw), kw)
 for (const cat of ['brewingPotions', 'redstoneBasics', 'dimensionTravel', 'workstations']) assert(cats[cat] && cats[cat].rules.length >= 3, cat)

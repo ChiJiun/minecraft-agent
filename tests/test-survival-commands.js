@@ -16,7 +16,7 @@ const root = path.join(__dirname, '..');
   const skillsBlock = bot.match(/const SKILLS = \{([\s\S]*?)\n\}/)[1];
   const skillIds = [...skillsBlock.matchAll(/^  (\w+): \{ requires:/gm)].map(m => m[1]);
   const blocksIds = [...bot.match(/const BLOCKS43 = \[(.*?)\]/)[1].matchAll(/'(\w+)'/g)].map(m => m[1]);
-  assert.strictEqual(skillIds.length, 45);
+  assert.ok(skillIds.length >= 45, 'SKILLS count ' + skillIds.length); // grows with new skills (46 after BOAT_SKILL_V1); coverage checked below
   assert.deepStrictEqual([...blocksIds].sort(), [...skillIds].sort());
   const registered = SURVIVAL_SKILLS.map(s => s.id);
   for (const id of skillIds) assert(registered.includes(id), `missing skill ${id}`);
@@ -35,7 +35,7 @@ const root = path.join(__dirname, '..');
   // weak verify is declared, not disguised as a delta
   const weak = SURVIVAL_SKILLS.filter(s => s.verify.kind === 'executorReported').map(s => s.id).sort();
   assert.deepStrictEqual(weak, ['collectDrops', 'discardJunk', 'dragonFight', 'enchantGear',
-    'farmAutomation', 'pillarUp', 'bridgeSneak', 'placeTorch', 'tradeVillager'].sort());
+    'farmAutomation', 'pillarUp', 'bridgeSneak', 'placeTorch', 'tradeVillager', 'respawnChest'].sort());
 
   // --- not wired: nothing executes, status says so ---
   let r = await S.dispatchSurvivalSkill('gatherWood', null);
@@ -121,7 +121,8 @@ const root = path.join(__dirname, '..');
   assert(activeIds({ hostileDist: 5 }).includes('self_preservation'));
   assert(activeIds({ creeperDist: 8 }).includes('cowardice'));
   assert(!activeIds({ skeletonDist: 12, inventory: { shield: 1 } }).includes('cowardice'));
-  assert(activeIds({ food: 10 }).includes('hunger'));
+  assert(activeIds({ food: 10, inventory: { bread: 1 } }).includes('hunger'));
+  assert(!activeIds({ food: 10 }).includes('hunger'), 'audit-1455: no edible item -> hunger mode stays off');
   assert(activeIds({ offhandMismatch: true }).includes('offhand'));
   assert(activeIds({ stuckSeconds: 25, netDisplacement: 1, pathLength: 9 }).includes('anti_circle'));
   assert(!activeIds({ stuckSeconds: 25, netDisplacement: 5, pathLength: 9 }).includes('anti_circle'));

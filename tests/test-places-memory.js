@@ -14,5 +14,5 @@ P.validate(p, [3, 64, 4], () => ({ name: 'air' }), now); assert.strictEqual(p.be
 assert.strictEqual(P.nearest(p, ['home', 'bed'], [0, 64, 0]).kind, 'home')
 assert.ok(P.summary(p, [0, 64, 0]).join(' ').includes('箱子'))
 const brief = buildBrief({ self: { pos: [10, 64, 20], hp: 20, food: 20 } })
-assert.ok(brief.text.includes('位置 10,64,20'), brief.text)
+assert.ok(brief.text.includes('Position 10,64,20'), brief.text) // brief English since 36c5589
 console.log('test-places-memory PASS')

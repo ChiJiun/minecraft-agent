@@ -9,6 +9,7 @@
 // closing, or damage restores full pricing.
 const fs = require('fs'); const assert = require('assert'); const path = require('path')
 const src = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
+globalThis.death236UnstuckYieldDecision = require('./harness/extract').globalDecl('death236UnstuckYieldDecision') // test harness: bot.js helper the extracted code calls
 assert.ok(src.includes('AUDIT1025_STATIONARY_UNREACHABLE_DIG_V1'), 'marker')
 assert.ok(src.includes('stillSecs: h && typeof hostileStillSecsNow'), 'dig caller passes observation clock')
 function extract (name) { const m = src.match(new RegExp('function ' + name + ' \\([\\s\\S]*?\\n}')); assert.ok(m, name); return m[0] }

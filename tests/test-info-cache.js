@@ -1,6 +1,7 @@
 // INFO_CACHE_V1: info memory is the cache - every sighting/opening/state change is written
 const fs = require('fs'); const path = require('path'); const assert = require('assert')
 const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
+globalThis.executionFeedbackSummary = require('./harness/extract').globalDecl('executionFeedbackSummary') // test harness: bot.js helper the extracted code calls
 assert(src.includes('INFO_CACHE_V1'))
 for (const n of ['recordChestSeen', 'recordChestRemoved', 'infoBackfill', 'INFO_CONTAINERS', 'INFO_BEDS', 'INFO_RESOURCE_BLOCKS']) assert(src.includes(n), n)
 // roadside chest opening must record contents (the historical leak)

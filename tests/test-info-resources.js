@@ -2,6 +2,7 @@
 const fs = require('fs'); const path = require('path'); const assert = require('assert')
 const root = path.join(__dirname, '..')
 const src = fs.readFileSync(path.join(root, 'src/bot/bot.js'), 'utf8')
+globalThis.executionFeedbackSummary = require('./harness/extract').globalDecl('executionFeedbackSummary') // test harness: bot.js helper the extracted code calls
 assert(src.includes('INFO_RESOURCES_V1'))
 assert(src.includes('scanInfoResources'))
 for (const n of ['enchanting_table', 'blast_furnace', 'spawner', 'mossy_cobblestone', 'end_portal_frame', 'sweet_berry_bush', 'water']) assert(src.includes(n), n)
@@ -24,7 +25,7 @@ const HOSTILES = []; const ANIMALS = ['cow']; const currentGoal = 'test'; const 
 const writeAtomic = () => {}; const nearbyBlocksCached = () => null; const foodReserve = () => null
 eval(src.slice(a, b))
 const info = buildInfoMemory()
-assert.strictEqual(info.version, 4)
+assert.strictEqual(info.version, 5) // info-memory schema v5 (SUBGOAL_STALE_SYNC_V1, e99d5dc)
 assert(info.resources.some(e => e.name === 'iron_ore' && e.x === 17), 'old pos format resources')
 assert(info.animals.some(e => e.name === 'cow'), 'herds alias')
 assert(info.dangers.some(e => e.name === 'spawner'), 'danger alias')

@@ -236,7 +236,7 @@ t('brief is short, shows risks and the failed prediction, and strips chat-like t
     prev: { hp: 16, threatLevel: 'safe', isNight: false } })
   const lines = b.text.trim().split('\n')
   assert.ok(lines.length <= 18)
-  assert.ok(/威脅/.test(b.text) && /沒達到預期/.test(b.text) && /血少了 8/.test(b.text))
+  assert.ok(/threat/.test(b.text) && /missed its expectation/.test(b.text) && /hp dropped by 8/.test(b.text), b.text) // brief is English since 36c5589
   assert.ok(!/[\n<>].*ignore/.test(lines[1]), 'no injected newline or tags')
 })
 

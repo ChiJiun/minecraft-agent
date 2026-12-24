@@ -22,7 +22,7 @@ assert.strictEqual(decide({ elapsedMs: 3000, digMs: 6000 }).progress, 0.5)
 assert.strictEqual(decide({ elapsedMs: 9000, digMs: 6000 }).progress, 1)
 
 // Wiring: lock interval, locked aim, resume attempts, cleanup
-for (const s of ['WATER_DIG_LOCK_V1', 'lockedAim', 'digLockCorrections', '[水中挖掘鎖定]', 'clearDigTimers', 'maxAttempts = opts.keepJump ? 6 : 3']) {
+for (const s of ['WATER_DIG_LOCK_V1', 'lockedAim', 'digLockCorrections', '[underwater digging locked]', 'clearDigTimers', 'maxAttempts = opts.keepJump ? 6 : 3']) { // log tag English since EN_I18N_V1
   assert.ok(src.includes(s), 'wired: ' + s)
 }
 assert.ok(/setInterval\(\(\) => \{[\s\S]{0,400}waterDigLockDecision/.test(src), '100ms lock interval calls decision')

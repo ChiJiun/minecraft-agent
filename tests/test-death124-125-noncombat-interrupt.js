@@ -5,6 +5,8 @@ const src = fs.readFileSync(_p.join(__dirname, '../src/bot/bot.js'), 'utf8')
 assert.ok(src.includes('DEATH124_125_NONCOMBAT_INTERRUPT_V1'), 'marker')
 assert.ok(src.includes("requestReflex('hostile_closing')"), 'watchdog reflex wiring')
 assert.ok(src.includes('reflexBusy || digInBusy || globalThis.__combatReflex'), 'goto yields')
+// helpers nonCombatInterruptDecision calls behind typeof guards (missing = old pricing path)
+require('./harness/extract').defineGlobals(['death236UnstuckYieldDecision', 'rangedNoFireEvidenceDecision', 'endermanNeutralDecision', 'spiderNeutralDecision', 'hostileObservationInfo'])
 const seg = src.slice(src.indexOf('function nonCombatInterruptDecision'), src.indexOf('const _hostilePrevDist'))
 const { nonCombatInterruptDecision } = new Function(seg + ';return {nonCombatInterruptDecision}')()
 // Death125 replay: gatherWood, zombie 11.2 closing fast, empty hands.
@@ -18,7 +20,8 @@ assert.strictEqual(nonCombatInterruptDecision({ skill: 'gatherWood', hostileName
 assert.strictEqual(nonCombatInterruptDecision({ skill: 'craftChain', hostileName: 'zombie', hostileDist: 6, closingSpeed: 0, hp: 20, weapon: true, enclosed: true, los: false }).interrupt, false)
 // Reflex/shelter exempt.
 assert.strictEqual(nonCombatInterruptDecision({ skill: 'fleeOrFight', hostileName: 'zombie', hostileDist: 2, closingSpeed: 3 }).interrupt, false)
-assert.strictEqual(nonCombatInterruptDecision({ skill: 'nightShelter', hostileName: 'zombie', hostileDist: 2, closingSpeed: 3 }).interrupt, false)
+// DEATH152_UNSEALED_SHELTER_INTERRUPT_V1: shelter work is exempt only once enclosed
+assert.strictEqual(nonCombatInterruptDecision({ skill: 'nightShelter', hostileName: 'zombie', hostileDist: 2, closingSpeed: 3, enclosed: true }).interrupt, false)
 // Home-food trek pricing: clear starving returns; closing pack + no sprint defers.
 const seg2 = src.slice(src.indexOf('function homeFoodReturnDecision'), src.indexOf('function knownCookedChestNow'))
 const { homeFoodReturnDecision } = new Function(seg2 + ';return {homeFoodReturnDecision}')()

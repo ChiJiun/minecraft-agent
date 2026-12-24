@@ -1,6 +1,6 @@
 // HUNT_CRIT_RETRIEVE_V1
 const fs=require('fs'),path=require('path'),assert=require('assert')
-const src=fs.readFileSync(path.join(__dirname,'../src/bot.js'),'utf8')
+const src=fs.readFileSync(path.join(__dirname,'../src/bot/bot.js'),'utf8')
 assert(src.includes('HUNT_CRIT_RETRIEVE_V1'))
 const seg=src.slice(src.indexOf('const WEAPON_STATS'),src.indexOf('async function attackWithCrit'))
 const fn=new Function(seg+';return{huntWeaponDecision,respawnRetrieveDecision}')

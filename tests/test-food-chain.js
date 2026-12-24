@@ -2,6 +2,7 @@
 const fs = require('fs')
 const assert = require('assert')
 const src = fs.readFileSync(process.argv[2] || 'src/bot/bot.js', 'utf8')
+globalThis.FOOD_VALUE = require('./harness/extract').globalDecl('FOOD_VALUE') // test harness: bot.js helper the extracted code calls
 function extract (name) {
   const i = src.indexOf('function ' + name)
   assert(i >= 0, name + ' missing')

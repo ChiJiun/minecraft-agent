@@ -13,6 +13,7 @@ const fs = require('fs')
 const assert = require('assert')
 const _p = require('path')
 const src = fs.readFileSync([process.env.BOT_JS, _p.join(__dirname, '../src/bot/bot.js')].filter(Boolean).find(c => fs.existsSync(c)), 'utf8')
+globalThis.death238RangedApproachDecision = require('./harness/extract').globalDecl('death238RangedApproachDecision') // test harness: bot.js helper the extracted code calls
 assert.ok(src.includes('DEATH227_ENDERMAN_APPROACH_MEMORY_V1'), 'marker present')
 assert.ok(src.includes('DEATH227_CONTACT_WATCH_V1'), 'contact marker present')
 assert.ok(src.includes('hostileApproachMemoryNow'), 'memory reader wired')

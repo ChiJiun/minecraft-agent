@@ -5,6 +5,8 @@
 // west for ~55s, reached 2.2 blocks, then flipped to barrierFlee.
 // Approach cost must carry no-LOS / vertical / enclosed terrain facts.
 const fs = require('fs')
+globalThis.MOB_STATS = require('./harness/extract').globalDecl('MOB_STATS') // test harness: bot.js helper the extracted code calls
+globalThis.death238RangedApproachDecision = require('./harness/extract').globalDecl('death238RangedApproachDecision') // test harness: bot.js helper the extracted code calls
 const assert = require('assert')
 const _p = require('path')
 const _cand = [process.env.BOT_JS, _p.join(__dirname, '../src/bot/bot.js')].filter(Boolean)

@@ -29,7 +29,8 @@ for (const call of ['walkOutShallow()', 'airPocketEscape()', 'placeShoreStair(la
 }
 // Dig shore: highest cell first, oxygen budget, not soft-only.
 const dig = src.slice(src.indexOf('async function digShoreStep'), src.indexOf('async function placeShoreStair'))
-assert.ok(dig.includes('[2, 1, 0]') && dig.includes('oxygen budget') && dig.includes('digBlock(b'), 'dig shore stair w/ tool+oxygen budget')
+// oxygen budget is priced in shoreStepDigDecision (DEATH155 re-price) since the dig loop was rewritten
+assert.ok(dig.includes('[2, 1, 0]') && /shoreStepDigDecision\(\{ digMs[^}]*oxygen: bot\.oxygenLevel/.test(dig) && /digBlock\((b|fresh)\b/.test(dig), 'dig shore stair w/ tool+oxygen budget')
 
 // Simulated scenarios: strategy choice by state/materials.
 function choose (state, oxy, hasBlocks, hasDoor, shoreH) {

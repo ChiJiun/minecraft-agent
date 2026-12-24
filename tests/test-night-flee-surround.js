@@ -2,6 +2,8 @@
 const fs = require('fs')
 const assert = require('assert')
 const bot = fs.readFileSync(require('path').join(__dirname, '../src/bot/bot.js'), 'utf8')
+globalThis.death238RangedApproachDecision = require('./harness/extract').globalDecl('death238RangedApproachDecision') // test harness: bot.js helper the extracted code calls
+globalThis.hostileObservationInfo = require('./harness/extract').globalDecl('hostileObservationInfo') // test harness: bot.js helper the extracted code calls
 function extract (name) {
   const m = bot.match(new RegExp('function ' + name + ' \\([\\s\\S]*?\\n\\}'))
   assert.ok(m, name + ' extract')

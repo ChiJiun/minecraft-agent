@@ -13,8 +13,8 @@ check('no chest near respawn + surplus + planks scores high', respawnChestDecisi
 check('empty inventory + kit chest scores high for retrieval', respawnChestDecision({ ...base, chestToAnchor: 4, emptyInventory: true, surplus: 0, planks: 0 }).score >= 55)
 check('far anchor lowers score (opportunistic, not forced)', respawnChestDecision({ ...base, anchorDist: 120 }).score < respawnChestDecision(base).score)
 check('hostile/water lowers score', respawnChestDecision({ ...base, hostileDist: 6 }).score < respawnChestDecision(base).score && respawnChestDecision({ ...base, inWater: true }).score < respawnChestDecision(base).score)
-check('unknown anchor explained', /未學/.test(respawnChestDecision({ ...base, anchorKnown: false }).reason))
-check('learns true respawn pos delayed, not death pos', src.includes('learnRespawnPosition') && src.includes('[重生點學習]') && !src.includes("memory.lastRespawnPos = { x: Math.round(bot.entity.position.x)"))
+check('unknown anchor explained', /未學|not learned/.test(respawnChestDecision({ ...base, anchorKnown: false }).reason)) // reasons English since EN_I18N_V1
+check('learns true respawn pos delayed, not death pos', src.includes('learnRespawnPosition') && /\[(重生點學習|respawn-point learning)\]/.test(src) && !src.includes("memory.lastRespawnPos = { x: Math.round(bot.entity.position.x)"))
 check('skill registered everywhere', src.includes("respawnChest: () => runSkill('respawnChest'") && src.includes("'respawnChest','mineCoal'") && src.includes('respawnChest: respawnChestInfo()') || src.includes('respawnChest: (typeof respawnChestInfo'))
 check('places memory records respawn chest', src.includes('memory.places.respawnChest'))
 process.exit(fail ? 1 : 0)

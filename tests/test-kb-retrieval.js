@@ -10,6 +10,7 @@ let bot = { entity: { position: { y: 64, distanceTo: () => 99 } }, health: 6, fo
 const countAny = () => 0; const count = () => 0; const COOKED_FOODS = []; const physicallyInWater = () => true; const isNight = () => true
 const nightRisk = () => ({ secondsToSpawn: 0 }); const inv = () => []; const has = () => false; const HOSTILES = ['zombie', 'creeper', 'skeleton']
 eval(src.slice(a, b)) // eslint-disable-line
+eval(require('./harness/extract').extractDecl('isHostileEntity')) // kbLiveCtx calls it; a missing helper is swallowed by citeKnowledge's catch
 const tags = kbSituationTags({ skill: 'escapeWater', inWater: true, oxygen: 10, hp: 6, food: 3, cooked: 0, isNight: true, hostiles: ['zombie'], hasPickaxe: false, hasBed: false })
 for (const t of ['water', 'drown', 'critical', 'food', 'night', 'combat', 'zombie', 'notools', 'wool']) assert(tags.includes(t), t)
 const cited = kbRetrieve(tags, 'escapeWater')

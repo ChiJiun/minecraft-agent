@@ -13,7 +13,7 @@ assert(bot.includes("const _pd = innerResult === false && takePolicyDefer(name)"
 assert(bot.includes("takePolicyDefer(id) ? { status: 'policy_deferred' }"))
 assert(bot.includes("takePolicyDefer('fleeOrFight') ? { status: 'policy_deferred' }"))
 assert((bot.match(/return markPolicyDefer\(name\)/g)||[]).length>=5,'early defer paths marked')
-assert(bot.includes('if (!verified && policyCancelled) markPolicyDefer(name)'))
+assert(bot.includes('if (!verified && policyCancelled) markPolicyDefer(name)') || bot.includes('if (!verified && (policyCancelled || _policyCooled)) markPolicyDefer(name)')) // AUDIT1925 widened the condition
 // ActionManager: policy_deferred neither success nor circuit failure
 assert(am.includes("const policyDeferred = value?.status === 'policy_deferred'"))
 assert(am.includes('else if (!policyDeferred && !entry.token.cancelled'))

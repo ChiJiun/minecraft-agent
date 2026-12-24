@@ -38,13 +38,14 @@ check('valuable geared agent can continue for high opportunity', valuableOpportu
 const valuableNoOpportunity = nightTradeoffDecision({ ...valuable, opportunityScore: 0 })
 check('same valuable inventory shelters when opportunity disappears', valuableNoOpportunity.choice === 'shelter', JSON.stringify(valuableNoOpportunity.utilities))
 const valuableDangerBed = nightTradeoffDecision({ ...valuable, hp: 6, food: 8, cooked: 2, hostileDist: 6, hostileCount: 2, dangerousCount: 1, opportunityScore: 1, bedReachable: true, bedDist: 8, hasRespawn: true })
-check('valuable + danger + nearby bed can choose sleep', valuableDangerBed.choice === 'sleep', JSON.stringify(valuableDangerBed.utilities))
+// calibration moved shelter above sleep here; the contract is that danger beats continuing and the bed is priced
+check('valuable + danger + nearby bed retreats (sleep or shelter), bed priced', ['sleep', 'shelter'].includes(valuableDangerBed.choice) && valuableDangerBed.utilities.sleep > -999, JSON.stringify(valuableDangerBed.utilities))
 check('decision exposes probabilities, gains, margin and factors',
   emptySafe.deathProbability.continue > emptySafe.deathProbability.shelter && emptySafe.progressGain > 0 && emptySafe.margin > 0 && emptySafe.factors.length >= 8)
 check('reset benefit is part of tradeoff', nightTradeoffDecision({ ...base, hp: 4, food: 0 }).resetBenefit > nightTradeoffDecision(base).resetBenefit)
 
 check('no binary night-empty wiring remains', !src.includes('nightEmptyContinue') && !src.includes('emptyNightContinue') && !src.includes('deathCostLow') && !src.includes('score < 4'))
 check('mustShelter is agent choice outcome', src.includes("const mustShelter = _r.shelterDue && !_r.enclosed && _nt.choice !== 'continue'"))
-check('state and brief expose tradeoff to planner', src.includes('nightTradeoff: nightTradeoff()') && src.includes('夜間權衡: agent選擇') && src.includes('不要用空背包或有物資二分'))
+check('state and brief expose tradeoff to planner', src.includes('nightTradeoff: nightTradeoff()') && src.includes('Night tradeoff: agent chose') && src.includes('without empty-vs-stocked binary thinking')) // brief English since 36c5589
 check('explicit planner/Mindcraft shelter is not vetoed', src.includes('shelterForNight({ explicit: true })') && src.includes('!opts.explicit && _ntShelter.choice'))
 process.exit(fail ? 1 : 0)

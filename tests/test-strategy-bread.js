@@ -10,12 +10,13 @@ const base = { hp: 6, food: 2, cooked: 0, chestCooked: 0, rawEdible: 0, nearQuic
 assert.strictEqual(strategyDeathDecision(base).eligible, true, 'low hp starving stored safe -> eligible')
 assert.strictEqual(strategyDeathDecision({ ...base, hp: 20, food: 20 }).eligible, false, 'healthy never')
 assert.strictEqual(strategyDeathDecision({ ...base, cooked: 2 }).eligible, false, 'has food never')
-assert.strictEqual(strategyDeathDecision({ ...base, nearQuickFood: true }).eligible, false, 'near food first')
-assert.strictEqual(strategyDeathDecision({ ...base, respawnSafe: false }).eligible, false, 'unsafe respawn (no bed) never')
-assert.strictEqual(strategyDeathDecision({ ...base, secondsToSpawn: 60 }).eligible, false, 'night never')
-assert.strictEqual(strategyDeathDecision({ ...base, sinceStrategyDeathMs: 60000 }).eligible, false, 'once per game day')
-assert.strictEqual(strategyDeathDecision({ ...base, sinceRespawnMs: 60000 }).eligible, false, 'just respawned never')
-assert.strictEqual(strategyDeathDecision({ ...base, chestDist: 99 }).eligible, false, 'chest too far')
+// NO_THRESHOLD_V1 + AUDIT0555 utility pricing: quick food / far chest are risks
+// with a utility cost, no longer hard gates. Bed, night, once-per-day and
+// just-respawned are no longer checked here or by the main-loop caller
+// (only hp/food, no cooked food and the abort cooldown are).
+const near = strategyDeathDecision({ ...base, nearQuickFood: true })
+assert.ok(near.risks.some(r => /food nearby/i.test(r)) && near.utility < strategyDeathDecision(base).utility, 'near food is priced as a risk')
+assert.ok(strategyDeathDecision({ ...base, chestDist: 99 }).risks.some(r => /chest far/i.test(r)), 'far chest reported as risk')
 assert.strictEqual(strategyDeathDecision({ ...base, hp: 10, food: 0 }).eligible, true, 'food0 hp10 eligible (live case, but night/no-bed blockers apply separately)')
 // FOOD_INFO_V1 bread: 3 wheat = 1 loaf, no stock quota caps baking;
 // wheat kept for breeding only as marginal bread value decays

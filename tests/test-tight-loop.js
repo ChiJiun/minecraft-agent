@@ -2,6 +2,9 @@
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.join(__dirname, '..');
 const bot = fs.readFileSync(path.join(root, 'src/bot/bot.js'), 'utf8');
+globalThis.MOB_STATS = require('./harness/extract').globalDecl('MOB_STATS') // test harness: bot.js helper the extracted code calls
+globalThis.death238RangedApproachDecision = require('./harness/extract').globalDecl('death238RangedApproachDecision') // test harness: bot.js helper the extracted code calls
+globalThis.hostileObservationInfo = require('./harness/extract').globalDecl('hostileObservationInfo') // test harness: bot.js helper the extracted code calls
 const am = fs.readFileSync(path.join(root, 'src/mindcraft/src/agent/action_manager.js'), 'utf8');
 const modes = fs.readFileSync(path.join(root, 'src/mindcraft/src/agent/modes.js'), 'utf8');
 const overlay = fs.readFileSync(path.join(root, 'src/mindcraft/src/agent/overlay.js'), 'utf8');
@@ -14,7 +17,9 @@ assert.ok(!/bot\.lookAt\([^)]*,\s*true\)/.test(bot), 'no force lookAt call sites
 
 // 2. sleep() interrupt must not kill digIn/reflex/mainLoop idle
 assert.ok(bot.includes('!globalThis.__digInBusy'), 'digIn interrupt guard');
-assert.ok(bot.includes("currentSkill && currentSkill !== 'escapeWater' && currentSkill !== 'fleeOrFight' && globalThis.__combatReflex"), 'combat interrupt only in skill, never interrupts water escape (audit0355)');
+// audit0355: combat interrupt only in a skill, not water escape; DEATH241 lets a
+// fresh shore-yield (<15s) interrupt escapeWater, so check the guard line as a whole.
+assert.ok(bot.split('\n').some(l => l.includes("(currentSkill || globalThis.__execOwner)") && l.includes("currentSkill !== 'escapeWater'") && l.includes("currentSkill !== 'fleeOrFight'") && l.includes('globalThis.__combatReflex') && l.includes('__shoreYield241At')), 'combat interrupt only in skill, never interrupts water escape (audit0355, DEATH241 shore-yield exception)');
 assert.ok(bot.includes('await new Promise(r => setTimeout(r, 50))'), 'mainLoop idle raw sleep');
 
 // 3. daytime skeleton = barrierFlee, not digIn (combatDecision unit via extract)
@@ -28,11 +33,17 @@ assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: tru
 assert.strictEqual(combatDecision({ hp: 16, armor: 0, shield: false, weapon: true, nightExposed: true, nightTier: 1, hostiles: [{ name: 'skeleton', d: 10 }] }).action, 'digIn');
 assert.ok(bot.includes('nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })()'), 'snapshot nightExposed = spawn-risk only, not daytime hostileClose (audit0325)');
 
-// 4. every while(true) body yields (await) within first 12 lines
+// 4. every while(true) body yields (await) somewhere in its body (the
+// sleep() guard list grew past the old 14-line window)
 const lines = bot.split('\n');
 lines.forEach((l, i) => {
   if (/while\s*\(\s*true\s*\)/.test(l)) {
-    const body = lines.slice(i, i + 14).join('\n');
+    let depth = 0, end = i
+    for (let j = i; j < lines.length; j++) {
+      depth += (lines[j].match(/\{/g) || []).length - (lines[j].match(/\}/g) || []).length
+      if (j > i && depth <= 0) { end = j; break }
+    }
+    const body = lines.slice(i, end + 1).join('\n');
     assert.ok(/await/.test(body), 'while(true) without await at line ' + (i + 1));
   }
 });

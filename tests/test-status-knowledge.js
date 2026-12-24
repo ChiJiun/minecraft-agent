@@ -1,6 +1,8 @@
 // STATUS_KNOWLEDGE_V1: satiety/air-bubbles/status effects meaning + wiring
 const fs = require('fs'); const path = require('path'); const assert = require('assert')
 const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
+globalThis.HUNGER_MECHANICS = require('./harness/extract').globalDecl('HUNGER_MECHANICS') // test harness: bot.js helper the extracted code calls
+globalThis.hungerMechanicsDecision = require('./harness/extract').globalDecl('hungerMechanicsDecision') // test harness: bot.js helper the extracted code calls
 assert(src.includes('STATUS_KNOWLEDGE_V1'))
 assert(src.includes('liveStatusDecision().effects'), 'info-memory self.effects interpreted, not bare ids')
 assert(src.includes('statusBriefLine'), 'planner brief status line')

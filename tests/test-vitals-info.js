@@ -2,6 +2,8 @@
 // hidden saturation now cached and scored continuously.
 const fs = require('fs'); const path = require('path'); const assert = require('assert')
 const src = fs.readFileSync(path.join(__dirname, '..', 'src/bot/bot.js'), 'utf8')
+globalThis.HUNGER_MECHANICS = require('./harness/extract').globalDecl('HUNGER_MECHANICS') // test harness: bot.js helper the extracted code calls
+globalThis.hungerMechanicsDecision = require('./harness/extract').globalDecl('hungerMechanicsDecision') // test harness: bot.js helper the extracted code calls
 assert(src.includes('VITALS_INFO_V1'))
 // info cache wiring: self saturation/exhaustion, signature refresh, planner brief, action facts
 assert(/self = \{[^}]*saturation: bot\.foodSaturation/.test(src), 'info-memory self carries saturation')
