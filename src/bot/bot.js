@@ -2893,8 +2893,13 @@ function strategyStoreDecision (s = {}) {
   let action
   if ((((s.valuableCount || 0) === 0 && value < 12) || value < 3) && chestDist > 10 && !s.canPlaceChest) action = 'skip_low' // 泥土圓石木棍級且存箱成本高:不拖時間冒險;做得了箱就全存
   else {
-    const opts = [['store_nearest', utilities.store_nearest], ['place_chest', utilities.place_chest], ['abort_no_store', utilities.abort_no_store]]
-    if (value < 8) opts.push(['skip_low', utilities.skip_low]) // 中低價值 agent 可權衡放棄;貴重套裝不准跳過存箱
+    // STORE_V3_CHEST_PLACEABLE_V1: when a chest can be placed here (8 planks),
+    // store everything (STRATEGY_STORE_CAPACITY_V3, user 2026-12-15); skipping
+    // or aborting is only for when no chest can be placed. FOOD_NIGHT_CALIB_V2's
+    // bulk value (dirt/cobble/stick ~2.5) had made skip_low win over place_chest.
+    const opts = [['store_nearest', utilities.store_nearest], ['place_chest', utilities.place_chest]]
+    if (!s.canPlaceChest) opts.push(['abort_no_store', utilities.abort_no_store])
+    if (value < 8 && !s.canPlaceChest) opts.push(['skip_low', utilities.skip_low]) // 中低價值 agent 可權衡放棄;貴重套裝不准跳過存箱
     action = opts.sort((a, b) => b[1] - a[1])[0][0]
   }
   const reason = 'Supply value' + value.toFixed(1) + ' nearest chest' + (chestDist >= 999 ? 'none' : Math.round(chestDist) + ' blocks') +
@@ -3079,7 +3084,10 @@ function homeFoodReturnDecision (i = {}) {
   const _unreach = Math.min(3, Math.max(0, i.unreachableCount ?? (i.unreachable ? 1 : 0)))
   const returnScore = (need * (0.35 + 0.65 * travel) * foodValue * Math.exp(-carry / 5) + (carry === 0 ? 0.18 * need : 0)) * Math.exp(-nightSpawn * Math.max(0, dist) / 220 * vulnerability * (1 - 0.6 * need)) * Math.exp(-0.9 * _refusal * (1 - 0.5 * need)) * Math.exp(-1.4 * _unreach * (1 - 0.35 * need)) // FOOD_INFO_V1 + AUDIT1825 + DANMAKU_ARCH_FOOD_ESCAPE_BACKOFF_V1 + AUDIT0055_UNREACHABLE_FOOD_CHEST_V1
   const hostile = i.hostileDist ?? 999
-  const stayScore = 0.32 * (i.mustShelter ? 1 : 0.25) + (hostile < 24 ? 0.35 * (1 - hostile / 24) : 0) + hostilePressure * 0.55 * (1 - 0.55 * need) + ((i.hp ?? 20) <= 6 ? 0.15 : 0) + (exposure + sealedValue) * (1 - 0.75 * need) // DEATH124 hostile pressure decays only partly with hunger: starving still treks when clear, not into a closing pack
+  // STARVING_TREK_NEED_V1: the shelter base term also yields to starvation need
+  // (waiting starving with no food regenerates nothing); with it undiscounted a
+  // starving sealed bot deferred a 113-block food trek 0.549 vs 0.55 after DEATH124.
+  const stayScore = 0.32 * (i.mustShelter ? 1 : 0.25) * (1 - 0.35 * need) + (hostile < 24 ? 0.35 * (1 - hostile / 24) : 0) + hostilePressure * 0.55 * (1 - 0.55 * need) + ((i.hp ?? 20) <= 6 ? 0.15 : 0) + (exposure + sealedValue) * (1 - 0.75 * need) // DEATH124 hostile pressure decays only partly with hunger: starving still treks when clear, not into a closing pack
   return { action: returnScore > stayScore ? 'return' : 'defer', returnScore: +returnScore.toFixed(3), stayScore: +stayScore.toFixed(3), urgency, exposure: +exposure.toFixed(3), sealedValue: +sealedValue.toFixed(3), hostilePressure: +hostilePressure.toFixed(3) }
 }
 // AUDIT0525_SEALED_NIGHT_FAR_TREK_V1 (2026-12-17 audit-0525): sealed at

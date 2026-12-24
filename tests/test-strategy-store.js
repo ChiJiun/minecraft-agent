@@ -30,8 +30,7 @@ assert.ok(vp >= 8, 'stone pickaxes valuable: ' + vp)
 assert.notStrictEqual(strategyStoreDecision({ value: vp, chestDist: 60, canPlaceChest: true, hp: 6, hostileDist: 999, night: false }).action, 'skip_low')
 // V3: dirt/cobble/stick are useful supplies; chest costs only 8 planks -> place chest and store all, do not recollect
 const vl = deathCostDecision([{ name: 'dirt', count: 20 }, { name: 'cobblestone', count: 16 }, { name: 'stick', count: 4 }]).itemValue
-{ const d = strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: true, hp: 6, hostileDist: 999, night: true })
-  require('./harness/known-issue').knownIssue('STORE_V3_BULK_SKIPPED', d.action === 'place_chest', 'dirt/cobble/stick value ' + vl + ' now skip_low even when a chest can be placed (FOOD_NIGHT_CALIB_V2 bulk value vs STRATEGY_STORE_CAPACITY_V3): ' + d.reason) }
+assert.strictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: true, hp: 6, hostileDist: 999, night: true }).action, 'place_chest') // STORE_V3_CHEST_PLACEABLE_V1
 // skip only when storing is costly: far chest and cannot craft a chest
 assert.strictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: false, hp: 6, hostileDist: 999, night: true }).action, 'skip_low')
 // wiring: goal shows store-first, deposit before reset, respawn stops loop, retrieve actual chest
@@ -62,8 +61,7 @@ assert.ok(planTight.extraChestsNeeded >= 1)
 const planMerge = strategyStorePlan([{ name: 'coal', count: 20 }], 0, [{ name: 'coal', count: 40 }])
 assert.strictEqual(planMerge.storeAll, true, 'merge into existing stack')
 // cheap chest: low-ish materials + can craft chest (8 planks) -> place and store all, not skip
-{ const d = strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: true, hp: 10, hostileDist: 999, night: false, retrieveDist: 40 })
-  require('./harness/known-issue').knownIssue('STORE_V3_BULK_SKIPPED', d.action !== 'skip_low', 'daytime cheap chest still skip_low: ' + d.reason) }
+assert.notStrictEqual(strategyStoreDecision({ value: vl, valuableCount: 0, chestDist: 58, canPlaceChest: true, hp: 10, hostileDist: 999, night: false, retrieveDist: 40 }).action, 'skip_low')
 // wiring: double chest expansion, multi-chest retrieve, capacity log
 for (const k of ['STRATEGY_STORE_CAPACITY_V3', 'strategyStorePlan', 'craftChestItem', 'expand to double chest', '[strategic death chest plan]', 'put into chest by importance', '__strategyDepositChests']) assert.ok(src.includes(k), k)
 console.log('test-strategy-store V3 PASS importance pickaxe=' + strategyItemImportance('stone_pickaxe') + ' dirt=' + strategyItemImportance('dirt'))

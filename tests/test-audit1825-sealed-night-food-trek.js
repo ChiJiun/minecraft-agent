@@ -24,7 +24,10 @@ const day = homeFoodReturnDecision({ urgency: 3.7, carryCooked: 0, chestCooked: 
 assert.ok(day.returnScore > replay.returnScore, 'night exposure discounts return continuously')
 // Starving sealed at night: desperation still outweighs the seal.
 const starving = homeFoodReturnDecision({ urgency: 12.49, carryCooked: 0, chestCooked: 4, chestDist: 113, mustShelter: true, hp: 20, hostileDist: 28, nightSpawn: 1, sealed: 1, armorPoints: 0 })
-require('./harness/known-issue').knownIssue('STARVING_SEALED_DEFERS', starving.action === 'return', 'starving sealed bot now defers the food trek by 0.001 since c77ccf9 hostile pricing: ' + JSON.stringify(starving))
+assert.strictEqual(starving.action, 'return', 'starvation still returns: ' + JSON.stringify(starving)) // STARVING_TREK_NEED_V1
+assert.ok(starving.returnScore - starving.stayScore > 0.05, 'not a knife-edge margin: ' + JSON.stringify(starving))
+// ...but a starving bot still holds the seal with a hostile close by
+assert.strictEqual(homeFoodReturnDecision({ urgency: 12.49, carryCooked: 0, chestCooked: 4, chestDist: 113, mustShelter: true, hp: 20, hostileDist: 8, nightSpawn: 1, sealed: 1, armorPoints: 0 }).action, 'defer')
 // Armor continuously lowers exposure cost.
 const armored = homeFoodReturnDecision({ urgency: 3.7, carryCooked: 0, chestCooked: 3, chestDist: 147, mustShelter: false, hp: 16, hostileDist: 25, nightSpawn: 1, sealed: 1, armorPoints: 20 })
 assert.ok(armored.exposure < replay.exposure, 'armor lowers exposure')
