@@ -6491,18 +6491,32 @@ function waterHostileDecision (i = {}) { // pure, unit-tested
   // line, closing speed irrelevant), discounted without LOS: it
   // prices pillar/cover and along-shore LOS-breaking up, and
   // re-swimming the exposed lip / climbing toward the shooter down.
+  // DEATH243_CONTACT_TRADE_PRICING_V1 (2026-12-24 death #243): trapped
+  // water pocket, hp7.6/food0, stone sword in hand, cobblestone x69.
+  // capability=1 zeroed exposure, so knockbackClimb (21.0) beat pillar
+  // (19.2, discounted by decayed pocket pillarFails=0.51) at drowned
+  // dist 2.1 after ~160s trapped; the knockback round traded hp
+  // 7.6 -> 5.1 -> 2.6 over ~17s and pillar only won at hp2.6, too late.
+  // A weapon does not make contact cheap when hp is the scarce
+  // resource: price the hit trade continuously (melee reach envelope x
+  // low-hp vulnerability x trapped/switch evidence) into geometry
+  // separation (pillar/swimAway/digLip) over staying in contact.
+  // Fresh full-hp contact and proven pillar failure (DEATH165,
+  // pillarFails=2) keep knockbackClimb; no blocks keeps pillar priced
+  // out. Continuous scores, no strategy quotas.
+  const trade243 = Math.exp(-Math.max(0, d - 3.2) / 2.2) * lowHp * (0.35 + 0.65 * Math.max(trappedEvidence, switchEvidence))
   const _ranged238 = ['skeleton', 'stray', 'pillager', 'witch'].includes(i.hostileName)
   const rangedExposure = _ranged238 ? (1 / (1 + Math.exp((d - 16) / 3))) * (i.los === false ? 0.15 : 1) * (0.5 + damageFresh) : 0
   const scores = {
-    swimShore: 16 + cyclicProgress * 4 - closeness * 1.6 - ceiling * 4 - switchEvidence * 6 - rangedExposure * 8, // DEATH165/177/179/238 same-lip re-swim repriced by no-progress/damage/ranged-line evidence; execution switches to next shore point
-    knockbackClimb: closeness + stall + (i.grounded ? 5 : 0) + o2 / 5 - Math.max(0, 20 - o2) * 0.55 - Math.max(0, 8 - hp) * 0.8 - climbBlock - exposure * 18 * (1 - pinEvidence * 0.7) - switchEvidence * 8 + pinEvidence * 14 - rangedExposure * 6, // DEATH177/216/238 pinned body: knockback changes geometry; vs a shooter the swing cannot reach and the climb stays exposed
-    pillar: i.hasBlocks ? 30 * Math.exp(-Math.max(0, i.pillarFails || 0) * 0.9) + closeness * 0.3 - Math.max(0, i.pillarFails || 0) * 4 - climbBlock * 0.85 + pinEvidence * 12 + rangedExposure * 10 : -30, // DEATH165/216/238 no-rise evidence reprices pillar; pinned swim and ranged fire raise placing geometry/cover
-    swimAway: (10 + closeness * 0.2 + switchEvidence * 6 + exposure * 14 - Math.max(0, cyclicProgress) * 1.5 + ceiling * (8 + Math.max(0, 14 - o2) * 0.8)) * (1 - pinEvidence * 0.85) - pinEvidence * 6 + rangedExposure * 6, // DEATH173/177/179/238 along-shore clearance breaks the firing line
-    digLip: 6 + stall * 0.5 + switchEvidence * 8 - closeness * 0.5 - exposure * 8 * (1 - pinEvidence * 0.7) - Math.max(0, 12 - o2) * 0.8 - climbBlock * 0.5 + pinEvidence * 14 + rangedExposure * 3 // DEATH177/216/238 dig the lip when swimming is proven pinned or the lip is cover from fire
+    swimShore: 16 + cyclicProgress * 4 - closeness * 1.6 - ceiling * 4 - switchEvidence * 6 - rangedExposure * 8 - trade243 * 2, // DEATH243 re-swimming the contact lip trades hits at low hp // DEATH165/177/179/238 same-lip re-swim repriced by no-progress/damage/ranged-line evidence; execution switches to next shore point
+    knockbackClimb: closeness + stall + (i.grounded ? 5 : 0) + o2 / 5 - Math.max(0, 20 - o2) * 0.55 - Math.max(0, 8 - hp) * 0.8 - climbBlock - exposure * 18 * (1 - pinEvidence * 0.7) - switchEvidence * 8 + pinEvidence * 14 - rangedExposure * 6 - trade243 * 9, // DEATH177/216/238/243 pinned body; low-hp trapped contact trade priced down: knockback changes geometry; vs a shooter the swing cannot reach and the climb stays exposed
+    pillar: i.hasBlocks ? 30 * Math.exp(-Math.max(0, i.pillarFails || 0) * 0.9) + closeness * 0.3 - Math.max(0, i.pillarFails || 0) * 4 - climbBlock * 0.85 + pinEvidence * 12 + rangedExposure * 10 + trade243 * 7 : -30, // DEATH243 geometry separation over hit trading // DEATH165/216/238 no-rise evidence reprices pillar; pinned swim and ranged fire raise placing geometry/cover
+    swimAway: (10 + closeness * 0.2 + switchEvidence * 6 + exposure * 14 - Math.max(0, cyclicProgress) * 1.5 + ceiling * (8 + Math.max(0, 14 - o2) * 0.8)) * (1 - pinEvidence * 0.85) - pinEvidence * 6 + rangedExposure * 6 + trade243 * 4, // DEATH173/177/179/238/243 along-shore clearance breaks the firing line
+    digLip: 6 + stall * 0.5 + switchEvidence * 8 - closeness * 0.5 - exposure * 8 * (1 - pinEvidence * 0.7) - Math.max(0, 12 - o2) * 0.8 - climbBlock * 0.5 + pinEvidence * 14 + rangedExposure * 3 + trade243 * 3 // DEATH177/216/238/243 dig the lip when swimming is proven pinned or the lip is cover from fire
   }
   const action = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]
-  return { action, scores, zeroEvidence: +zeroEvidence.toFixed(3), switchEvidence: +switchEvidence.toFixed(3), exposure: +exposure.toFixed(3), rangedExposure: +rangedExposure.toFixed(3), capability, hostileCount: count, hpLoss, damageEvidence: +damageEvidence.toFixed(3), pinEvidence: +pinEvidence.toFixed(3),
-    reason: `hostileDist=${d} oxygen=${o2} hp=${hp} hpLoss=${hpLoss} lastProgress=${i.lastProgress ?? 'none'} grounded=${!!i.grounded} hasBlocks=${!!i.hasBlocks} pillarFails=${+(i.pillarFails || 0).toFixed(2)} ceilingSolid=${!!i.ceilingSolid} eyeWater=${!!i.eyeWater} weapon=${i.weapon ?? 'unknown'} shield=${i.shield ?? 'unknown'} count=${count} zeroProgress=${+(i.zeroProgress || 0).toFixed(2)} switch=${switchEvidence.toFixed(2)} exposure=${exposure.toFixed(2)} swimAwayZero=${+(i.swimAwayZero || 0).toFixed(2)} pin=${pinEvidence.toFixed(2)} rangedExposure=${rangedExposure.toFixed(2)} DEATH177/179/216/238 -> ${action}` }
+  return { action, scores, zeroEvidence: +zeroEvidence.toFixed(3), switchEvidence: +switchEvidence.toFixed(3), exposure: +exposure.toFixed(3), rangedExposure: +rangedExposure.toFixed(3), trade243: +trade243.toFixed(3), capability, hostileCount: count, hpLoss, damageEvidence: +damageEvidence.toFixed(3), pinEvidence: +pinEvidence.toFixed(3),
+    reason: `hostileDist=${d} oxygen=${o2} hp=${hp} hpLoss=${hpLoss} lastProgress=${i.lastProgress ?? 'none'} grounded=${!!i.grounded} hasBlocks=${!!i.hasBlocks} pillarFails=${+(i.pillarFails || 0).toFixed(2)} ceilingSolid=${!!i.ceilingSolid} eyeWater=${!!i.eyeWater} weapon=${i.weapon ?? 'unknown'} shield=${i.shield ?? 'unknown'} count=${count} zeroProgress=${+(i.zeroProgress || 0).toFixed(2)} switch=${switchEvidence.toFixed(2)} exposure=${exposure.toFixed(2)} swimAwayZero=${+(i.swimAwayZero || 0).toFixed(2)} pin=${pinEvidence.toFixed(2)} rangedExposure=${rangedExposure.toFixed(2)} trade243=${trade243.toFixed(2)} DEATH177/179/216/238/243 -> ${action}` }
 }
 // DEATH177 along-shore clearance heading (pure): blend directly-away from
 // the hostile with the shore tangent (perpendicular to the tried shore
