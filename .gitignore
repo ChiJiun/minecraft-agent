@@ -1,6 +1,6 @@
 # Dependencies
 node_modules/
-package-lock.json
+# package-lock.json is committed (LOCKFILE_V1): reproducible installs on the VM and in CI
 
 # Environment & credentials — never commit
 .env
