@@ -19150,8 +19150,8 @@ async function leaveShelter () {
   if (duskShelterHold()) return // audit1625死亡#44:lead+120s內不離開已封閉庇護
   { // audit0955死亡#63天亮低血殘敵守衛(見dawnExitWait)
     const _todW = bot.time ? bot.time.timeOfDay : 6000
-    const _keyW = bot.entity.position.floored().toString()
-    if (globalThis.__dawnWaitKey !== _keyW) { globalThis.__dawnWaitKey = _keyW; globalThis.__dawnWaitSince = Date.now() }
+    const _pW = bot.entity.position; const _aW = globalThis.__dawnWaitAnchor // DAWN_EXIT_CAP_V1: episode anchor (8 blocks), not the exact cell
+    if (!_aW || !globalThis.__dawnWaitSince || Math.hypot(_pW.x - _aW.x, _pW.y - _aW.y, _pW.z - _aW.z) > 8) { globalThis.__dawnWaitAnchor = { x: _pW.x, y: _pW.y, z: _pW.z }; globalThis.__dawnWaitSince = Date.now() }
     const _hostWAll = hostilesWithin(24) // DEATH154 scan covers closing ETA during exit-dig+ashore
     // AUDIT1855_NEUTRAL_SEALED_EXIT_V1: dawn wait prices neutral
     // evidence / own closing / sealed dy per hostile before the fsm
@@ -19164,13 +19164,14 @@ async function leaveShelter () {
     const _pricedW = _hostW.filter(h => h.holdKind === 'priced' && h.d > 12)
     // DEATH154 priced hold beyond the dawn envelope; daytime 180s cap is
     // the class C anti-deadlock bound shared with escapeIfEnclosed.
-    if (dawnExitWait(bot.health, _hostW, _todW, _waitedW) || (_pricedW.length && !(_todW < 10000 && _waitedW > 180000))) {
+    const _holdW = _fsm.dawnExitHoldDecision({ hp: bot.health, hostiles: _hostW, pricedHolders: _pricedW.length, tod: _todW, waitedMs: _waitedW, canRegen: bot.food >= 18 || countAny(FOODS) > 0 }) // DAWN_EXIT_CAP_V1
+    if (_holdW.wait) {
       log('[dawn wait] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 remaining enemies hold sealed exit; do not dig out hp=', bot.health.toFixed(1), 'Enemy=', _hostW.map(h => h.name + '@' + h.d.toFixed(1) + '(' + h.holdKind + ')').join(','), _pricedW.length ? _pricedW[0].decision.reason : '', posStr())
       setGoal('Dawn low HP wait for remaining enemies to clear')
       await sleep(4000)
       return
     }
-    globalThis.__dawnWaitKey = null; globalThis.__dawnWaitSince = 0 // 無需等待就重置累計,防舊時間戳繞過180s上限
+    globalThis.__dawnWaitAnchor = null; globalThis.__dawnWaitSince = 0 // 無需等待就重置累計,防舊時間戳繞過180s上限
   }
   const pp0 = bot.entity.position.floored()
   let solid0 = 0
