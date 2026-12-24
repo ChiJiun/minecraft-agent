@@ -2327,7 +2327,7 @@ const SKILLS = {
   craftTorches: { requires: 'coal/charcoal + sticks', provides: 'torch resupply' },
   starterBase: { requires: 'daytime + hp>=12 + stone tools', provides: 'sealed hut/door/bed/table/furnace/chest/torches/food backup' }
 }
-const BLOCKS43 = ['gatherWood','craftChain','mineStone','huntFood','getWoolBed','cookFood','mineIron','smeltIron','craftIronGear','escapeEnclosed','nightShelter','explore','staircaseMine','farmStart','animalPen','treehouse','organizeInventory','farmCycle','breedAnimals','tradeVillager','enchantGear','mineCoal','placeTorch','collectSeeds','buildNetherPortal','unstuck','returnBase','pillarUp','bridgeSneak','scanVillage','farmAutomation','dragonFight','eat','sleep','collectDrops','equipArmor','discardJunk','chestStore','escapeWater','scanSurroundings','returnBed','sealShelter','craftTorches','starterBase','collectFood']
+const BLOCKS43 = ['gatherWood','craftChain','mineStone','huntFood','getWoolBed','cookFood','mineIron','smeltIron','craftIronGear','escapeEnclosed','nightShelter','explore','staircaseMine','farmStart','animalPen','treehouse','organizeInventory','farmCycle','breedAnimals','tradeVillager','enchantGear','mineCoal','placeTorch','collectSeeds','buildNetherPortal','unstuck','returnBase','pillarUp','bridgeSneak','scanVillage','farmAutomation','dragonFight','eat','sleep','collectDrops','equipArmor','discardJunk','chestStore','escapeWater','scanSurroundings','returnBed','sealShelter','craftTorches','starterBase','collectFood','respawnChest']
 // ===== PARALLEL_ACTIONS_V1 parallel/mutex action knowledge (2026-12-14) =====
 // Parallel: move+eat (slows, does not stop), move+switch main hand, float (jump)+eat,
 // background smelting+side task, dig+vigilance scan, move+pre-plan.

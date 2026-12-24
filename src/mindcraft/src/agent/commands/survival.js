@@ -1,5 +1,5 @@
 // Survival skill registry: the monolith bot.js SKILLS/BLOCKS43 whitelist
-// (45 ids) plus the fleeOrFight reflex, exposed as Mindcraft commands.
+// (46 ids) plus the fleeOrFight reflex, exposed as Mindcraft commands.
 //
 // Honesty contract: this module contains NO skill implementations. A
 // command only runs when an executor is injected (agent.survivalExecutor,
@@ -170,6 +170,8 @@ export const SURVIVAL_SKILLS = Object.freeze([
         { arg: N(16, 1, 64), pre: [P.any('coal_or_charcoal', 'coal_or_charcoal', ['coal', 'charcoal'])] }),
     S('starterBase', 'Build sealed hut base', 'daytime; hp/tools/food are risk information', 'sealed hut/door/bed/table/furnace/chest/torches/food backup',
         V.flag('starterBaseDone')),
+    S('respawnChest', 'Respawn supply chest: store backup kit / retrieve after death', 'respawn anchor info + chest/planks, or empty inventory retrieving kit', 'respawn supply chest stocked or kit retrieved',
+        V.weak('bot.js runner verifies the respawn chest anchor in memory; no snapshot delta defined')),
     // Reflex in bot.js (not in SKILLS/BLOCKS43); registered so modes and
     // the planner can dispatch it through the same whitelist.
     S('fleeOrFight', 'Combat survival: fight or flee', 'hostile approaching', 'clear of hostile threat', V.flag('hostileCleared'),
@@ -402,7 +404,7 @@ export const SURVIVAL_MODES = Object.freeze([
     // audit-1455: no edible item in inventory -> eat can only
     // precondition_fail and interrupt the hunt that would get food.
     mode('hunger', 80, 'Eat', 'food<=12 with edible item, or hp<18 with cooked food (not in water)', 'eat', ['all'],
-        s => !s.inWater && countMatching(s.inventory, EDIBLE) > 0
+        s => !s.inWater && !s.flags?.foodChainBusy && countMatching(s.inventory, EDIBLE) > 0 // HUNGER_REFLEX_MUTEX_V1: food chain running
             && (s.food <= 12 || (s.health < 18 && countMatching(s.inventory, COOKED) > 0))),
     mode('anti_circle', 70, 'Anti-circling', '20s net<2 but path>6 or yaw>2 turns (watchdog fields)', 'unstuck', ['all'],
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2

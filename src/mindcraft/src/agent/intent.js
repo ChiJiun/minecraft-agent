@@ -123,9 +123,18 @@ export function normalizeIntent(label, opts = {}) {
     };
 }
 
+// HUNGER_REFLEX_MUTEX_V1: skills that are already getting or eating food.
+// The hunger mode's `eat` must not interrupt them (live 2026-12-16: food 0,
+// surv_hunger kept cancelling cookFood/huntFood, so no food was ever made).
+export const FOOD_CHAIN_SKILLS = Object.freeze(['eat', 'cookFood', 'collectFood', 'huntFood', 'consume']);
+export function isFoodChainSkill(skillId) {
+    return FOOD_CHAIN_SKILLS.includes(skillId);
+}
+
 // May `incoming` interrupt the currently running intent?
 export function canPreempt(running, incoming, now = Date.now()) {
     if (!running || !incoming) return false;
+    if (incoming.skillId === 'eat' && isFoodChainSkill(running.skillId)) return false; // HUNGER_REFLEX_MUTEX_V1
     if (incoming.priority <= running.priority) return false;
     if (running.protected) return false;          // lifesaving in progress: never
     if (!running.preemptible) return false;

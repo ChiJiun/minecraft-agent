@@ -381,17 +381,23 @@ export class ActionManager {
             try { verifyResult = entry.verify(before, after, value); } catch (e) { verifyResult = false; }
         }
         const fnFailed = value === false || value?.success === false || value?.ok === false;
-        const success = !error && !timedOut && !fnFailed && verifyResult !== false && !entry.token.cancelled;
+        // AUDIT1855_POLICY_DEFER_CIRCUIT_V1: bot.js returns { status:
+        // 'policy_deferred' } when a skill stood down by policy (night,
+        // food first, migration). That is neither a success nor a circuit
+        // failure: counted as failures, 1229 deferrals opened the breaker.
+        const policyDeferred = value?.status === 'policy_deferred';
+        const success = !policyDeferred && !error && !timedOut && !fnFailed && verifyResult !== false && !entry.token.cancelled;
         const status = timedOut ? 'timeout'
             : entry.token.cancelled ? 'cancelled'
             : error ? 'executor_failed'
+            : policyDeferred ? 'policy_deferred'
             : verifyResult === false ? 'verify_failed'
             : fnFailed ? (value?.status || 'executor_failed')
             : interrupted ? 'interrupted' : 'ok';
 
         // Circuit breaker accounting: preemption/cancel are not failures.
         if (success) this.breaker.recordSuccess(entry.strategyKey);
-        else if (!entry.token.cancelled && !entry.token.preemptedBy) {
+        else if (!policyDeferred && !entry.token.cancelled && !entry.token.preemptedBy) {
             const { fails, openUntil } = this.breaker.recordFailure(entry.strategyKey);
             if (openUntil > Date.now()) {
                 this._log(`circuit-open:${entry.strategyKey}`,
@@ -403,7 +409,8 @@ export class ActionManager {
             this.pendingResume.push({ ...this.commitment, interruptedAt: Date.now() });
             this.pendingResume = this.pendingResume.slice(-4);
         } else if (success) this.audit.completed++;
-        else this.audit.failed++;
+        else if (!policyDeferred) this.audit.failed++;
+        else this.audit.policyDeferred = (this.audit.policyDeferred || 0) + 1;
 
         this._brain({ event: 'action_end', label: actionLabel, status,
             interrupted, ms: Date.now() - startedAt });

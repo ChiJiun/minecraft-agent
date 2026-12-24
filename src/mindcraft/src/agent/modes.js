@@ -32,7 +32,7 @@ const survival_modes_list = SURVIVAL_MODES.map(m => ({
         const snapshot = shared?.snapshot ?? snapshotFromBot(agent.bot, {
             nightMustShelter: nightRiskCalc(agent.bot.time?.timeOfDay ?? 0).mustShelter,
             offhandMismatch: !!_dec && agent.bot.inventory.slots[45]?.name !== _dec.name,
-            flags: { sheltered: !!agent.memory_bank?.survival?.shelter },
+            flags: { sheltered: !!agent.memory_bank?.survival?.shelter, foodChainBusy: globalThis.__foodChainBusy || null }, // HUNGER_REFLEX_MUTEX_V1: bot.js runSkill sets it
         });
         if (m.id === 'offhand') {
             // INTENT_V1: equip goes through the single slot like
@@ -484,7 +484,7 @@ class ModeController {
             shared = { offhandDecision: dec, snapshot: snapshotFromBot(_agent.bot, {
                 nightMustShelter: nightRiskCalc(_agent.bot.time?.timeOfDay ?? 0).mustShelter,
                 offhandMismatch: !!dec && _agent.bot.inventory.slots[45]?.name !== dec.name,
-                flags: { sheltered: !!_agent.memory_bank?.survival?.shelter },
+                flags: { sheltered: !!_agent.memory_bank?.survival?.shelter, foodChainBusy: globalThis.__foodChainBusy || null }, // HUNGER_REFLEX_MUTEX_V1: bot.js runSkill sets it
             }) };
         } catch {}
         for (let mode of modes_list) {
