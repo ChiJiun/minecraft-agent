@@ -16702,12 +16702,29 @@ function death242SealVsFleeDecision (s = {}, h = {}) {
   const ground = s.groundName || ''
   const softGround = ['grass_block','dirt','coarse_dirt','rooted_dirt','sand','red_sand','gravel','clay','snow_block','moss_block','mud','podzol','mycelium'].includes(ground)
   const stoneGround = ['stone','andesite','diorite','granite','deepslate','cobblestone'].includes(ground)
-  const sealSecs = sealBlocks >= 2 ? 2.5 : softGround ? 4.5 : stoneGround ? (s.hasPickaxe ? 5 : 16) : 9 // place cap / dig own cap material / hand-dig stone / relocate to soft column
-  const sealExpectedHp = sealSecs / Math.max(0.5, mob.interval) * 0.45 * mob.dmg * Math.exp(-Math.max(0, (h.d ?? 8) - 3) / 14)
+  // DEATH245_SEAL_DEFICIT_CONTACT_V1 (death #245, 2026-12-25 01:33
+  // Taipei): dawn, hp18/food5, only 4 birch planks, spider closing
+  // eta 3.1s at 8.6 blocks. sealBlocks>=2 priced sealing at 2.5s
+  // although 9 wall/roof cells were open -- 4 planks cannot enclose
+  // the body, so digIn won, seal placed 0, emergency hole faces=0,
+  // relocate/pillar/flee burned the distance, then cover-first wall
+  // placing at spider contact 1.5 took 7.5s for faces=2 while hp
+  // 16 -> 0. Seal time is material deficit (open cells minus blocks
+  // in hand, each missing block is a dig/relocate under exposure)
+  // plus contact interruption: at melee contact every hit lands and
+  // knockback resets placing/digging, and a climbing spider is not
+  // discounted by a partial barrier. Continuous pricing only; a
+  // stocked bot with blocks >= open cells seals as before.
+  const sealDeficit = s.openCells == null ? 0 : Math.max(0, s.openCells - sealBlocks)
+  const contact245 = Math.exp(-Math.max(0, (h.d ?? 8) - 1.5) / 3)
+  const climbing245 = ['spider', 'cave_spider'].includes(h.name) ? 1 : 0
+  const sealSecs = ((sealBlocks >= 2 ? 2.5 : softGround ? 4.5 : stoneGround ? (s.hasPickaxe ? 5 : 16) : 9) + sealDeficit * (softGround ? 2.2 : 3.5)) * (1 + 0.35 * contact245 * (0.5 + climbing245)) // DEATH245 place cap / dig own cap material / hand-dig stone / relocate, plus deficit material and contact interruption
+  const sealHitProb = 0.45 + 0.55 * contact245 // DEATH245 standing still at contact: hits land, partial cover does not discount yet
+  const sealExpectedHp = sealSecs / Math.max(0.5, mob.interval) * sealHitProb * mob.dmg * Math.exp(-Math.max(0, (h.d ?? 8) - 3) / 14)
   const vulnerability = (1 + Math.max(0, 14 - hp) / 7) * (1 + Math.max(0, 8 - food) / 16) * ((s.cooked || 0) > 0 ? 0.8 : 1.2) * (s.nightExposed ? 1.25 : 1)
   const fleePenalty = Math.min(3, fleeExpectedHp / hp * vulnerability)
   const digInBonus = Math.max(-1.5, Math.min(3, (fleeExpectedHp - sealExpectedHp) / hp * vulnerability))
-  return { digInBonus: +digInBonus.toFixed(3), fleePenalty: +fleePenalty.toFixed(3), separationRate: +separationRate.toFixed(2), sealSecs, fleeExpectedHp: +fleeExpectedHp.toFixed(2), sealExpectedHp: +sealExpectedHp.toFixed(2), vulnerability: +vulnerability.toFixed(3), reason: 'DEATH242 sealVsFlee sep=' + separationRate.toFixed(1) + ' sealSecs=' + sealSecs + ' fleeExpHp=' + fleeExpectedHp.toFixed(1) + ' sealExpHp=' + sealExpectedHp.toFixed(1) + ' digInBonus=' + digInBonus.toFixed(2) + ' fleePenalty=' + fleePenalty.toFixed(2) }
+  return { digInBonus: +digInBonus.toFixed(3), fleePenalty: +fleePenalty.toFixed(3), separationRate: +separationRate.toFixed(2), sealSecs: +sealSecs.toFixed(2), sealDeficit, fleeExpectedHp: +fleeExpectedHp.toFixed(2), sealExpectedHp: +sealExpectedHp.toFixed(2), vulnerability: +vulnerability.toFixed(3), reason: 'DEATH242 sealVsFlee sep=' + separationRate.toFixed(1) + ' sealSecs=' + sealSecs.toFixed(1) + ' deficit=' + sealDeficit + ' fleeExpHp=' + fleeExpectedHp.toFixed(1) + ' sealExpHp=' + sealExpectedHp.toFixed(1) + ' digInBonus=' + digInBonus.toFixed(2) + ' fleePenalty=' + fleePenalty.toFixed(2) }
 }
 // DEATH244_WITCH_MAGIC_ENVELOPE_V1 (death #244, 2026-12-25 00:58
 // Taipei): stone shore, hp9, no armor, no carried food, witch ~9.9
@@ -16820,7 +16837,7 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
     flee: +(threatEff * 2.4 + closingDec.score * 1.0 - 0.35 - (s.nightExposed ? 0.15 : 0) - noProgressCost - escapePenalty - sealVsFlee242.fleePenalty - (teleportMob ? coverBonus * 0.55 : 0) + witch244.fleeBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH242 + DEATH244 separation breaks the potion envelope
     pillarOrFlee: +((s.scaffold || 0) >= 3 ? threatEff * 1.7 + coverBonus * 0.75 - 0.35 - noProgressCost : -9).toFixed(3), // DEATH129 pillar+cap fallback when digging cover is impossible
     barrierFlee: +(threatEff * 2.1 + closingDec.score * 0.7 + (ranged || h.name === 'creeper' ? 0.75 : -0.25) * barrierExposure - 0.3 - noProgressCost - escapePenalty * 0.55 - sealVsFlee242.fleePenalty * 0.55 + witch244.fleeBonus * 0.85).toFixed(3), // DEATH144 + DEATH242 + DEATH244 barrier breaks splash LOS
-    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor + witch244.digInBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH240 + DEATH242 + DEATH244 sealing breaks splash LOS
+    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor - Math.min(1.2, (sealVsFlee242.sealDeficit || 0) * 0.18) * neutral.factor + witch244.digInBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH240 + DEATH242 + DEATH244 + DEATH245 seal material deficit feasibility
     fleeEat: +(threatEff * 1.8 + closingDec.score * 0.6 + ((s.cooked || 0) > 0 ? Math.max(0, 12 - (s.hp ?? 20)) * 0.16 + 0.35 : -1.1) - escapePenalty - sealVsFlee242.fleePenalty).toFixed(3) // DEATH144 + DEATH242 fleeEat hp desire only counts with food to eat
   }
   if (h.d <= 4) utilities.approachFight = -99 // already in reach: fight is the same act without approach cost (mechanism)
@@ -16845,7 +16862,7 @@ function combatSnapshot () {
     nightExposed: (() => { const r = nightRisk(); return (r.surfaceSpawn || r.leadWindow || r.deepDark) && !isEnclosedNow() })(), nightTradeoff: nightTradeoff(), // NIGHT_TRADEOFF_V1:暴露是事實,是否庇護看權衡; audit0325白天敵對交戰鬥反射
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0,
     waterRisk: (() => { try { const p = bot.entity.position.floored(); let wet = 0; let cells = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (const dy of [-1, 0]) { const b = bot.blockAt(p.offset(dx, dy, dz)); if (!b) continue; cells++; if (WATER_BLOCKS.includes(b.name)) wet++ } return cells ? +(wet / cells).toFixed(3) : 0 } catch { return 0 } })(), // DEATH238 shore/water terrain around the body prices approach/retreat speed
-    groundName: (() => { try { return bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name || '' } catch { return '' } })(), hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), sealBlocks: (() => { try { return scaffoldCount() } catch { return 0 } })(), // DEATH242 seal feasibility facts
+    groundName: (() => { try { return bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name || '' } catch { return '' } })(), openCells: (() => { try { const _pp245 = bot.entity.position.floored(); let _o245 = 0; for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) for (let dy = 0; dy < 2; dy++) if (bot.blockAt(_pp245.offset(dx, dy, dz))?.boundingBox !== 'block') _o245++; if (bot.blockAt(_pp245.offset(0, 2, 0))?.boundingBox !== 'block') _o245++; return _o245 } catch { return null } })(), hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), sealBlocks: (() => { try { return scaffoldCount() } catch { return 0 } })(), // DEATH242 seal feasibility facts
     enclosed: (() => { try { return isEnclosedNow() } catch { return false } })(), scaffold: (() => { try { return scaffoldCount() } catch { return 0 } })(), lowCover: (() => { try { const _p = bot.entity.position.floored(); return bot.blockAt(_p.offset(0, 2, 0))?.boundingBox === 'block' } catch { return false } })(), // AUDIT1655 + DEATH129 2-high roof excludes enderman
     hostiles: hostilesWithin(24).map(h => { let los = true; try { los = bot.canSeeEntity(h.e) } catch {}; const closingSpeed = typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0; return { name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z, los, closingSpeed: +closingSpeed.toFixed(2), hostileClosingSpeed: +closingSpeed.toFixed(2), /* AUDIT1955 displacement closing, last raw-velocity caller removed */ stillSecs: +hostileStillSecsNow(h.e).toFixed(1), approachMemory: +(typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0).toFixed(3), gazeAlignment: gazeAlignmentNow(h.e), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, tod: bot.time ? bot.time.timeOfDay : null } }), fleeNoProgress: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? globalThis.__fleeNoProgress.count : 0, food: bot.food // batch3 threat facts + AUDIT1725 observation info
   }
@@ -17820,7 +17837,14 @@ function digInCoverFirstDecision (i = {}) {
   const vulnerability = Math.max(0, Math.min(1, (20 - (i.hp ?? 20)) / 20))
   const recentDamage = i.recentDamageMs != null && i.recentDamageMs < 12000 ? Math.exp(-i.recentDamageMs / 6000) : 0
   const blockFeasibility = Math.min(1, (i.blocks || 0) / 8)
-  const coverScore = blockFeasibility * (proximity * (ranged ? 1.7 : 0.75) + vulnerability * 0.55 + recentDamage * 0.6)
+  // DEATH245: cover-first wall placing is for breaking a firing line;
+  // at melee contact (spider 1.5, fresh hits) placing stands still in
+  // knockback and a climbing mob ignores the partial barrier -- live
+  // sealShelter took 7.5s for faces=2 while hp16 -> 0. Melee contact
+  // discounts cover-first continuously toward digging down / fleeing;
+  // ranged cover-first is unchanged.
+  const meleeContact245 = ranged ? 1 : Math.exp(-Math.max(0, 4 - dist) / 2.5) * (['spider', 'cave_spider'].includes(i.hostileName) ? 0.8 : 1)
+  const coverScore = blockFeasibility * (proximity * (ranged ? 1.7 : 0.75) + vulnerability * 0.55 + recentDamage * 0.6) * meleeContact245
   const digScore = 0.55
   return { action: coverScore > digScore ? 'coverFirst' : 'digFirst', coverScore: +coverScore.toFixed(3), digScore, ranged }
 }
