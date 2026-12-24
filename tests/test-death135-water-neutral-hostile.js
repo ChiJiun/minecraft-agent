@@ -46,6 +46,6 @@ for (const d of [8, 6, 4, 2]) {
 assert.ok(bot.includes('DEATH135_WATER_NEUTRAL_HOSTILE_V1'), 'marker present')
 assert.ok(bot.includes('waterEscapeHostileNow(8)'), 'helper wired')
 assert.ok(bot.includes('DEATH135 continue stair digging past low-threat hostile'), 'dig wiring logged')
-assert.ok(bot.includes('DEATH135 contact hostile during shore swim, knockback before slow pillar/steps'), 'contact knockback wiring logged')
+assert.ok(bot.includes('DEATH135/246 contact hostile during shore swim,'), 'contact knockback wiring logged') // DEATH246 ranged branch splits geometry escape from knockback
 assert.ok(bot.includes('if (contactEscape) continue'), 'contact re-enters hostile branch')
 console.log('test-death135-water-neutral-hostile PASS')

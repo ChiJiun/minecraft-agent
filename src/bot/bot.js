@@ -6604,12 +6604,36 @@ function waterEscapeHostileDecision (i = {}) { // pure, unit-tested
   const _rangedGeom208 = i.los === false || i.enclosed ? 0.06 + 0.94 * damageFresh : 1 // a landed hit proves the firing line geometry said was absent
   const _rangedApproach208 = Math.min(1, _rangedCertainty208 * 0.55 + Math.max(0, i.closingSpeed || 0) / 2.5 + damageFresh)
   const rangedThreat = _rangedProx208 * typeFactor * closingFactor * vulnerability * Math.exp(-3 * noFireEvidence) * _rangedGeom208 * _rangedApproach208
-  const threat = Math.max(proximity * typeFactor * closingFactor * vulnerability * Math.exp(-3 * noFireEvidence), rangedThreat) + damageFresh * Math.max(proximity, _rangedProx208 * _rangedGeom208) * 1.5
+  // DEATH246_TRIDENT_WATER_ENVELOPE_V1 (2026-12-25 death #246): fell into
+  // shore water (-40.5,60.9,945.4) hp20; the worst-hostile pricing picked
+  // a drowned 30.6 away (escape 0.82 < dig 1.10) while the trident
+  // drowned ~9.9 below in the same water priced lower: canSeeEntity
+  // false through the lip/water discounted geometry to 0.06, closing=0
+  // (a thrower holds range, it does not close) gated the approach
+  // factor, and certainty stayed at the 0.35 prior. First trident hit
+  // landed that second (hp20->15->10), the isolated-lip shore swim made
+  // 0.18 progress in ~5s with no re-pricing, DEATH232 knockback at hp11
+  // cannot reach a thrower 8.6 away, hp7->2->0. Mechanics info (A):
+  // tridents travel through water and a drowned throws about every 2s
+  // for ~5 hp inside ~16 blocks; in-water mobility is low and shore
+  // stages are slow, so expected trident damage during the dig/swim
+  // stage is priced directly: certainty (0.35 prior, a landed hit
+  // raises it toward 1) x envelope x aquatic geometry (no-LOS through
+  // water only partly discounts; enclosed/no-fire evidence still
+  // releases the dig, AUDIT2125) x hp vulnerability. On dry land the
+  // term only counts once damage proves the thrower, preserving
+  // DEATH135 dig steps beside a still drowned.
+  const _trident246 = i.hostileName === 'drowned'
+    ? (0.35 + 0.65 * damageFresh) * (0.85 / (1 + Math.exp((d - 16) / 3)))
+      * (i.enclosed ? 0.06 + 0.94 * damageFresh : i.inWater ? (i.los === false ? 0.55 + 0.45 * damageFresh : 1) : damageFresh)
+      * Math.exp(-3 * noFireEvidence) * vulnerability * 2
+    : 0
+  const threat = Math.max(proximity * typeFactor * closingFactor * vulnerability * Math.exp(-3 * noFireEvidence), rangedThreat) + damageFresh * Math.max(proximity, _rangedProx208 * _rangedGeom208) * 1.5 + _trident246
   const escapeScore = threat * 10
   const digScore = 0.7 + Math.min(Math.max(o2, 0), 20) / 50 - Math.max(0, 8 - hp) * 0.03
   const action = escapeScore > digScore ? 'hostileEscape' : 'dig'
   return { action, escapeScore: +escapeScore.toFixed(2), digScore: +digScore.toFixed(2), damageFresh: +damageFresh.toFixed(3), noFireEvidence: +noFireEvidence.toFixed(3),
-    reason: `hostile=${i.hostileName || 'none'} dist=${(+d).toFixed(1)} neutralFactor=${i.neutralFactor ?? 'n/a'} closing=${i.closingSpeed ?? 0} recentDamageMs=${i.recentDamageMs ?? 'none'} obsSecs=${Math.round(_obs2125)} noFireEvidence=${noFireEvidence.toFixed(3)} rangedThreat=${rangedThreat.toFixed(3)} hp=${hp} oxygen=${o2} escape=${escapeScore.toFixed(2)} dig=${digScore.toFixed(2)} -> ${action}` }
+    reason: `hostile=${i.hostileName || 'none'} dist=${(+d).toFixed(1)} neutralFactor=${i.neutralFactor ?? 'n/a'} closing=${i.closingSpeed ?? 0} recentDamageMs=${i.recentDamageMs ?? 'none'} obsSecs=${Math.round(_obs2125)} noFireEvidence=${noFireEvidence.toFixed(3)} rangedThreat=${rangedThreat.toFixed(3)} trident246=${_trident246.toFixed(3)} inWater=${!!i.inWater} hp=${hp} oxygen=${o2} escape=${escapeScore.toFixed(2)} dig=${digScore.toFixed(2)} -> ${action} DEATH246` }
 }
 // DEATH232_SHORE_SLOW_STAGE_CONTACT_V1 (2026-12-23 death #232): shore lip
 // (-24.3,62,939.3) hp18/food8, dirt only. The contact check ran once
@@ -6700,7 +6724,7 @@ function waterEscapeHostileNow (radius = 8) {
       const recentDamageMs = globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null
       const neutralFactor = e.name === 'enderman' && typeof endermanNeutralDecision === 'function'
         ? endermanNeutralDecision({ hostileDist: d, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(e) : 0, recentDamageMs, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(e) : null }).factor : undefined
-      let _los2125 = true; try { _los2125 = bot.canSeeEntity(e) } catch {}; const decision = waterEscapeHostileDecision({ hostileName: e.name, hostileDist: d, neutralFactor, closingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(e) : 0, recentDamageMs, hp: bot.health, oxygen: bot.oxygenLevel ?? 20, obsSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(e) : 0, los: _los2125, enclosed: typeof isEnclosedNow === 'function' && isEnclosedNow() }) // AUDIT2125 observation/no-fire evidence into DEATH135 pricing
+      let _los2125 = true; try { _los2125 = bot.canSeeEntity(e) } catch {}; const decision = waterEscapeHostileDecision({ hostileName: e.name, hostileDist: d, neutralFactor, closingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(e) : 0, recentDamageMs, hp: bot.health, oxygen: bot.oxygenLevel ?? 20, obsSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(e) : 0, los: _los2125, enclosed: typeof isEnclosedNow === 'function' && isEnclosedNow(), inWater: typeof isInWaterNow === 'function' && isInWaterNow() }) // AUDIT2125 observation/no-fire evidence into DEATH135 pricing; DEATH246 aquatic trident geometry
       if (!worst || decision.escapeScore > worst.decision.escapeScore) worst = { entity: e, dist: d, decision }
     }
     return worst
@@ -8050,11 +8074,22 @@ function sealedPocketCommitDecision (i = {}) { // pure, unit-tested
   }).sort((a, b) => a.cost - b.cost)
   const best = priced[0]
   const valueNote = 'carriedValue=' + (i.carriedValue ?? 'unknown') + ' deathCost=' + (i.deathCost ?? 'unknown') + ' repeatFails=' + (i.repeatFails ?? 0)
-  if (!i.eyeWater) {
+  // DEATH247: !eyeWater is not breathing evidence by itself -- the eye
+  // cell can be solid (or the sample can miss the waterline) while
+  // oxygen sits at -1 and hp drains 2/s; the old branch read that as
+  // "eye in pocket air, oxygen refills" and committed a 5s dig that
+  // never got LOS. Breathing requires measured evidence: full oxygen,
+  // or an air-cell sample with oxygen actually rising in the window.
+  const breathingEvidence247 = i.breathablePocket && (oxygen >= 20 || i.oxygenRefilling)
+  if (!i.eyeWater && (oxygen >= 20 || breathingEvidence247)) {
     return { action: 'commit', target: best, boutMs: best.stanceDigMs, oxyBudgetMs,
       reason: 'eye in pocket air (oxygen ' + oxygen + ' refills): commit to cheapest enclosing ' + best.name + ' stanceDig=' + Math.round(best.stanceDigMs / 1000) + 's cost=' + best.cost + ' instead of re-aiming; ' + valueNote }
   }
-  if (i.breathablePocket) {
+  if (!i.eyeWater && !breathingEvidence247) {
+    return { action: 'breathe_first', target: best, boutMs: oxyBudgetMs, oxyBudgetMs,
+      reason: 'DEATH247 eye sample not water but oxygen ' + oxygen + ' is not refilling: no breathing evidence (solid eye cell / missed waterline), change stance and re-price instead of committing a dig on assumed air; ' + valueNote }
+  }
+  if (breathingEvidence247) {
     // Eye samples submerged at the waterline under a low ceiling, yet
     // oxygen is full after the breathe window: the head bobs into the
     // pocket air and oxygen refills (live: oxygen 20 for 4+ hours).
@@ -8110,11 +8145,15 @@ async function sealedPocketCommitDig () {
     if (await pocketContactKnockback('sealed commit dig')) return false // DEATH156 contact rotation, not ashore success
     // Breathe stance first: float up into the pocket air so the eye
     // leaves the water and oxygen refills before pricing the dig.
-    let eyeOutSamples = 0; let eyeSamples = 0
+    let eyeOutSamples = 0; let eyeSamples = 0; let eyeAirSamples247 = 0
+    const _oxyStart247 = bot.oxygenLevel ?? 20
     bot.setControlState('jump', true)
-    for (let w = 0; w < 12 && bot.health > 0; w++) { await sleep(160); eyeSamples++; if (!eyeInWater()) eyeOutSamples++; if (!eyeInWater() && (bot.oxygenLevel ?? 20) >= 20 && w >= 3) break }
-    const breathablePocket = eyeOutSamples > 0 || (bot.oxygenLevel ?? 20) >= 20
-    log('[water sealed-commit] breathe window eyeOut=', eyeOutSamples, '/', eyeSamples, 'oxygen=', bot.oxygenLevel, 'breathablePocket=', breathablePocket)
+    for (let w = 0; w < 12 && bot.health > 0; w++) { await sleep(160); eyeSamples++; if (!eyeInWater()) eyeOutSamples++; try { const _eyeBlk247 = bot.blockAt(bot.entity.position.offset(0, 1.62, 0)); if (_eyeBlk247 && ['air', 'cave_air'].includes(_eyeBlk247.name)) eyeAirSamples247++ } catch {}; if (!eyeInWater() && (bot.oxygenLevel ?? 20) >= 20 && w >= 3) break }
+    // DEATH247: breathable = eye in an actual air cell AND oxygen full
+    // or measurably rising; eyeOut alone counted a solid eye cell.
+    const oxygenRefilling247 = (bot.oxygenLevel ?? 20) > _oxyStart247
+    const breathablePocket = (eyeAirSamples247 > 0 && ((bot.oxygenLevel ?? 20) >= 20 || oxygenRefilling247)) || (bot.oxygenLevel ?? 20) >= 20
+    log('[water sealed-commit] breathe window eyeOut=', eyeOutSamples, '/', eyeSamples, 'eyeAir=', eyeAirSamples247, 'oxygen=', _oxyStart247, '->', bot.oxygenLevel, 'breathablePocket=', breathablePocket)
     const feet = bot.entity.position.floored()
     let landDir = null
     try { const _lands = await findLandCandidates(24); if (_lands.length) landDir = { x: Math.sign(_lands[0].x - feet.x), z: Math.sign(_lands[0].z - feet.z) } } catch {}
@@ -8141,7 +8180,7 @@ async function sealedPocketCommitDig () {
     let carriedValue = null; let deathCost = null
     try { const _snap = strategyDeathSnapshot(); carriedValue = _snap.value; deathCost = _snap.deathCost ?? _snap.value } catch {}
     const dec = sealedPocketCommitDecision({ candidates, oxygen: bot.oxygenLevel ?? 20, eyeWater: eyeInWater(),
-      onGround: !!bot.entity.onGround, breathablePocket, repeatFails: waterMemSync().repeatFails, carriedValue, deathCost })
+      onGround: !!bot.entity.onGround, breathablePocket, oxygenRefilling: oxygenRefilling247, repeatFails: waterMemSync().repeatFails, carriedValue, deathCost }) // DEATH247 measured refill evidence
     log('[water sealed-commit] DANMAKU_SEALED_POCKET_COMMIT_DIG_V1', dec.action, dec.reason, posStr())
     if (dec.action === 'release') { commit.key = null; return false } // DEATH156 dug-through != ashore; caller must keep rotating
     if (commit.key !== dec.target.key) { commit.key = dec.target.key; commit.bouts = 0 }
@@ -8907,7 +8946,7 @@ async function escapeWater () {
         log('[water self-rescue] swimming toward shore round=', round, 'goal', land.toString(), 'Distance', land.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel, 'SHORE_HITBOX_V1 penalty=', land._shorePenalty ?? 0, (land._shoreReasons || []).join(';'))
         const prog = await swimToward(land, (bot.oxygenLevel ?? 20) <= 8 ? 2500 : 5000)
         if (await sustainedDry(600, 1000)) { progressed = true; break }
-        { const _w = waterEscapeHostileNow(8); if (_w && _w.decision.action === 'hostileEscape' && (_w.decision.damageFresh > 0.5 || _w.dist < 3)) { log('[water self-rescue] DEATH135 contact hostile during shore swim, knockback before slow pillar/steps', _w.decision.reason, posStr()); await waterHostileKnockbackClimb(_w.entity, land); if (await sustainedDry(600, 1000)) { progressed = true } else contactEscape = true; break } }
+        { const _w = waterEscapeHostileNow(8); if (_w && _w.decision.action === 'hostileEscape' && (_w.decision.damageFresh > 0.5 || _w.dist < 3)) { const _ranged246 = ['drowned', 'skeleton', 'stray', 'pillager', 'witch'].includes(_w.entity.name) && _w.dist >= 3; log('[water self-rescue] DEATH135/246 contact hostile during shore swim,', _ranged246 ? 'ranged geometry escape (knockback cannot reach a thrower)' : 'knockback before slow pillar/steps', _w.decision.reason, posStr()); if (_ranged246) await waterHostileEscape(_w.entity); else await waterHostileKnockbackClimb(_w.entity, land); if (await sustainedDry(600, 1000)) { progressed = true } else contactEscape = true; break } }
         if (prog > 1.2) { progressed = true; break }
         mem.triedLands.add(`${land.x},${land.y},${land.z}`); if (prog <= 0.5) { zeroProgressSwims150++; recordZeroSwim177() } // DEATH150/177 zero-progress evidence shared with hostile pricing // 無進展岸點不再重試
         if (prog <= 0.5) { // audit1555死亡#73:卡牆換岸點只會左右振盪耗氧,先挖岸台階/換氣再游
@@ -10815,6 +10854,11 @@ async function digBlockInner (block, toolNames = [], opts = {}) {
     const digVigilance = setInterval(() => { // PARALLEL:挖掘+警戒並行,不等挖完才發現怪
       if (opts.keepJump && !digLock) { try { bot.setControlState('jump', true) } catch {} } // 有鎖定迴圈時跳躍由浮沉補償控制,不每500ms強制按跳加大浮沉
       if (!waterAbort && waterEmergency()) { waterAbort = true; globalThis.__waterReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH110 water emergency during non-escape dig, stop digging and yield to escapeWater oxygen=', bot.oxygenLevel, fresh.name); try { bot.stopDigging() } catch {} }
+      // DEATH247: waterEmergency() is false once escapeWater runs, so a
+      // parallel non-escape dig (dig-in material) was never stopped and
+      // held the dig slot against escape digs. Escape digs carry
+      // keepJump/enclosedEscape/sealedCommit; anything else yields.
+      if (!waterAbort && (globalThis.__inWaterReflex || currentSkill === 'escapeWater') && !opts.keepJump && !opts.enclosedEscape && !opts.sealedCommit && !opts.suffocationRescue) { waterAbort = true; globalThis.__policyCancel = true; log('[digging alert] DEATH247_DIGIN_WATER_YIELD_V1 escapeWater owns the body, aborting parallel non-escape dig oxygen=', bot.oxygenLevel, fresh.name, posStr()); try { bot.stopDigging() } catch {} }
       if (!suffocationAbort && !opts.suffocationRescue && !inSuffocationRescueContext() && suffocatingNow()) { suffocationAbort = true; globalThis.__suffocationReflex = true; globalThis.__policyCancel = true; log('[digging alert] DEATH201 suffocation during dig, stop digging and yield to suffocationRescue', fresh.name, posStr()); try { bot.stopDigging() } catch {}; launchSuffocationRescue('dig-vigilance') }
       if ((opts.keepJump || opts.enclosedEscape) && !oxygenAbort && eyeInWater() && (bot.oxygenLevel ?? 20) <= 6 && digMs - (Date.now() - digStartedAt) > oxygenBudgetMs(bot.oxygenLevel ?? 20) + 4500 + Math.max(0, bot.health ?? 20) * 500) { oxygenAbort = true; log('[digging alert] DEATH126 underwater digging remaining time exceeds oxygen+hp budget oxygen=', bot.oxygenLevel, 'Abort digging, float up/swim sideways instead', fresh.name); try { bot.stopDigging() } catch {} }
       if (opts.keepJump && !opts.sealedCommit && !oxygenAbort) { const _rd155 = waterDigRetryDecision({ eyeWater: eyeInWater(), oxygen: bot.oxygenLevel ?? 20, digMs, elapsedMs: Date.now() - digStartedAt, attempt }); if (_rd155.action === 'abort_breathe') { oxygenAbort = true; log('[digging alert] DEATH155 water dig retry re-priced over oxygen budget, abort to breathe instead of spending hp tank', _rd155.reason, fresh.name); try { bot.stopDigging() } catch {} } }
@@ -17111,6 +17155,28 @@ function digInContactDecision (s = {}) {
   const score = (pressure * 1.4 + closing * 0.9 + damageFresh * 0.9) * vulnerability * (s.enclosed ? 0.25 : 1) * abortFactor
   return { score: +score.toFixed(3), pressure: +pressure.toFixed(3), closing: +closing.toFixed(3), damageFresh: +damageFresh.toFixed(3), fleeViability: +fleeViability.toFixed(3), separationRate: +_sep242.toFixed(2), preempt: score > 0.85 }
 }
+// DEATH247_DIGIN_WATER_YIELD_V1 (2026-12-25 death #247): ashore on an
+// unstable lip (stability 0.03), dig-in seal dug adjacent dirt for
+// sealing material, undermined the lip and fell into the capped water
+// pocket at 18:02:11Z. escapeWater owned the body, but the dig-in
+// material loop kept digging in parallel ((-17,63,794), (-17,64,794)
+// at 18:02:18-37Z): it stole the single dig slot (escape stair dig
+// rejected as reentry at 18:02:28Z), stole aim/LOS, and oxygen fell
+// 20->-1 while two chains fought over one body. DEATH224 only
+// re-priced hostile contact before each material dig, never water
+// ownership. Price water ownership continuously: a running water
+// reflex / escapeWater owner / submerged eye always owns the body;
+// merely wet feet with full oxygen on a grounded shore (DEATH118
+// shelter sealing) still digs. The same ownership aborts a non-escape
+// dig already in flight (dig vigilance), because waterEmergency()
+// returns false once escapeWater is running, so nothing else stopped it.
+function death247DigInWaterYieldDecision (i = {}) { // pure, unit-tested
+  const oxygen = i.oxygen ?? 20
+  const ownership = Math.max(i.waterReflex ? 1 : 0, i.escapeOwner ? 1 : 0, i.eyeWater ? 0.95 : 0,
+    i.inWater ? Math.min(0.9, Math.max(0, (18 - oxygen) / 12)) : 0)
+  return { yield: ownership > 0.5, ownership: +ownership.toFixed(3),
+    reason: 'DEATH247 water ownership=' + ownership.toFixed(2) + ' reflex=' + !!i.waterReflex + ' escapeOwner=' + !!i.escapeOwner + ' eyeWater=' + !!i.eyeWater + ' inWater=' + !!i.inWater + ' oxygen=' + oxygen + (ownership > 0.5 ? ': escapeWater owns the body, dig-in material dig yields' : ': shore sealing may continue') }
+}
 async function fleeOrFight () {
   if (!bot.entity || bot.health <= 0) { try { bot.pathfinder.setGoal(null) } catch {}; try { bot.clearControlStates() } catch {}; return false } // audit1455死亡#43:死後逃跑goto跑到逾時
   if (bot.vehicle) await dismountIfRiding('Dismount boat before fleeing') // 審計0655:船上之字逃跑移動0格被溺屍打死
@@ -18687,6 +18753,12 @@ async function digInNowInner (reason = '', _tok = 0) {
       // for separation instead of mining seal material under fire.
       // Enclosed sealing and long-observed neutral endermen still dig.
       const _death224ContactAbort = () => { const _hh224 = nearestHostile(16); if (!_hh224 || isEnclosedNow()) return false; if (_hh224.name === 'enderman' && typeof endermanNeutralEvidenceNow === 'function' && endermanNeutralEvidenceNow(_hh224).neutralEvidence > 0.65) return false; const _d224 = digInContactDecision({ dist: bot.entity.position.distanceTo(_hh224.position), closingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(_hh224) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, hp: bot.health, food: bot.food, mobName: _hh224.name, weapon: inv().some(i => /_(sword|axe)$/.test(i.name)), enclosed: false }); if (!_d224.preempt) return false; log('[dig-in seal] DEATH224 contact pressure score', _d224.score, _hh224.name, bot.entity.position.distanceTo(_hh224.position).toFixed(1), 'blocks hp=', bot.health.toFixed(1), 'aborting exposed material dig, caller flee route owns the body', posStr()); return true }
+      // DEATH247: re-price water ownership beside hostile contact --
+      // falling off the lip into the pocket hands the body to
+      // escapeWater; continuing to dig seal material in parallel stole
+      // the dig slot/aim and drowned the bot at oxygen -1.
+      const _death247WaterAbort = () => { const _d247 = death247DigInWaterYieldDecision({ waterReflex: !!globalThis.__inWaterReflex, escapeOwner: currentSkill === 'escapeWater' || globalThis.__execOwner === 'escapeWater', eyeWater: typeof eyeInWater === 'function' && eyeInWater(), inWater: typeof physicallyInWater === 'function' && physicallyInWater(), oxygen: bot.oxygenLevel ?? 20 }); if (!_d247.yield) return false; log('[dig-in seal] DEATH247_DIGIN_WATER_YIELD_V1 aborting material dig,', _d247.reason, posStr()); return true }
+      if (_death247WaterAbort()) return false
       if (_death224ContactAbort()) return false
       log('[dig-in seal] AUDIT2025B sealing material deficit blocks=', _blocksDig, 'openCells=', _openCellsDig, 'digging adjacent soft material / re-pricing instead of zero-only gate', posStr())
       const _bp = bot.entity.position.floored(); let _dug = 0; let _digAborts118 = 0
@@ -18701,9 +18773,11 @@ async function digInNowInner (reason = '', _tok = 0) {
               const _fall = digMaterialFallDecision({ dy, supportDepth: _sup, voidDepth: _void, fluidBelow: _fluid })
               if (_fall.action === 'skip') { log('[dig-in seal] DEATH138 skip cliff-lip material dig', _b.name, _b.position.toString(), _fall.reason, posStr()); continue }
             }
+            if (_death247WaterAbort()) return false // DEATH247 water ownership before each material dig
             if (_death224ContactAbort()) return false // DEATH224 re-price before each exposed material dig
             log('[dig-in seal] dig adjacent soft dirt for sealing material', _b.name, _b.position.toString(), posStr())
-            if (await digBlock(_b, ['stone_shovel','wooden_shovel'])) { _dug++; try { await collectDrops(3) } catch {} if (sealingMaterialOrder(sealingCountsNow()).reduce((a, n) => a + count(n), 0) >= _openCellsDig) break outer }
+            if (await digBlock(_b, ['stone_shovel','wooden_shovel'])) { if (_death247WaterAbort()) return false; _dug++; try { await collectDrops(3) } catch {} if (_death247WaterAbort()) return false; if (sealingMaterialOrder(sealingCountsNow()).reduce((a, n) => a + count(n), 0) >= _openCellsDig) break outer }
+            else if (_death247WaterAbort()) return false // DEATH247 aborted dig was water ownership, not a next-cell queue
             else { // DEATH118: hostile-aborted material digs are evidence, not a queue of next cells to die on
               const _hh = nearestHostile(12)
               if (_hh && typeof endermanNeutralEvidenceNow === 'function' && endermanNeutralEvidenceNow(_hh).neutralEvidence > 0.65) { log('[dig-in seal] AUDIT1955 adjacent dig failed beside long-observed neutral enderman evidence=', endermanNeutralEvidenceNow(_hh).neutralEvidence, 'not a hostile abort, trying next cell', posStr()) } // AUDIT1955 LOS dig failure was misattributed to the neutral mob, forcing relocate into blocked gates
