@@ -16,8 +16,9 @@ assert((bot.match(/return markPolicyDefer\(name\)/g)||[]).length>=5,'early defer
 assert(bot.includes('if (!verified && policyCancelled) markPolicyDefer(name)') || bot.includes('if (!verified && (policyCancelled || _policyCooled)) markPolicyDefer(name)')) // AUDIT1925 widened the condition
 // ActionManager: policy_deferred neither success nor circuit failure
 assert(am.includes("const policyDeferred = value?.status === 'policy_deferred'"))
-assert(am.includes('else if (!policyDeferred && !entry.token.cancelled'))
-assert(am.includes("else if (!policyDeferred) this.audit.failed++"))
+assert(am.includes('const neutralOutcome = policyDeferred'), 'AUDIT2025 neutral outcome includes policy deferral')
+assert(am.includes('else if (!neutralOutcome && !entry.token.cancelled && !entry.token.preemptedBy)'), 'breaker skips neutral outcomes')
+assert(am.includes('else if (!neutralOutcome) this.audit.failed++'), 'audit.failed skips neutral outcomes')
 // restock deadlock: migration-deferred chest counts as cooling
 assert(bot.includes('chestRetrievalBlockedNow()')) // RECOVERY_CONTINUITY_V1 enclosed+migration block also priced
 const seg=bot.slice(bot.indexOf('function mineRestockDecision'),bot.indexOf('function mineRestockDecisionNow'))

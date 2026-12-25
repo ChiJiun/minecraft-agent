@@ -35,7 +35,7 @@ const root = path.join(__dirname, '..');
   // weak verify is declared, not disguised as a delta
   const weak = SURVIVAL_SKILLS.filter(s => s.verify.kind === 'executorReported').map(s => s.id).sort();
   assert.deepStrictEqual(weak, ['collectDrops', 'discardJunk', 'dragonFight', 'enchantGear',
-    'farmAutomation', 'pillarUp', 'bridgeSneak', 'placeTorch', 'tradeVillager', 'respawnChest'].sort());
+    'farmAutomation', 'pillarUp', 'bridgeSneak', 'placeTorch', 'tradeVillager', 'respawnChest', 'fleeOrFight'].sort()); // fleeOrFight weak: AUDIT2025 live (watch/barrier are correct outcomes)
 
   // --- not wired: nothing executes, status says so ---
   let r = await S.dispatchSurvivalSkill('gatherWood', null);

@@ -22,6 +22,32 @@ export function isInWaterSnapshot(s = {}) {
 // Dusk + in water + not sheltered: water_escape owns the bot until it is
 // ashore, and this flag tells the executor to seal shelter immediately
 // on landing instead of waiting for the next night_shelter tick.
+// AUDIT1725_RANGED_NO_FIRE_EVIDENCE_V1 (2026-12-19 audit-1725): mirror
+// of bot.js rangedNoFireEvidenceDecision for the native surv_cowardice
+// mode, which previously fired on skeletonDist<=16 alone and preempted
+// gatherWood 9 times for one unreachable/no-LOS skeleton at 13-15.9
+// blocks that never landed damage while fleeOrFight chose watch.
+// Continuous evidence: observation time without damage (capped at time
+// since last hit), hostile's own closing calm, hp margin, and firing
+// geometry (no LOS / enclosed = no firing line; open near LOS = real
+// line, far-edge LOS with no shots = non-acquisition). Fresh damage,
+// closing, near LOS, low hp, or a fresh sighting collapse it. The mode
+// trigger compares against the shared 0.62 reflex-hold engineering
+// scale (AUDIT1325) so native mode, watchdog, and requestReflex agree
+// before any layer kills a field task.
+export function rangedNoFireEvidence1725(i = {}) {
+    const ranged = ['skeleton', 'stray', 'pillager', 'witch', 'drowned'].includes(i.hostileName);
+    if (!ranged) return { evidence: 0, factor: 1, geometry: 0, obsSecs: 0 };
+    let obsSecs = Math.max(0, i.obsSecs ?? i.stillSecs ?? 0);
+    if (i.recentDamageMs != null) obsSecs = Math.min(obsSecs, Math.max(0, i.recentDamageMs) / 1000);
+    const calm = 1 / (1 + Math.exp((((i.hostileClosingSpeed ?? i.closingSpeed) || 0) - 1.0) / 0.4));
+    const hpMargin = Math.max(0.2, Math.min(1, ((i.hp ?? 20) - 4) / 16));
+    const dist = i.hostileDist ?? i.dist ?? 99;
+    const geometry = i.los === false || i.enclosed ? 1 : 1 / (1 + Math.exp(-(dist - 10) / 2));
+    const evidence = (1 - Math.exp(-obsSecs / 25)) * calm * hpMargin * geometry;
+    return { evidence: +evidence.toFixed(3), factor: +Math.exp(-2.6 * evidence).toFixed(3),
+        geometry: +geometry.toFixed(3), obsSecs: +obsSecs.toFixed(1), calm: +calm.toFixed(3) };
+}
 export function duskShoreSealOf(s = {}) {
     if (typeof s.duskShoreSeal === 'boolean') return s.duskShoreSeal;
     if (typeof s.flags?.duskShoreSeal === 'boolean') return s.flags.duskShoreSeal;
@@ -174,7 +200,10 @@ export const SURVIVAL_SKILLS = Object.freeze([
         V.weak('bot.js runner verifies the respawn chest anchor in memory; no snapshot delta defined')),
     // Reflex in bot.js (not in SKILLS/BLOCKS43); registered so modes and
     // the planner can dispatch it through the same whitelist.
-    S('fleeOrFight', 'Combat survival: fight or flee', 'hostile approaching', 'clear of hostile threat', V.flag('hostileCleared'),
+    // AUDIT2025: watch/barrier decisions are correct outcomes while a
+    // hostile remains near; hostileCleared verify turned them into
+    // verify_failed circuit failures. Executor-reported only.
+    S('fleeOrFight', 'Combat survival: fight or flee', 'hostile approaching', 'clear of hostile threat', V.weak('bot.js fleeOrFight decision (watch/flee/fight) is the outcome; hostile may remain near'),
         { source: 'bot.js fleeOrFight reflex' }),
 ]);
 
@@ -304,6 +333,16 @@ export async function dispatchSurvivalSkill(id, executor, ctx = {}) {
             executed: true, verified: null, error: String(e?.message || e),
             strategy, nextStrategy: strategy, duskShoreSeal };
     }
+    // AUDIT2025_POLICY_DEFER_SURVIVAL_DISPATCH_V1: executor policy
+    // deferral is a decision, not a failure. Preserve it verbatim instead
+    // of letting delta-verify rewrite it to verify_failed (which the
+    // ActionManager then counted as a circuit failure: fleeOrFight
+    // 66->1084 failures in 30min, farmCycle/organize/mineIron deferrals
+    // opening circuits while sealed at night with food=0).
+    if (result && typeof result === 'object' && result.status === 'policy_deferred')
+        return { ok: false, status: 'policy_deferred', skillId: id, label: skill.label,
+            executed: true, verified: null, verify: null, delta: null,
+            strategy, nextStrategy: strategy, duskShoreSeal };
     const after = ctx.snapshotAfter || (ctx.getSnapshot ? await ctx.getSnapshot() : null);
     const check = verifyDelta(skill.verify, before, after);
     const delta = before && after ? inventoryDelta(before, after) : null;
@@ -397,14 +436,15 @@ export const SURVIVAL_MODES = Object.freeze([
                 || (s.health <= 12 && s.hostileDist <= 16 && !s.enclosed))),
     mode('night_shelter', 90, 'Night shelter', 'night spawn risk (mustShelter), only once ashore', 'nightShelter', ['all'],
         s => !!s.nightMustShelter && !s.flags?.sheltered && !isInWaterSnapshot(s)),
-    mode('cowardice', 85, 'Keep distance from hostiles', 'creeper<=10 or skeleton<=16 without shield', 'fleeOrFight', ['all'],
+    mode('cowardice', 85, 'Keep distance from hostiles', 'creeper<=10 or skeleton<=16 without shield and no-fire evidence low (AUDIT1725)', 'fleeOrFight', ['all'],
         s => (!s.enclosed || (s.creeperDist != null && s.creeperDist <= 4))
             && ((s.creeperDist != null && s.creeperDist <= 10)
-            || (s.skeletonDist != null && s.skeletonDist <= 16 && !s.inventory?.shield))),
+            || (s.skeletonDist != null && s.skeletonDist <= 16 && !s.inventory?.shield
+                && (s.skeletonNoFireEvidence ?? 0) <= 0.62))), // AUDIT1725 long-observed no-damage skeleton is watch info; snapshot carries the continuous evidence, absent evidence keeps the old trigger
     // audit-1455: no edible item in inventory -> eat can only
     // precondition_fail and interrupt the hunt that would get food.
     mode('hunger', 80, 'Eat', 'food<=12 with edible item, or hp<18 with cooked food (not in water)', 'eat', ['all'],
-        s => !s.inWater && !s.flags?.foodChainBusy && countMatching(s.inventory, EDIBLE) > 0 // HUNGER_REFLEX_MUTEX_V1: food chain running
+        s => !s.inWater && !s.flags?.foodChainBusy && countMatching(s.inventory, EDIBLE) > 0 // HUNGER_REFLEX_MUTEX_V1: food chain already solving it
             && (s.food <= 12 || (s.health < 18 && countMatching(s.inventory, COOKED) > 0))),
     mode('anti_circle', 70, 'Anti-circling', '20s net<2 but path>6 or yaw>2 turns (watchdog fields)', 'unstuck', ['all'],
         s => (s.stuckSeconds ?? 0) >= 20 && (s.netDisplacement ?? Infinity) < 2
@@ -447,11 +487,12 @@ export function snapshotFromBot(bot, opts = {}) {
     // INTENT_V1: single pass over entities (was one full scan per query:
     // hostile/creeper/skeleton/item = 4 scans per snapshot, x9 modes).
     const nearestByName = {};
+    const nearestEntityByName = {};
     try {
         if (bot.entity) for (const e of Object.values(bot.entities || {})) {
             if (!e?.position || !e.name) continue;
             const d = e.position.distanceTo(bot.entity.position);
-            if (nearestByName[e.name] == null || d < nearestByName[e.name]) nearestByName[e.name] = d;
+            if (nearestByName[e.name] == null || d < nearestByName[e.name]) { nearestByName[e.name] = d; nearestEntityByName[e.name] = e; }
         }
     } catch {}
     const nearest = names => {
@@ -480,7 +521,30 @@ export function snapshotFromBot(bot, opts = {}) {
     // top-level and under flags so executors reading either shape see it;
     // opts.duskShoreSeal overrides the derivation.
     const duskShoreSeal = opts.duskShoreSeal ?? !!(nightMustShelter && inWater && !sheltered);
+    // AUDIT1725: nearest ranged hostile no-fire evidence for surv_cowardice.
+    // Observation/closing/damage trackers are maintained by bot.js in the
+    // same process (AUDIT0955 observation continuity); absent trackers
+    // price as a fresh sighting (evidence 0, old trigger preserved).
+    let skeletonNoFireEvidence = 0;
+    try {
+        const _skel = ['skeleton', 'stray'].map(n => nearestEntityByName[n]).filter(Boolean)
+            .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
+        if (_skel) {
+            const _key = String(_skel.id != null ? _skel.id : _skel.name);
+            const _track = (globalThis.__hostileTrack || {})[_key];
+            const _stillSecs = _track && _track.name === _skel.name && Date.now() - (_track.lastAt || _track.since) <= 15000
+                ? Math.max(0, (Date.now() - _track.since) / 1000) : 0;
+            const _closing = (globalThis.__hostileClosingTrack || {})[_key]?.closing ?? 0;
+            let _los = true; try { _los = bot.canSeeEntity(_skel); } catch {}
+            skeletonNoFireEvidence = rangedNoFireEvidence1725({
+                hostileName: _skel.name, hostileDist: _skel.position.distanceTo(bot.entity.position),
+                los: _los, enclosed, stillSecs: _stillSecs, hostileClosingSpeed: _closing,
+                recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null,
+                hp: bot.health ?? 20 }).evidence;
+        }
+    } catch {}
     return {
+        skeletonNoFireEvidence,
         inventory, health: bot.health ?? 20, food: bot.food ?? 20,
         oxygen: bot.oxygenLevel ?? 20, pos, timeOfDay: tod,
         inWater, headInWater: head === 'water', duskShoreSeal,
@@ -497,7 +561,12 @@ export function snapshotFromBot(bot, opts = {}) {
         offhandMismatch: !!opts.offhandMismatch,
         offhand: bot.inventory?.slots?.[45]?.name || null, enclosed,
         nightMustShelter,
-        flags: { ...(opts.flags || {}), inWater, sheltered, duskShoreSeal },
+        flags: { ...(opts.flags || {}), inWater, sheltered, duskShoreSeal, enclosed,
+            // AUDIT2025: hostileCleared was verified but never populated,
+            // so every fleeOrFight dispatch verify_failed. Cleared =
+            // no hostile inside the reflex trigger range (<=16).
+            hostileCleared: (nearest(HOSTILES) ?? Infinity) > 16,
+            foodChainBusy: !!(opts.flags?.foodChainBusy ?? globalThis.__foodChainBusy ?? globalThis.__eatInFlight) }, // HUNGER_REFLEX_MUTEX_V1
         ...opts.extra,
     };
 }
