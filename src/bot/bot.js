@@ -6607,6 +6607,40 @@ function waterRepeatDecision (i = {}) { // pure, unit-tested
 // oxygen budget (~0.75s/point); otherwise digging a side air pocket and
 // sealing the water entrance (door or solid blocks) creates breathable
 // air where the bot already is.
+// DEATH255_CLEAR_COLUMN_SWIM_EVIDENCE_V1 (2026-12-25 death #255): shore
+// swim under an overhang (goal penalty 16.9, corridor blocked) stalled at
+// (43.3,61.2,904.3) hp11 empty-handed; enclosed-pocket pricing then chose
+// clearColumn sideways swims three times -- (45,904) oxygen7, (41,902)
+// oxygen3, (46,904) oxygen0 -- each priced only dist/2.2 (~1-2s) against
+// a budget that re-spent the full hp-tank credit every round, while the
+// actual segment burned a fixed 3s swimToward + 2s swimSurface and the
+// body oscillated back to the same cell, eye submerged under the ceiling
+// every time. No failure evidence crossed attempts (triedCols only
+// excluded the exact cell, the next cell re-priced at full speed), so
+// dig-air-pocket/pillar only ran at oxygen0. Mechanics: oxygen 20 is
+// ~15s (0.75s/point), then drowning damage spends hp; a sideways segment
+// also pays turning + surfacing time before any air is gained. Price the
+// whole segment continuously: effective swim speed decays with decayed
+// no-air sideways failures in this pocket, segment cost includes turn +
+// surface overhead, budget is oxygen time plus a discounted hp tank.
+// Priced out = return at once so the caller digs/seals/pillars while
+// oxygen remains; a fresh pocket with no failures still swims.
+function death255ClearColumnSwimDecision (i = {}) { // pure, unit-tested
+  const o2 = i.oxygen ?? 20
+  const hp = Math.max(0, i.hp ?? 20)
+  const dist = i.dist == null ? null : Math.max(0, i.dist)
+  const fail = Math.max(0, i.failEvidence || 0)
+  const effSpeed = 2.2 / (1 + fail * 0.9) // submerged swim b/s, evidence-decayed
+  const swimMs = dist == null ? null : Math.round(dist / effSpeed * 1000)
+  const overheadMs = Math.round(900 + 400 * (1 + fail)) // turn + surface rise before air; near column stays cheap (DEATH130 1-block swim at oxygen-1 must still win)
+  const segmentMs = swimMs == null ? null : swimMs + overheadMs
+  const budgetMs = oxygenBudgetMs(o2) + Math.round(hp * 350) // hp tank discounted: drowning spends it, not free each round
+  const fits = segmentMs != null && !!i.reachable && segmentMs <= budgetMs
+  const score = fits ? 38 - segmentMs / 1000 - fail * 6 : -30 - fail * 4
+  return { action: fits ? 'swim' : 'priced_out', fits, dist, failEvidence: +fail.toFixed(2),
+    effSpeed: +effSpeed.toFixed(2), swimMs, overheadMs, segmentMs, budgetMs, score: +score.toFixed(2),
+    reason: `oxygen=${o2} hp=${hp} dist=${dist == null ? 'none' : dist.toFixed(1)} reachable=${!!i.reachable} failEvidence=${fail.toFixed(2)} effSpeed=${effSpeed.toFixed(2)} segmentMs=${segmentMs ?? 'none'} budgetMs=${budgetMs} DEATH255 -> ${fits ? 'swim' : 'priced_out'}` }
+}
 function waterCaveDecision (i = {}) { // pure, unit-tested
   const o2 = i.oxygen ?? 20
   const budgetMs = oxygenBudgetMs(o2)
@@ -6637,17 +6671,18 @@ function waterCaveDecision (i = {}) { // pure, unit-tested
   // Same effective budget for the swim: at oxygen=2 the oxygen-only budget
   // is 0, which priced even a 1s swim to air as unreachable while hp=20
   // still tanks ~13s of drowning damage.
-  const clearReachable = !!i.capped && dist != null && !!i.clearColumnReachable && swimMs <= effectiveBudgetMs
+  const _d255 = death255ClearColumnSwimDecision({ oxygen: o2, hp: i.hp ?? 20, dist, reachable: !!i.clearColumnReachable, failEvidence: i.clearSwimFailEvidence || 0 }) // DEATH255 segment+evidence pricing, not dist/2.2 alone
+  const clearReachable = !!i.capped && _d255.fits
   const digFit = effectiveBudgetMs / Math.max(1, effectiveBudgetMs + effectiveDigMs)
   const digOverMs = Math.max(0, effectiveDigMs - effectiveBudgetMs)
   const scores = {
-    clearColumn: clearReachable ? 38 - swimMs / 1000 : -30,
+    clearColumn: clearReachable ? _d255.score : -30 - Math.max(0, i.clearSwimFailEvidence || 0) * 4, // DEATH255
     airPocketDig: i.capped ? 24 + (i.hasDoor ? 6 : 0) + (i.hasBlocks ? 4 : 0) - Math.min(18, effectiveDigMs / 1000) - Math.min(30, digOverMs / 1000) + Math.max(0, 14 - o2) * digFit : -10,
     shoreSwim: i.capped ? -22 : 20,
     boat: i.capped ? -26 : 12
   }
   const action = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]
-  return { action, scores, budgetMs, effectiveBudgetMs, digMs, pocketSetupMs, effectiveDigMs, digFit, swimMs, clearReachable,
+  return { action, scores, budgetMs, effectiveBudgetMs, digMs, pocketSetupMs, effectiveDigMs, digFit, swimMs, clearReachable, death255: _d255,
     reason: `capped=${!!i.capped} ceilingDist=${i.ceilingDist ?? 'none'} oxygen=${o2} clearColumnDist=${dist ?? 'none'} reachable=${!!i.clearColumnReachable} swimMs=${swimMs ?? 'none'} budgetMs=${budgetMs} digMs=${digMs}+setup${pocketSetupMs} digFit=${digFit.toFixed(2)} -> ${action}` }
 }
 // DEATH130 (cont.): the same death burned oxygen 15 -> -1 on two side-pillar
@@ -7650,15 +7685,16 @@ async function retreatToLastAir (target, ms = 6000) { // DEATH134_RETREAT_TO_AIR
 }
 // WATER_COLUMN_V1死亡#69:同一水柱浮沉整夜——浮面瞬間離水被當上岸break、落回原柱,
 // 反射重跑同一策略82次熔斷仍續跑。跨呼叫記憶同區連敗與已試岸點/水柱,強制輪替策略。
-const _waterMem = { x: null, z: null, fails: 0, triedLands: new Set(), triedCols: new Set(), lastAt: 0, lastCell: null, repeatFails: 0, lastAir: null } // REPEAT_WATER_POCKET_DIG_V1 same-cell repeat tracking
+const _waterMem = { x: null, z: null, fails: 0, triedLands: new Set(), triedCols: new Set(), lastAt: 0, lastCell: null, repeatFails: 0, lastAir: null, clearSwimFails: 0, clearSwimFailAt: 0 } // DEATH255 no-air sideways evidence // REPEAT_WATER_POCKET_DIG_V1 same-cell repeat tracking
 function waterMemSync () {
   const p = bot.entity.position
   if (_waterMem.x == null || Math.hypot(p.x - _waterMem.x, p.z - _waterMem.z) > 16 || Date.now() - _waterMem.lastAt > 600000) {
-    _waterMem.x = p.x; _waterMem.z = p.z; _waterMem.fails = 0; _waterMem.triedLands.clear(); _waterMem.triedCols.clear(); _waterMem.lastCell = null; _waterMem.repeatFails = 0
+    _waterMem.x = p.x; _waterMem.z = p.z; _waterMem.fails = 0; _waterMem.triedLands.clear(); _waterMem.triedCols.clear(); _waterMem.lastCell = null; _waterMem.repeatFails = 0; _waterMem.clearSwimFails = 0; _waterMem.clearSwimFailAt = 0 // DEATH255 new area, fresh evidence
   }
   _waterMem.lastAt = Date.now()
   return _waterMem
 }
+function clearSwimFailEvidence255 () { const m = waterMemSync(); const age = Date.now() - (m.clearSwimFailAt || 0); return (m.clearSwimFails || 0) * Math.exp(-Math.max(0, age) / 120000) } // DEATH255 decayed ~2min
 function clearColumnLineReachable (c) { // DEATH120: straight swim line at feet/head level must not cross solid cave wall
   try {
     const p = bot.entity.position; const feet = p.floored()
@@ -7698,21 +7734,28 @@ async function findClearWaterColumns () { // DEATH120 verified open upward colum
 }
 async function openWaterEscape () { // SURVIVAL_B_V3死亡#66-68:卡崖下遮擋朝岸游moved~0,先找上方淨空水柱橫游換氣,不等氧氣耗盡才挖/墊
   const found = await findClearWaterColumns()
-  const budgetMs = oxygenBudgetMs(bot.oxygenLevel ?? 20) + Math.max(0, bot.health ?? 20) * 500 // DEATH126: oxygen + partial hp-tank credit, same as waterCaveDecision; oxygen-only budget is 0 at oxygen<=3 and refused a 1s swim to air at hp=20
-  // DEATH120: only swim sideways to a column whose line is unblocked and
-  // whose swim time fits the oxygen budget; through-wall / over-budget
-  // columns burned the whole budget in the enclosed cave.
-  const cols = found.filter(c => c.reachable && c.swimMs <= budgetMs).map(c => c.cell)
-  if (!cols.length && found.length) log('[water cave] DEATH120 no reachable clear column within oxygen budget nearest=', found[0].cell.toString(), 'dist=', found[0].dist.toFixed(1), 'reachable=', found[0].reachable, 'swimMs=', found[0].swimMs, 'budgetMs=', budgetMs, 'oxygen=', bot.oxygenLevel, '- dig air pocket / seal water instead of sideways swim')
   const mem = waterMemSync()
+  const fail255 = clearSwimFailEvidence255()
+  // DEATH255: price the whole sideways segment (evidence-decayed speed +
+  // turn/surface overhead) against oxygen + discounted hp tank; a column
+  // that no longer fits is not attempted, so dig/seal/pillar runs while
+  // oxygen remains instead of after the third no-air swim.
+  const priced = found.map(c => ({ ...c, d255: death255ClearColumnSwimDecision({ oxygen: bot.oxygenLevel ?? 20, hp: bot.health ?? 20, dist: c.dist, reachable: c.reachable, failEvidence: fail255 }) }))
+    .sort((a, b) => (b.d255.fits - a.d255.fits) || ((a.d255.segmentMs ?? 1e9) - (b.d255.segmentMs ?? 1e9)))
+  const cols = priced.filter(c => c.d255.fits).map(c => c.cell)
+  if (!cols.length && found.length) log('[water cave] DEATH120/255 no reachable clear column within oxygen budget nearest=', priced[0].cell.toString(), priced[0].d255.reason, '- dig air pocket / seal water instead of sideways swim')
   let fresh = cols.filter(c => !mem.triedCols.has(`${c.x},${c.z}`))
   if (!fresh.length && cols.length) { if (enclosedWaterPocket()) { log('[water repeat] REPEAT_WATER_POCKET_DIG_V1 clear columns unreachable through enclosed ceiling, not clearing tried memory or re-swimming them'); return false } log('[water self-rescue] All clear water columns tried, clear memory and rotate to a new set of directions'); mem.triedCols.clear(); fresh = cols }
   for (const c of fresh.slice(0, (bot.oxygenLevel ?? 20) <= 6 ? 1 : 3)) {
+    const _d255 = death255ClearColumnSwimDecision({ oxygen: bot.oxygenLevel ?? 20, hp: bot.health ?? 20, dist: Math.hypot(c.x + 0.5 - bot.entity.position.x, c.z + 0.5 - bot.entity.position.z), reachable: true, failEvidence: clearSwimFailEvidence255() })
+    if (!_d255.fits) { log('[water self-rescue] DEATH255 clear-column swim priced out, dig/seal/pillar instead', _d255.reason, posStr()); return false }
     mem.triedCols.add(`${c.x},${c.z}`)
-    log('[water self-rescue] Swim sideways to clear water column', c.toString(), 'Distance', c.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel)
-    await swimToward(new Vec3(c.x, bot.entity.position.y, c.z), 3000)
-    await swimSurface(2000)
-    if (!eyeInWater()) return true
+    log('[water self-rescue] Swim sideways to clear water column', c.toString(), 'Distance', c.distanceTo(bot.entity.position).toFixed(1), 'oxygen=', bot.oxygenLevel, _d255.reason)
+    await swimToward(new Vec3(c.x, bot.entity.position.y, c.z), Math.min(3000, Math.max(900, _d255.swimMs + 600))) // DEATH255 segment cap priced, not fixed 3s
+    await swimSurface(1400)
+    if (!eyeInWater()) { mem.clearSwimFails = 0; mem.clearSwimFailAt = 0; return true } // DEATH255 verified air retires evidence
+    mem.clearSwimFails = clearSwimFailEvidence255() + 1; mem.clearSwimFailAt = Date.now() // DEATH255 no-air attempt is switch evidence
+    log('[water self-rescue] DEATH255 sideways swim gained no air, evidence=', mem.clearSwimFails.toFixed(2), 'oxygen=', bot.oxygenLevel, posStr())
     if (bot.health <= 0) return false
   }
   return !eyeInWater()
@@ -9134,7 +9177,7 @@ async function escapeWater () {
         }))
         const _cave = waterCaveDecision({ capped: _cap.capped || ceilingSolidAbove(), ceilingDist: _cap.ceilingDist, oxygen: bot.oxygenLevel ?? 20, hp: bot.health ?? 20, digMs: _pocketDigMs,
           clearColumnDist: _nearCol ? _nearCol.dist : null, clearColumnReachable: !!(_nearCol && _nearCol.reachable),
-          hasDoor: hasAirPocketItem(), hasBlocks: ['cobblestone','cobbled_deepslate','dirt',...PLANKS].some(n => has(n)) })
+          hasDoor: hasAirPocketItem(), hasBlocks: ['cobblestone','cobbled_deepslate','dirt',...PLANKS].some(n => has(n)), clearSwimFailEvidence: clearSwimFailEvidence255() }) // DEATH255
         log('[water ops] enclosed submerged pocket oxygen=', bot.oxygenLevel, 'budgetMs=', _dec.budgetMs, 'order=', _dec.order.join('>'), 'repeatAction=', _rep.action, _rep.reason, posStr())
         log('[water cave] DEATH120 decision', _cave.action, _cave.reason, 'ceiling=', _cap.ceilingName || 'near', posStr())
         // DEATH134_RETREAT_TO_AIR_V1: price retreating to last known air
