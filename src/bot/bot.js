@@ -6641,6 +6641,55 @@ function death255ClearColumnSwimDecision (i = {}) { // pure, unit-tested
     effSpeed: +effSpeed.toFixed(2), swimMs, overheadMs, segmentMs, budgetMs, score: +score.toFixed(2),
     reason: `oxygen=${o2} hp=${hp} dist=${dist == null ? 'none' : dist.toFixed(1)} reachable=${!!i.reachable} failEvidence=${fail.toFixed(2)} effSpeed=${effSpeed.toFixed(2)} segmentMs=${segmentMs ?? 'none'} budgetMs=${budgetMs} DEATH255 -> ${fits ? 'swim' : 'priced_out'}` }
 }
+// DEATH256_SHORE_JOINT_RANGED_GAIN_V1 (2026-12-25 death #256): fell into
+// shore water hp20, pillager held 5.0-6.7 blocks with open LOS for ~40s.
+// escapeWater/fleeOrFight cycled shore targets (-12,63,800),
+// (-12,64,801), (-11,62,798), (-10,63,800), (-10,64,797): every target
+// was the same lip cluster, segment progress 0.3/0.0/-0.1, hostile
+// distance never gained, LOS never broken, hp20 -> 0. triedLands only
+// excluded the exact cell, so the neighbouring cell of a proven
+// no-progress lip re-priced at full value; DEATH237 priced candidate LOS
+// but the scan stopped at the first 8 nearby candidates, so no farther
+// covered/along-shore landing was even in the set to outrank the lip.
+// Price the landing jointly and continuously: ranged-envelope exposure
+// now vs at the candidate (distance gain + LOS break, mechanism envelope
+// ~16, witch ~10), dry inland continuation, route exposure time, and
+// spatial no-progress evidence (Gaussian kernel over failed shore
+// points, so the whole lip cluster reprices, decaying with age).
+// Calm water / no ranged hostile / no failures collapses to base score.
+function death256TriedEvidence (cand, tried = []) { // pure, unit-tested
+  let ev = 0
+  for (const t of tried || []) {
+    const dx = (cand.x + 0.5) - (t.x + 0.5); const dz = (cand.z + 0.5) - (t.z + 0.5)
+    const ageDecay = Math.exp(-Math.max(0, t.ageMs || 0) / 180000) // ~3min memory
+    ev += (t.weight ?? 1) * ageDecay * Math.exp(-(dx * dx + dz * dz) / (2 * 2.5 * 2.5)) // same-lip kernel ~2.5 blocks
+  }
+  return +ev.toFixed(3)
+}
+function death256ShoreJointDecision (i = {}) { // pure, unit-tested
+  const base = i.baseScore ?? 0
+  const ranged = ['skeleton', 'stray', 'pillager', 'drowned'].includes(i.hostileName) || i.hostileName === 'witch'
+  const envelope = i.hostileName === 'witch' ? 10 : 16 // mechanism ranged envelope
+  const expo = d => ranged && d != null ? 1 / (1 + Math.exp((d - envelope) / 3)) : 0
+  const damageFresh = Math.min(Math.max(i.damageFresh ?? 0, 0), 1)
+  const hp = i.hp ?? 20
+  const hpLoss = Math.max(0, i.hpLoss || 0)
+  const damageEvidence = 1 - Math.exp(-hpLoss / 6)
+  const vuln = 0.4 + Math.max(0, 14 - hp) / 14 + damageEvidence + damageFresh * 0.5
+  const expoNow = expo(i.currentHostileDist) * (0.35 + 0.65 * Math.max(damageFresh, damageEvidence))
+  const expoCand = expo(i.candidateHostileDist) * (i.los === false ? 0.12 : 1) // LOS break removes the firing line
+  const gain = expoNow - expoCand // positive: landing leaves / covers the envelope
+  const tried = Math.max(0, i.triedEvidence || 0)
+  const triedPenalty = tried * (3 + 7 * Math.max(damageEvidence, damageFresh * 0.7))
+  const dryInland = i.dryInland == null ? 2 : Math.max(0, Math.min(4, i.dryInland))
+  const continuationPenalty = Math.max(0, 2 - dryInland) * 1.5 * (0.3 + damageEvidence + damageFresh * 0.5) // isolated lip under fire: knockback re-enters same water
+  const routePenalty = Math.max(0, i.swimDist || 0) * expoCand * 0.3 * vuln // exposure time swimming to that landing
+  const score = base - gain * 16 * vuln + triedPenalty + continuationPenalty + routePenalty
+  return { score: +score.toFixed(2), gain: +gain.toFixed(3), expoNow: +expoNow.toFixed(3), expoCand: +expoCand.toFixed(3),
+    triedEvidence: +tried.toFixed(3), triedPenalty: +triedPenalty.toFixed(2), continuationPenalty: +continuationPenalty.toFixed(2),
+    routePenalty: +routePenalty.toFixed(2), vuln: +vuln.toFixed(2),
+    reason: `hostile=${i.hostileName || 'none'} curDist=${i.currentHostileDist ?? 'none'} candDist=${i.candidateHostileDist ?? 'none'} los=${i.los !== false} gain=${gain.toFixed(3)} tried=${tried.toFixed(2)} dryInland=${dryInland} hp=${hp} hpLoss=${hpLoss} DEATH256 joint=${score.toFixed(2)}` }
+}
 function waterCaveDecision (i = {}) { // pure, unit-tested
   const o2 = i.oxygen ?? 20
   const budgetMs = oxygenBudgetMs(o2)
@@ -7362,7 +7411,7 @@ async function waterHostileEscape (h) {
   if ((bot.oxygenLevel ?? 20) <= 12) await swimSurface(2500)
   const _memH = waterMemSync()
   const lands = (await findLandCandidates(32)).filter(l => (l.x - bot.entity.position.x) * (h.position.x - bot.entity.position.x) + (l.z - bot.entity.position.z) * (h.position.z - bot.entity.position.z) <= 4 && !_memH.triedLands.has(`${l.x},${l.y},${l.z}`))
-  if (lands.length) { const _land = lands[0]; log('[water hostile] Sprint-swim toward dry shore target', _land.toString(), 'Distance', _land.distanceTo(bot.entity.position).toFixed(1), 'Tried shore points', _memH.triedLands.size); const _prog = await swimToward(_land, 6000); if (!await sustainedDry(600, 1000)) { _memH.triedLands.add(`${_land.x},${_land.y},${_land.z}`); if (_prog <= 0.5) recordZeroSwim177() // DEATH177 cumulative zero-progress evidence
+  if (lands.length) { const _land = lands[0]; log('[water hostile] Sprint-swim toward dry shore target', _land.toString(), 'Distance', _land.distanceTo(bot.entity.position).toFixed(1), 'Tried shore points', _memH.triedLands.size, _land._joint256 ? _land._joint256.reason : ''); const _prog = await swimToward(_land, 6000); if (!await sustainedDry(600, 1000)) { _memH.triedLands.add(`${_land.x},${_land.y},${_land.z}`); recordFailedLand256(_land, _prog); if (_prog <= 0.5) recordZeroSwim177() // DEATH177 cumulative zero-progress evidence
       log('[hostile in water] shore point no progress, marking tried progress=', _prog.toFixed(1), 'Switch to next shore point/side pillar')
       const _pf165 = globalThis.__sidePillarFails165 ? globalThis.__sidePillarFails165.count * Math.exp(-Math.max(0, Date.now() - globalThis.__sidePillarFails165.at) / 120000) : 0 // DEATH165 decayed no-rise evidence
       const _wd116 = waterHostileDecision({ pillarFails: _pf165, hp: bot.health, oxygen: bot.oxygenLevel ?? 20, hostileDist: h.isValid !== false && h.position ? bot.entity.position.distanceTo(h.position) : 99, lastProgress: _prog, grounded: !!bot.entity.onGround || waterState() === 'shallow', hasBlocks: ['dirt', 'cobblestone', 'cobbled_deepslate', 'gravel', ...PLANKS].some(n => has(n)), ceilingSolid: ceilingSolidAbove() || cappedWaterColumnInfo().capped, eyeWater: eyeInWater(), weapon: inv().some(x => /_(sword|axe)$/.test(x.name)), shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', hostileCount: hostileCountNear177(), zeroProgress: zeroSwimEvidence177(), swimAwayZero: swimAwayZeroEvidence216(), trappedSecs: globalThis.__waterTrappedSince ? (Date.now() - globalThis.__waterTrappedSince) / 1000 : 0, hpLoss: Math.max(0, (globalThis.__waterEpisodeHp0 ?? bot.health) - bot.health), damageFresh: globalThis.__lastDamageAt ? Math.exp(-Math.max(0, Date.now() - globalThis.__lastDamageAt) / 6000) : 0, hostileName: h.name, los: (() => { try { return bot.canSeeEntity(h) } catch { return true } })() }) // DEATH173 ceiling/eye + DEATH177 capability/count/zero-progress + DEATH179 episode hp-loss + DEATH238 ranged firing-line evidence priced
@@ -7370,7 +7419,7 @@ async function waterHostileEscape (h) {
       if (_wd116.action === 'knockbackClimb') await waterHostileKnockbackClimb(h, _land)
       else if (_wd116.action === 'pillar') await tryPillarEscape()
       else if (_wd116.action === 'digLip') { log('[water hostile] DEATH177 dig low lip, no-progress switch evidence', _wd116.reason, posStr()); if (await digShoreStep(_land)) await swimToward(_land, 4000) } // DEATH177 dig soft lip instead of re-climbing it
-      else if (_wd116.action === 'swimShore') { const _next177 = lands[1] || _land; log('[water hostile] DEATH177 swim next shore point', _next177.toString(), 'switch=', _wd116.switchEvidence, posStr()); await swimToward(_next177, 5000); if (!await sustainedDry(600, 1000)) _memH.triedLands.add(`${_next177.x},${_next177.y},${_next177.z}`) } // DEATH177 next-best shore, not implicit idle round
+      else if (_wd116.action === 'swimShore') { const _next177 = lands[1] || _land; log('[water hostile] DEATH177 swim next shore point', _next177.toString(), 'switch=', _wd116.switchEvidence, posStr()); const _prog177 = await swimToward(_next177, 5000); if (!await sustainedDry(600, 1000)) { _memH.triedLands.add(`${_next177.x},${_next177.y},${_next177.z}`); recordFailedLand256(_next177, _prog177) } } // DEATH177 next-best shore, not implicit idle round
       else if (_wd116.action === 'swimAway') { if (eyeInWater() && (ceilingSolidAbove() || cappedWaterColumnInfo().capped)) { log('[water hostile] DEATH173 ceiling overhead, sideways to clear water column before swim-away', posStr()); await openWaterEscape() } if (eyeInWater() || physicallyInWater()) { const _head177 = death177SwimAwayHeading({ awayX: bot.entity.position.x - h.position.x, awayZ: bot.entity.position.z - h.position.z, shoreX: _land.x + 0.5 - bot.entity.position.x, shoreZ: _land.z + 0.5 - bot.entity.position.z, tangentWeight: 0.35 + 0.55 * _wd116.switchEvidence }); log('[water hostile] DEATH177 swim along-shore clearance heading', _head177.x.toFixed(2), _head177.z.toFixed(2), 'tangentWeight=', _head177.tangentWeight.toFixed(2), posStr()); const _sep0_216 = h.isValid !== false && h.position ? bot.entity.position.distanceTo(h.position) : 99; await swimToward(bot.entity.position.offset(_head177.x * 12, 0, _head177.z * 12), 5000); recordSwimAway216((h.isValid !== false && h.position ? bot.entity.position.distanceTo(h.position) : 99) - _sep0_216) } } // DEATH216 price observed separation, not assumed clearance
     } }
   else if (!await tryPillarEscape()) { // 岸點試盡:旁柱墊高脫水,失敗才背敵游
@@ -7552,7 +7601,7 @@ function shoreHitboxDecision (i = {}) {
   penalty += Math.max(0, stepUp - 0.6) * 6 + Math.max(0, stepUp - 1.25) * 10 // mechanics (A): step-out ~0.6 easy, jump reach ~1.25, beyond needs stair/dig
   if (stepUp > 1.25) reasons.push('lip climb ' + stepUp.toFixed(1) + ' > jump reach 1.25 needs stair/dig')
   else if (stepUp > 0.6) reasons.push('lip climb ' + stepUp.toFixed(1) + ' priced above free step-out')
-  return { penalty: Math.round(penalty * 100) / 100, feasible: headroom >= 2, reasons }
+  return { penalty: Math.round(penalty * 100) / 100, feasible: headroom >= 2, reasons, dryInlandNeighbours: i.dryInlandNeighbours ?? null, waterNeighbours: i.waterNeighbours ?? null } // DEATH256 continuation facts for joint pricing
 }
 function shoreHitboxAt (land, surfY) {
   try {
@@ -7589,6 +7638,14 @@ async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync
   const feet = bot.entity.position.floored(); const out = []
   let surfY = feet.y; while (surfY < feet.y + 24 && WATER_BLOCKS.includes(bot.blockAt(feet.offset(0, surfY - feet.y, 0))?.name)) surfY++ // WATER_SIM_V1 surface-relative shore scan
   const base = new Vec3(feet.x, surfY, feet.z)
+  // DEATH256: under fresh ranged fire with failed shore points, the first
+  // 8 nearby candidates are all the same exposed lip; scan radius grows
+  // continuously with failure/damage evidence so a farther covered or
+  // along-shore landing enters the candidate set. Calm scan unchanged.
+  const _fail256 = (() => { try { return (_waterMem.triedLands.size || 0) + ((_waterMem.failedLands || []).length) } catch { return 0 } })()
+  const _dmgFresh256 = globalThis.__lastDamageAt ? Math.exp(-Math.max(0, Date.now() - globalThis.__lastDamageAt) / 6000) : 0
+  const _hpLoss256 = Math.max(0, (globalThis.__waterEpisodeHp0 ?? bot.health) - bot.health)
+  const _minRing256 = Math.min(maxR, Math.round(8 + _fail256 * 3 * Math.max(_dmgFresh256, 1 - Math.exp(-_hpLoss256 / 6))))
   for (let r = 0; r <= maxR; r += (r < 16 ? 1 : 2)) {
     const ring = []
     const step = r < 16 ? 1 : 2
@@ -7602,10 +7659,10 @@ async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync
         if (b?.boundingBox === 'block' && !WATER_BLOCKS.includes(b.name) && a1?.name === 'air' && a2?.name === 'air') { out.push(base.offset(dx, dy + 1, dz)); break }
       }
     })
-    if (landScanEnough(out.map(l => l.y), surfY, r, maxR)) break // AUDIT0655:全高岸不算湊滿,繼續擴環找低岸
+    if (r >= _minRing256 && landScanEnough(out.map(l => l.y), surfY, r, maxR)) break // AUDIT0655 + DEATH256 evidence-grown scan ring
   }
   // audit1255死亡#66/#67:最近岸是陡崖頂,朝崖游卡水下遮擋溺死;低岸優先(AUDIT0655評分見上)
-  for (const l of out) { const h = shoreHitboxAt(l, surfY); l._shorePenalty = h.penalty; l._shoreFeasible = h.feasible; l._shoreReasons = h.reasons; l._shoreClimb = +shoreEffectiveClimb(l.y, surfY, bot.entity.position.y).toFixed(2) } // AUDIT1655
+  for (const l of out) { const h = shoreHitboxAt(l, surfY); l._shorePenalty = h.penalty; l._shoreFeasible = h.feasible; l._shoreReasons = h.reasons; l._dryInland256 = h.dryInlandNeighbours; l._shoreClimb = +shoreEffectiveClimb(l.y, surfY, bot.entity.position.y).toFixed(2) } // AUDIT1655 + DEATH256
   { // DEATH237: a shore point inside a ranged hostile's firing line is
     // priced by candidate LOS (raycast hostile eyes -> landing eyes),
     // swim-route exposure time and current vulnerability, so a covered
@@ -7618,6 +7675,14 @@ async function findLandCandidates (maxR = 32) { // NO_BLOCK_V1: was 65x65x7 sync
         const _swim237 = l.distanceTo(bot.entity.position)
         const _exp237 = death237RangedExposureDecision({ hostileName: _rh237.name, hostileDist: Math.hypot(l.x + 0.5 - _rh237.e.position.x, l.z + 0.5 - _rh237.e.position.z), los: _los237, enclosed: false, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(_rh237.e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(_rh237.e) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, hp: bot.health, food: bot.food, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', carriedFood: countAny(FOODS), waterRisk: Math.min(1, _swim237 / 24) })
         l._rangedExposure237 = _exp237.risk; l._shorePenalty = (l._shorePenalty || 0) + _exp237.risk * (6 + _swim237 / 2.2)
+        // DEATH256 joint: distance gain + LOS break + continuation +
+        // spatial failed-lip evidence, on top of DEATH237 route exposure.
+        const _j256 = death256ShoreJointDecision({ hostileName: _rh237.name, currentHostileDist: bot.entity.position.distanceTo(_rh237.e.position), candidateHostileDist: Math.hypot(l.x + 0.5 - _rh237.e.position.x, l.z + 0.5 - _rh237.e.position.z), los: _los237, dryInland: l._dryInland256, triedEvidence: death256TriedEvidence(l, failedLandPoints256()), swimDist: _swim237, hp: bot.health, hpLoss: _hpLoss256, damageFresh: _dmgFresh256 })
+        l._joint256 = _j256; l._shorePenalty += _j256.score
+      }
+      else { // DEATH256: no ranged hostile, failed-lip cluster still reprices
+        const _pts256 = failedLandPoints256()
+        if (_pts256.length) for (const l of out) { const _j256 = death256ShoreJointDecision({ dryInland: l._dryInland256, triedEvidence: death256TriedEvidence(l, _pts256), swimDist: l.distanceTo(bot.entity.position), hp: bot.health, hpLoss: _hpLoss256, damageFresh: _dmgFresh256 }); l._joint256 = _j256; l._shorePenalty = (l._shorePenalty || 0) + _j256.score }
       }
     } catch {}
   }
@@ -7685,11 +7750,27 @@ async function retreatToLastAir (target, ms = 6000) { // DEATH134_RETREAT_TO_AIR
 }
 // WATER_COLUMN_V1死亡#69:同一水柱浮沉整夜——浮面瞬間離水被當上岸break、落回原柱,
 // 反射重跑同一策略82次熔斷仍續跑。跨呼叫記憶同區連敗與已試岸點/水柱,強制輪替策略。
-const _waterMem = { x: null, z: null, fails: 0, triedLands: new Set(), triedCols: new Set(), lastAt: 0, lastCell: null, repeatFails: 0, lastAir: null, clearSwimFails: 0, clearSwimFailAt: 0 } // DEATH255 no-air sideways evidence // REPEAT_WATER_POCKET_DIG_V1 same-cell repeat tracking
+const _waterMem = { x: null, z: null, fails: 0, triedLands: new Set(), triedCols: new Set(), lastAt: 0, lastCell: null, repeatFails: 0, lastAir: null, clearSwimFails: 0, clearSwimFailAt: 0, failedLands: [] } // DEATH255/256 failed shore points with progress weight // REPEAT_WATER_POCKET_DIG_V1 same-cell repeat tracking
+function failedLandPoints256 () { // DEATH256 spatial evidence points (age-decayed in kernel)
+  try {
+    const pts = (_waterMem.failedLands || []).map(f => ({ x: f.x, z: f.z, weight: f.weight, ageMs: Date.now() - f.at }))
+    if (!pts.length) for (const s of _waterMem.triedLands || []) { const [x, , z] = s.split(',').map(Number); if (Number.isFinite(x) && Number.isFinite(z)) pts.push({ x, z, weight: 0.8, ageMs: 0 }) }
+    return pts
+  } catch { return [] }
+}
+function recordFailedLand256 (land, prog) { // DEATH256 no-progress shore attempt is cluster evidence, not just exact-cell exclusion
+  try {
+    if (!land) return
+    const m = waterMemSync()
+    m.failedLands = (m.failedLands || []).filter(f => Date.now() - f.at < 600000).slice(-24)
+    m.failedLands.push({ x: land.x, y: land.y, z: land.z, at: Date.now(), weight: prog == null ? 1 : prog <= 0.5 ? 1.6 : 0.7 })
+    log('[water hostile] DEATH256 failed shore point recorded', land.toString(), 'progress=', prog == null ? 'none' : prog.toFixed(1), 'clusterEvidence=', death256TriedEvidence(land, failedLandPoints256()), posStr())
+  } catch {}
+}
 function waterMemSync () {
   const p = bot.entity.position
   if (_waterMem.x == null || Math.hypot(p.x - _waterMem.x, p.z - _waterMem.z) > 16 || Date.now() - _waterMem.lastAt > 600000) {
-    _waterMem.x = p.x; _waterMem.z = p.z; _waterMem.fails = 0; _waterMem.triedLands.clear(); _waterMem.triedCols.clear(); _waterMem.lastCell = null; _waterMem.repeatFails = 0; _waterMem.clearSwimFails = 0; _waterMem.clearSwimFailAt = 0 // DEATH255 new area, fresh evidence
+    _waterMem.x = p.x; _waterMem.z = p.z; _waterMem.fails = 0; _waterMem.triedLands.clear(); _waterMem.triedCols.clear(); _waterMem.lastCell = null; _waterMem.repeatFails = 0; _waterMem.clearSwimFails = 0; _waterMem.clearSwimFailAt = 0; _waterMem.failedLands = [] // DEATH255/256 new area, fresh evidence
   }
   _waterMem.lastAt = Date.now()
   return _waterMem
@@ -9276,7 +9357,7 @@ async function escapeWater () {
         if (await sustainedDry(600, 1000)) { progressed = true; break }
         { const _w = waterEscapeHostileNow(8); if (_w && _w.decision.action === 'hostileEscape' && (_w.decision.damageFresh > 0.5 || _w.dist < 3)) { const _ranged246 = ['drowned', 'skeleton', 'stray', 'pillager', 'witch'].includes(_w.entity.name) && _w.dist >= 3; log('[water self-rescue] DEATH135/246 contact hostile during shore swim,', _ranged246 ? 'ranged geometry escape (knockback cannot reach a thrower)' : 'knockback before slow pillar/steps', _w.decision.reason, posStr()); if (_ranged246) await waterHostileEscape(_w.entity); else await waterHostileKnockbackClimb(_w.entity, land); if (await sustainedDry(600, 1000)) { progressed = true } else contactEscape = true; break } }
         if (prog > 1.2) { progressed = true; break }
-        mem.triedLands.add(`${land.x},${land.y},${land.z}`); if (prog <= 0.5) { zeroProgressSwims150++; recordZeroSwim177() } // DEATH150/177 zero-progress evidence shared with hostile pricing // 無進展岸點不再重試
+        mem.triedLands.add(`${land.x},${land.y},${land.z}`); recordFailedLand256(land, prog); if (prog <= 0.5) { zeroProgressSwims150++; recordZeroSwim177() } // DEATH150/177 zero-progress evidence shared with hostile pricing // 無進展岸點不再重試
         if (prog <= 0.5) { // audit1555死亡#73:卡牆換岸點只會左右振盪耗氧,先挖岸台階/換氣再游
           if (await shoreSlowStageContact232(land, 6000, 'pillar')) { contactEscape = true; break } // DEATH232 re-price closing hostile before each slow stage, not only after the swim
           if ((bot.oxygenLevel ?? 20) > 8 && await tryPillarEscape()) { progressed = true; break } // WATER_SIM_V1 pillar before slow underwater dig
