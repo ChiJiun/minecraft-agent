@@ -196,13 +196,23 @@ function taskCommitState () { const pend = firstPendingCommit(); const cur = tas
 // ('Pending: Pick up drops'), never as bare 'Pending recovery'.
 function goalDisplayDecision (o) {
   const cur = (o && o.currentGoal) || 'Exploring'
+  // DANMAKU_ARCH_GOAL_FOOD_V1: viewer asked why the goal omitted food while
+  // hunger was 0 and no cooked food was carried -- the shelter-wait headline
+  // named only the wait, hiding the queued dawn food recovery. Hunger <= 6
+  // is the game rule where sprinting stops; with no cooked food carried,
+  // surface food recovery alongside whatever headline is showing (unless it
+  // already names food/eating), so the displayed goal matches the plan.
+  const foodSuffix = (o && Number.isFinite(o.food) && o.food <= 6 && o.cookedCarried === 0)
+    ? ' · food recovery next (hunger ' + o.food + ', no cooked food)' : ''
+  const withFood = (d) => (foodSuffix && !/food|eat|hungry|starv/i.test(d.headline))
+    ? { ...d, headline: d.headline + foodSuffix } : d
   const pendingSub = (o && o.pendingLabel && o.pendingId !== o.commitId) ? 'Pending: ' + o.pendingLabel : ''
   const withPending = (sub) => sub && pendingSub && sub !== pendingSub ? sub + ' · ' + pendingSub : (sub || pendingSub)
-  if (o && o.urgentLabel) return { headline: o.urgentLabel, subGoal: withPending(cur !== o.urgentLabel ? cur : '') }
-  if (o && o.urgent && o.commitLabel) return { headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') }
-  if (o && o.nested && o.parentLabel) return { headline: o.parentLabel, subGoal: withPending(cur !== o.parentLabel ? cur : (o.commitLabel || '')) }
-  if (o && o.commitLabel) return { headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') }
-  return { headline: cur, subGoal: pendingSub }
+  if (o && o.urgentLabel) return withFood({ headline: o.urgentLabel, subGoal: withPending(cur !== o.urgentLabel ? cur : '') })
+  if (o && o.urgent && o.commitLabel) return withFood({ headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') })
+  if (o && o.nested && o.parentLabel) return withFood({ headline: o.parentLabel, subGoal: withPending(cur !== o.parentLabel ? cur : (o.commitLabel || '')) })
+  if (o && o.commitLabel) return withFood({ headline: o.commitLabel, subGoal: withPending(cur !== o.commitLabel ? cur : '') })
+  return withFood({ headline: cur, subGoal: pendingSub })
 }
 const GOAL_URGENT_IDS = new Set(['fleeOrFight', 'escapeWater', 'sealShelter', 'digIn', 'unstuck', 'escapeEnclosed'])
 function goalDisplay () {
@@ -220,7 +230,7 @@ function goalDisplay () {
     urgent: !!(taskCommit && GOAL_URGENT_IDS.has(taskCommit.id)),
     urgentLabel: urgentId === 'migrate' ? 'Migrate away from dangerous respawn area' : urgentId ? commitLabel(urgentId) : '',
     pendingLabel: pend && commitLabel(pend.id), pendingId: pend && pend.id,
-    pendingResumeInMs: pend ? Math.max(0, (pend.resumeAfter || 0) - Date.now()) : null, currentGoal })
+    pendingResumeInMs: pend ? Math.max(0, (pend.resumeAfter || 0) - Date.now()) : null, currentGoal, food: bot.food, cookedCarried: (() => { try { return countAny(COOKED_FOODS) } catch { return null } })() }) // DANMAKU_ARCH_GOAL_FOOD_V1
   if (globalThis.__goalHeadline !== d.headline) {
     if (globalThis.__goalHeadline) log('[goal hysteresis] GOAL_HYSTERESIS_V2 headline', globalThis.__goalHeadline, '->', d.headline, 'commit=', taskCommit ? taskCommit.id : 'none', 'pending=', pend ? pend.id : 'none', 'sub=', d.subGoal || '-')
     globalThis.__goalHeadline = d.headline; globalThis.__goalHeadlineAt = Date.now()
@@ -4084,19 +4094,43 @@ function coolingExemptEvidenceDecision (id, e = {}) { // pure, unit-tested
   const approach = isFinite(etaSecs) ? Math.exp(-etaSecs / 9) : 0 // DEATH218_222: eta 5.1s zombie priced urgency 0.431 and cooling held the reflex while gatherWood walked into contact; a measured approach inside ~6s is urgent, stationary holder (closing 0) unchanged
   let urgency = Math.max(contact, approach, damageFresh, Math.max(0, Math.min(1, e.rangedExposureUrgency || 0))) // DEATH237: ranged holder at closing 0 is already at firing contact when LOS is open
   let nightUrgency = 0
+  // AUDIT1255_DAYLIGHT_SHELTER_COOLING_V1 (2026-12-26 12:55 Taipei):
+  // open daylight at (-34.5,80,791.5), hp6.5/food0, skeleton 13.7-15
+  // closing ~0 with no hit all window, nightShelter started 90x in
+  // 25min (every ~1.9s) and each start priced AUDIT0325 deferDaylight
+  // (work ~7-11 >> seal ~0.9-1.3, slack 160-500s) and policy-cancelled,
+  // while gatherWood/collectFood low-hp-deferred and zero wood/food
+  // income burned the daylight. The 240s cooling was recorded every
+  // time but DEATH237 rangedExposureUrgency kept nightShelter
+  // cooling-exempt, so the recorded deferral was never consumed on
+  // this path. Ranged urgency is fleeOrFight's evidence (unchanged,
+  // still exempt); for nightShelter, a fresh AUDIT0325 deferDaylight
+  // pricing -- recomputed on every dispatch attempt from spawn slack,
+  // hostile pressure and fresh damage -- is proof re-running shelter
+  // now is a no-op that will not seal, so only night urgency remains
+  // and the cooling finally defers the spin. Worsening contact,
+  // closing, fresh damage or shrinking slack flips the AUDIT0325
+  // pricing to seal, daylightShelterDefer clears, and the exemption
+  // returns at once; the damage-event reflex path is untouched.
+  const daylightShelterDefer = id === 'nightShelter' && !!e.daylightShelterDefer && !e.mustShelter && !e.enclosed
   if (id === 'nightShelter') {
     const spawn = e.secondsToSpawn ?? Infinity
     nightUrgency = e.enclosed ? 0 : e.mustShelter ? 1 : isFinite(spawn) ? Math.exp(-Math.max(0, spawn) / 120) : 0
-    urgency = Math.max(urgency, nightUrgency, e.coverWorsening ? 0.9 : 0)
+    urgency = daylightShelterDefer ? nightUrgency : Math.max(urgency, nightUrgency, e.coverWorsening ? 0.9 : 0)
   }
-  return { urgent: urgency > 0.5, urgency: +urgency.toFixed(3), contact: +contact.toFixed(3), approach: +approach.toFixed(3), damageFresh: +damageFresh.toFixed(3), nightUrgency: +nightUrgency.toFixed(3), etaSecs: isFinite(etaSecs) ? +etaSecs.toFixed(1) : null, reason: 'AUDIT1255 cooling-exempt urgency ' + urgency.toFixed(3) + ' dist=' + (isFinite(dist) ? dist.toFixed(1) : 'none') + ' closing=' + closing.toFixed(2) + ' eta=' + (isFinite(etaSecs) ? etaSecs.toFixed(1) + 's' : 'none') }
+  return { urgent: urgency > 0.5, urgency: +urgency.toFixed(3), contact: +contact.toFixed(3), approach: +approach.toFixed(3), damageFresh: +damageFresh.toFixed(3), nightUrgency: +nightUrgency.toFixed(3), daylightShelterDefer, etaSecs: isFinite(etaSecs) ? +etaSecs.toFixed(1) : null, reason: 'AUDIT1255 cooling-exempt urgency ' + urgency.toFixed(3) + ' dist=' + (isFinite(dist) ? dist.toFixed(1) : 'none') + ' closing=' + closing.toFixed(2) + ' eta=' + (isFinite(etaSecs) ? etaSecs.toFixed(1) + 's' : 'none') + (daylightShelterDefer ? ' AUDIT1255_DAYLIGHT_SHELTER_COOLING_V1 deferDaylight priced, shelter cooling consumed' : '') }
 }
 function coolingExemptEvidenceNow (id) {
   try {
     const near = typeof nearestHostile === 'function' ? nearestHostile(24) : null
     const dist = near && bot.entity ? bot.entity.position.distanceTo(near.position) : Infinity
-    let mustShelter = false; let secondsToSpawn = Infinity
-    if (id === 'nightShelter' && typeof nightRisk === 'function') { const nr = nightRisk(); mustShelter = !!nr.mustShelter; secondsToSpawn = nr.surfaceSpawn ? 0 : (nr.secondsToSpawn ?? Infinity) }
+    let mustShelter = false; let secondsToSpawn = Infinity; let daylightShelterDefer = false
+    if (id === 'nightShelter' && typeof nightRisk === 'function') { const nr = nightRisk(); mustShelter = !!nr.mustShelter; secondsToSpawn = nr.surfaceSpawn ? 0 : (nr.secondsToSpawn ?? Infinity)
+      // AUDIT1255_DAYLIGHT_SHELTER_COOLING_V1: re-price the shelter's
+      // own daylight decision at dispatch time (same inputs
+      // shelterForNight prices) so a proven deferDaylight no-op
+      // consumes its cooling instead of spinning on ranged urgency.
+      try { if (!nr.shelterDue && typeof isEnclosedNow === 'function' && !isEnclosedNow() && typeof audit0325DaytimeShelterDecision === 'function') daylightShelterDefer = audit0325DaytimeShelterDecision({ secondsToSpawn: nr.secondsToSpawn, leadSeconds: nr.leadSeconds, surfaceSpawn: nr.surfaceSpawn, deepDark: nr.deepDark, shelterDue: nr.shelterDue, enclosed: false, hostileDist: dist, closingSpeed: near && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(near) : 0, damageFresh: globalThis.__lastDamageAt ? Math.exp(-Math.max(0, Date.now() - globalThis.__lastDamageAt) / 6000) : 0, hp: bot.health, food: bot.food, hasPick: typeof inv === 'function' && inv().some(i => i.name.endsWith('_pickaxe')) }).action === 'deferDaylight' } catch {} }
     let coverWorsening = false
     try {
       const ci = globalThis.__shelterCoverInfo
@@ -4106,7 +4140,7 @@ function coolingExemptEvidenceNow (id) {
       }
     } catch {}
     const _exp237 = typeof death237RangedExposureNow === 'function' ? death237RangedExposureNow() : { urgency: 0 }
-    return coolingExemptEvidenceDecision(id, { rangedExposureUrgency: _exp237.urgency, nearestDist: dist, closingSpeed: near && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(near) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, enclosed: typeof isEnclosedNow === 'function' ? isEnclosedNow() : false, mustShelter, secondsToSpawn, coverWorsening })
+    return coolingExemptEvidenceDecision(id, { rangedExposureUrgency: _exp237.urgency, nearestDist: dist, closingSpeed: near && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(near) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, enclosed: typeof isEnclosedNow === 'function' ? isEnclosedNow() : false, mustShelter, secondsToSpawn, coverWorsening, daylightShelterDefer })
   } catch { return { urgent: true, urgency: 1, reason: 'AUDIT1255 evidence unavailable, reflex runs' } }
 }
 function dispatchCoolingDecision (id, cooling, evidence) {
@@ -5023,8 +5057,40 @@ function sealedExitThreatNow (radius = 16, envelopeDist = 12) {
   const inputs = hs.map(h => { let _los = true; try { _los = bot.canSeeEntity(h.e) } catch {}; return { name: h.name, d: h.d, e: h.e, dy: +(h.e.position.y - bot.entity.position.y).toFixed(1), los: _los, stillSecs: typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(h.e) : 0, hostileClosingSpeed: typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0, approachMemory: typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0, recentDamageMs, gazeAlignment: typeof gazeAlignmentNow === 'function' ? gazeAlignmentNow(h.e) : null } }) // DEATH218_222 + DEATH227 los distinguishes wall-separated contact from a breached seal
   return sealedExitWaitDecision({ hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield', enclosed: isEnclosedNow(), envelopeDist, exitWaterEvidence: exitWaterEvidenceNow(), hostiles: inputs })
 }
-function sealedExitHoldingList (holding) { // DEATH218_222: a contact hostile outside the seal wall (no LOS, no fresh damage) still holds the exit; the old d>2.5 filter assumed breach and dug out into a thunderstorm zombie at 1.8 blocks. LOS contact / fresh damage = breached, fight/escape owns it.
-  return (holding || []).filter(h => h.d > 2.5 || (h.los === false && !(h.recentDamageMs != null && h.recentDamageMs < 6000)))
+// DEATH262_CONTACT_WALL_EXIT_PRICING_V1 (death #262, 2026-12-26 07:13
+// Taipei): sealed y49 hp8.5/food6/no armor, dawn wait correctly held
+// (zombie@2.3 + creeper@2.3 envelope), but a parallel escapeEnclosed
+// dispatch dug out 1s later and the creeper blew hp8.5 -> 6 -> death.
+// Its guard filtered contact holders (d<=2.5) out whenever LOS was
+// true, reading LOS as "already breached, fight/escape owns it" --
+// but the seal geometry was intact (faces=4, roof=true); LOS through
+// a gap/corner is not a breach, and opening the wall toward a
+// creeper inside ignite range (~3 blocks, mechanism) is the lethal
+// act itself. Contact holders are now priced continuously: blast/
+// melee lethality at current hp/armor/shield x proximity, discounted
+// by fresh-damage evidence (damage landed while sealed proves the
+// seal is not protecting, so escape/fight genuinely owns it). A
+// full-hp zombie contact still releases (risk << benefit, DEATH218
+// replay unchanged); a creeper at any hp, or any contact hostile at
+// lethal hp, holds and the AUDIT0425 wait-vs-alt-dig pricing owns
+// the exit direction instead of digging toward the holder.
+function death262ContactHoldDecision (i = {}) { // pure, unit-tested
+  const dist = i.hostileDist ?? i.d ?? 999
+  const hp = i.hp ?? 20
+  const dmgTable = { zombie: 3, husk: 3, zombie_villager: 3, drowned: 5, spider: 2, cave_spider: 2, skeleton: 3, stray: 3, creeper: 20, enderman: 7, witch: 4, pillager: 4, phantom: 3 } // mechanism: damage per hit / blast
+  const dmgPerHit = (dmgTable[i.hostileName || i.name] || 3) * (1 - Math.min(0.6, (i.armor || 0) * 0.12)) * (i.shield ? 0.7 : 1)
+  const hitsToDie = Math.max(1, Math.ceil(hp / Math.max(0.1, dmgPerHit)))
+  const lethality = (1 / hitsToDie) * Math.exp(-Math.max(0, hitsToDie - 2) * 0.35)
+  const proximity = Math.exp(-Math.max(0, dist) / 8)
+  const damageFresh = i.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, i.recentDamageMs) / 6000)
+  const risk = lethality * proximity * (1 - 0.9 * damageFresh)
+  const exitBenefit = 0.03 + 0.03 * Math.min(1, hp / 12) // same argmax scale as sealedExitHostileDecision
+  return { hold: risk > exitBenefit, risk: +risk.toFixed(3), exitBenefit: +exitBenefit.toFixed(3), hitsToDie, damageFresh: +damageFresh.toFixed(3),
+    reason: `DEATH262 contact ${i.hostileName || i.name}@${(+dist).toFixed(1)} hp=${hp} risk=${risk.toFixed(3)} benefit=${exitBenefit.toFixed(3)} hitsToDie=${hitsToDie} fresh=${damageFresh.toFixed(2)} -> ${risk > exitBenefit ? 'hold' : 'release'}` }
+}
+function sealedExitHoldingList (holding, ctx = {}) { // DEATH218_222 wall-separated contact holds; DEATH262 LOS contact is priced, not assumed breached
+  return (holding || []).filter(h => h.d > 2.5 || (h.los === false && !(h.recentDamageMs != null && h.recentDamageMs < 6000)) ||
+    death262ContactHoldDecision({ ...h, hp: ctx.hp ?? h.hp, armor: ctx.armor, shield: ctx.shield }).hold)
 }
 // AUDIT0425_SEALED_EXIT_ALT_DIG_V1 (2026-12-22 audit-0425): sealed at
 // (11.4,61,822.5) hp14/food10, creeper@2.9 dy0 outside the seal wall,
@@ -5177,15 +5243,87 @@ async function sealedAltDigOut (dec) {
   if (last && now - last.at < 45000 && Math.hypot(pos.x - last.x, pos.y - last.y, pos.z - last.z) < 1.5) { log('[sealed alt-dig] AUDIT0425 backoff, last attempt made no progress', dec.reason, posStr()); await sleep(3000); return false }
   globalThis.__sealedAltDigAttempt = { at: now, x: pos.x, y: pos.y, z: pos.z }
   globalThis.__sealedAltDig = { dx: dec.best.dx, dz: dec.best.dz, until: now + 180000 } // class C commit window; stairUp reprices hostiles every step
+  // AUDIT1125_ALT_DIG_COMBAT_INTERRUPT_V1: publish the priced commit so
+  // sleep/watchdog/requestReflex re-price the SAME evidence (wait margin,
+  // still/no-damage evidence, enclosed geometry, direction away from the
+  // holder) instead of vetoing with envelope-only pressure. Owning the
+  // escape-dig slot (AUDIT1455) also covers the unstuckMove dispatch path,
+  // which never set __escapeDigBusy (only escapeIfEnclosed did).
+  globalThis.__escapeDigBusy = (globalThis.__escapeDigBusy || 0) + 1
+  globalThis.__sealedAltDigCommit = { margin: Math.max(0, (dec.waitCost || 0) - (dec.best.score || 0)), evidence: Math.max(0, ...(dec.evidence || []).map(h => h.evidence || 0)), at: now }
+  if (!globalThis.__inCombatReflex) globalThis.__combatReflex = false // stale envelope flag; fresh interrupt pricing re-sets it via audit1125AltDigCommitNow
   log('[sealed alt-dig] AUDIT0425_SEALED_EXIT_ALT_DIG_V1 digging alternative exit away from holder', dec.reason, posStr())
   sheltered = false; setGoal('Dig alternative exit away from sealed-exit holder')
   const start = pos.clone()
-  try { await stairUp(12, true) } catch (e) { log('[sealed alt-dig] stairUp exception', e.message, posStr()) }
+  try { await stairUp(12, true) } catch (e) { log('[sealed alt-dig] stairUp exception', e.message, posStr()) } finally { globalThis.__escapeDigBusy = Math.max(0, (globalThis.__escapeDigBusy || 1) - 1); globalThis.__sealedAltDigCommit = null }
   const moved = bot.entity.position.distanceTo(start)
   const clear = typeof surfaceClearDecision === 'function' ? surfaceClearDecision({ enclosed: isEnclosedNow(), roofedUnderground: roofedUndergroundNow() }).clear : !isEnclosedNow()
   log('[sealed alt-dig] AUDIT0425 result moved=', moved.toFixed(1), 'clear=', clear, posStr())
   if (clear || moved > 2.5) { globalThis.__sealedWaitSince = 0; globalThis.__sealedWaitAnchor = null; globalThis.__sealedWaitSecs = 0; return true }
   return moved > 0.8
+}
+// AUDIT1125_ALT_DIG_COMBAT_INTERRUPT_V1 (2026-12-26 audit-1125): sealed
+// (-28.3,62,789.5) hp6.5/food0 from 02:44Z through a full day, skeleton
+// @14.1 dy-7 closing~0 ev0.92 no-LOS. AUDIT0425 alt-dig pricing won
+// repeatedly (waited 1175->2579s, waitCost 69->82 vs best score ~3), but
+// every stairUp died in 0.3-0.9s with COMBAT_REFLEX_INTERRUPT, moved=0
+// (>=6x): the dispatch was unstuckMove, which never set __escapeDigBusy,
+// so the AUDIT1455 evidence-conditional sleep exemption never applied;
+// the watchdog priced skill=organizeInventory (no DEATH236 escape factor)
+// at pressure 0.81-0.95 because no-fire evidence is hpMargin-capped
+// (hp6.5 -> evidence <=0.2, AUDIT1725 hold >0.62 unreachable), and
+// requestReflex arbitration parked the reflex pending while setting
+// __combatReflex=true, which sleep() then threw on. Pricing released the
+// dig, the reflex vetoed it, neither consumed the other's evidence.
+// Fix: the alt-dig commit (wait margin x still/no-damage evidence) is
+// published and every interrupt layer re-prices it continuously against
+// live exposure: contact/blast reach, measured closing ETA, an open
+// ranged firing line (LOS x bow envelope, mechanism ~16), fresh damage,
+// and surface spawn darkness (mechanism spawn window) all raise
+// interrupt pressure over the commit value and stop the dig at once;
+// a stationary, no-LOS, no-damage holder outside contact while sealed
+// prices near zero however low hp is (low hp only multiplies real
+// exposure terms, it is not itself exposure). Argmax scales are class C
+// engineering, reach/envelope/spawn facts class A mechanism; no fixed
+// wait/distance strategy threshold decides, the two prices cross and
+// are re-priced every watchdog tick / sleep slice / reflex request.
+function audit1125AltDigCommitDecision (i = {}) { // pure, unit-tested
+  const dist = i.hostileDist == null ? 999 : Math.max(0, i.hostileDist)
+  const hp = i.hp == null ? 20 : Math.max(0, i.hp)
+  const ranged = ['skeleton', 'stray', 'pillager', 'witch', 'drowned'].includes(i.hostileName)
+  const reach = ranged ? 16 : i.hostileName === 'creeper' ? 3 : i.hostileName === 'enderman' ? 8 : 3.2 // mechanism: bow envelope / blast / teleport / melee reach
+  const closing = Math.max(0, i.hostileClosingSpeed ?? i.closingSpeed ?? 0)
+  const closingEvidence = 1 / (1 + Math.exp(-(closing - 0.45) / 0.35))
+  const etaSecs = closing > 0.05 ? Math.max(0, dist - reach) / closing : Infinity
+  const approach = isFinite(etaSecs) ? 1.35 * Math.exp(-etaSecs / 12) * closingEvidence : 0
+  const contact = 1.3 * Math.exp(-Math.max(0, dist - 2.5) / 2.5) // mechanism melee reach envelope
+  const blast = i.hostileName === 'creeper' ? 1.5 * Math.exp(-Math.max(0, dist - 3) / 3) : 0 // mechanism blast falloff past ignite range
+  const envelope = 1 / (1 + Math.exp((dist - 16) / 3)) // mechanism bow/crossbow effective range
+  const firingLine = ranged ? 1.45 * envelope * (i.los === false ? (i.enclosed ? 0.06 : 0.3) : i.enclosed ? 0.35 : 1) : 0 // walls block arrows; sealed gap LOS is partial, open LOS is a firing line
+  const fresh = i.recentDamageMs == null ? 0 : 1.3 * Math.exp(-Math.max(0, i.recentDamageMs) / 6000) // a landed hit proves reach now
+  const spawnDark = i.spawnDarkness ? 1.0 : 0 // mechanism surface spawn window: exiting/digging into spawning darkness, shelter wait owns the night
+  const vulnerability = 1 + Math.max(0, 14 - hp) / 20 // low hp multiplies real exposure, never creates it
+  const pressure = Math.max(contact, blast, approach, firingLine, fresh) * vulnerability + spawnDark
+  const margin = Math.max(0, i.waitMargin || 0)
+  const evidence = Math.min(1, Math.max(0, i.altEvidence || 0))
+  const commitValue = 0.22 + 0.75 * (1 - Math.exp(-margin / 25)) * (0.35 + 0.65 * evidence) // priced wait-vs-dig margin x still/no-damage evidence
+  const interrupt = pressure > commitValue
+  return { interrupt, pressure: +pressure.toFixed(3), commitValue: +commitValue.toFixed(3), contact: +contact.toFixed(3), approach: +approach.toFixed(3), firingLine: +firingLine.toFixed(3), fresh: +fresh.toFixed(3), spawnDark,
+    reason: 'AUDIT1125 altDigCommit ' + (i.hostileName || 'none') + '@' + (dist >= 999 ? 'none' : dist.toFixed(1)) + ' closing=' + closing.toFixed(2) + ' los=' + (i.los !== false) + ' enclosed=' + !!i.enclosed + ' hp=' + hp + ' margin=' + margin.toFixed(1) + ' ev=' + evidence.toFixed(2) + ' pressure=' + pressure.toFixed(3) + ' commit=' + commitValue.toFixed(3) + ' -> ' + (interrupt ? 'interrupt' : 'commit') }
+}
+function audit1125AltDigCommitNow () { // live inputs; null when no alt-dig commit owns the slot
+  const c = globalThis.__sealedAltDigCommit
+  if (!c) return null
+  try {
+    const h = typeof nearestHostile === 'function' ? nearestHostile(24) : null
+    let los = true; try { if (h) los = bot.canSeeEntity(h) } catch {}
+    let spawnDarkness = false; try { const r = nightRisk(); spawnDarkness = !!(r && r.surfaceSpawn) } catch {}
+    return audit1125AltDigCommitDecision({ hostileName: h ? h.name : null, hostileDist: h && bot.entity ? bot.entity.position.distanceTo(h.position) : null,
+      hostileClosingSpeed: h && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h) : 0, los,
+      enclosed: typeof isEnclosedNow === 'function' && isEnclosedNow(), spawnDarkness, hp: bot.health,
+      recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null,
+      waitMargin: c.margin, altEvidence: c.evidence })
+  } catch { return { interrupt: true, pressure: 1, commitValue: 0, reason: 'AUDIT1125 commit evidence unavailable, reflex runs' } }
 }
 function gazeAlignmentNow (e) {
   try {
@@ -5415,6 +5553,13 @@ function requestReflex (reason, ev) {
   if (reason !== 'damage' && typeof policyDeferCooling === 'function' && policyDeferCooling('fleeOrFight')) {
     const _ev1255 = coolingExemptEvidenceNow('fleeOrFight')
     if (!_ev1255.urgent) { if (!globalThis.__inCombatReflex) globalThis.__combatReflex = false; if (Date.now() - (globalThis.__fleeCoolingHoldLogAt || 0) > 30000) { globalThis.__fleeCoolingHoldLogAt = Date.now(); log('[event bus] AUDIT1255_EVIDENCE_COOLING_EXEMPT_V1 flee cooling with no urgent evidence, stationary holder is watch info, not preempting', _ev1255.reason, 'hp=', bot.health) } return }
+  }
+  // AUDIT1125: a priced alt-dig commit re-prices reflex admission with
+  // the same evidence; stationary no-LOS no-damage holder is watch info
+  // while the dig owns the slot. Damage-triggered reflexes bypass.
+  if (reason !== 'damage' && typeof audit1125AltDigCommitNow === 'function') {
+    const _alt1125 = audit1125AltDigCommitNow()
+    if (_alt1125 && !_alt1125.interrupt) { if (!globalThis.__inCombatReflex) globalThis.__combatReflex = false; if (Date.now() - (globalThis.__altDigCommitLogAt || 0) > 30000) { globalThis.__altDigCommitLogAt = Date.now(); log('[event bus] AUDIT1125_ALT_DIG_COMBAT_INTERRUPT_V1 alt-dig commit holds, reflex not preempting', _alt1125.reason, 'hp=', bot.health) } return }
   }
   // COMBAT_SURVIVAL_V4:敵對12格/苦力怕10格/無盾骷髏16格/hp<=12 立即反射;先中斷主任務搶回控制權
   let near = typeof nearestHostile === 'function' ? nearestHostile(16) : null
@@ -5707,7 +5852,24 @@ function death252DawnResidualDecision (i = {}) { // pure, unit-tested
   const geometry = i.prospectiveExit ? 1 : i.enclosed && fresh < 0.25 ? 0.15 : i.los === false && fresh < 0.25 ? 0.45 : 1
   const neutralFactor = i.neutralFactor == null ? 1 : Math.min(1, Math.max(0, i.neutralFactor))
   const proximity = Math.exp(-Math.max(0, dist - reach) / 8)
-  const exposure = lethality * proximity * exposureRatio * residual * vulnerability * geometry * neutralFactor * (0.45 + 0.55 * closingEvidence)
+  // AUDIT1355_NO_HIT_RESIDUAL_DECAY_V1 (2026-12-26 13:55 Taipei): the
+  // residual was a constant (skeleton daylight 0.20, riskAdd ~0.08)
+  // however long the hostile sat stationary, closing 0, landing no
+  // hit -- combined with the in-range risk floor it deferred every
+  // field task across two dawns at hp6.5/food0. Mechanism info: a
+  // ranged hostile with a real firing line shoots about every 2-3s,
+  // so minutes of no landed hit while geometry says the line is
+  // doubtful (no LOS / large vertical separation / enclosed, priced
+  // by the caller as noHitGeom) is evidence the line does not exist,
+  // and the residual decays continuously with that observation.
+  // Closing (calm collapse), fresh damage, night (noHitDaylight
+  // near 0), and open flat LOS geometry (noHitGeom 0) keep the full
+  // DEATH252 residual: a closing creeper prices exactly as before.
+  // Callers that pass no noHitSecs keep prior pricing unchanged.
+  const _noHit252 = Math.max(0, i.noHitSecs ?? 0)
+  const _calm252 = 1 / (1 + Math.exp((closing - 0.45) / 0.35))
+  const residualEff = residual * (1 - 0.85 * (1 - Math.exp(-_noHit252 / 240)) * _calm252 * (1 - fresh) * Math.max(0, Math.min(1, i.noHitGeom ?? 1)) * Math.max(0, Math.min(1, i.noHitDaylight ?? 1)))
+  const exposure = lethality * proximity * exposureRatio * residualEff * vulnerability * geometry * neutralFactor * (0.45 + 0.55 * closingEvidence)
   const riskAdd = exposure * 1.9
   // Task benefit is information, not a menu: food work keeps the
   // starvation benefit; a store/explore climb only inherits it in
@@ -5728,9 +5890,9 @@ function death252DawnResidualDecision (i = {}) { // pure, unit-tested
   const moving = 1 / (1 + Math.exp(-(botSpeed - 0.9) / 0.45))
   const leadSecs = 1.8 + 3.6 * vulnerability
   const urgency = 1 / (1 + Math.exp(-(leadSecs - contactSeconds) / 1.6))
-  const pressureAdd = urgency * closingEvidence * vulnerability * geometry * neutralFactor * residual * (0.25 + 0.75 * moving) * Math.min(1, lethality * 2) * 0.85
-  return { riskAdd: +riskAdd.toFixed(3), pressureAdd: +pressureAdd.toFixed(3), benefitScale: +benefitScale.toFixed(3), taskFoodValue: +taskFoodValue.toFixed(3), exposure: +exposure.toFixed(3), contactSeconds: +contactSeconds.toFixed(1), exposureRatio: +exposureRatio.toFixed(3), residual: +residual.toFixed(3), vulnerability: +vulnerability.toFixed(3), hitsToDie,
-    reason: 'DEATH252 dawnResidual ' + i.hostileName + '@' + dist.toFixed(1) + ' closing=' + closing.toFixed(1) + ' contact=' + contactSeconds.toFixed(1) + 's exposure=' + exposureSecs + 's task=' + (i.taskName || i.skill || '-') + ' foodValue=' + taskFoodValue.toFixed(2) + ' residual=' + residual.toFixed(2) + ' riskAdd=' + riskAdd.toFixed(2) }
+  const pressureAdd = urgency * closingEvidence * vulnerability * geometry * neutralFactor * residualEff * (0.25 + 0.75 * moving) * Math.min(1, lethality * 2) * 0.85
+  return { riskAdd: +riskAdd.toFixed(3), pressureAdd: +pressureAdd.toFixed(3), benefitScale: +benefitScale.toFixed(3), taskFoodValue: +taskFoodValue.toFixed(3), exposure: +exposure.toFixed(3), contactSeconds: +contactSeconds.toFixed(1), exposureRatio: +exposureRatio.toFixed(3), residual: +residualEff.toFixed(3), noHitSecs: Math.round(_noHit252), vulnerability: +vulnerability.toFixed(3), hitsToDie,
+    reason: 'DEATH252 dawnResidual ' + i.hostileName + '@' + dist.toFixed(1) + ' closing=' + closing.toFixed(1) + ' contact=' + contactSeconds.toFixed(1) + 's exposure=' + exposureSecs + 's task=' + (i.taskName || i.skill || '-') + ' foodValue=' + taskFoodValue.toFixed(2) + ' residual=' + residualEff.toFixed(2) + ' noHit=' + Math.round(_noHit252) + 's riskAdd=' + riskAdd.toFixed(2) }
 }
 // AUDIT1255_STALL_EXIT_EVIDENCE_V1 (audit 2026-12-25 12:55 Taipei):
 // hp20/food20, stone tools, cobblestone x133, daytime tod3221->6021,
@@ -6161,7 +6323,7 @@ setInterval(() => {
   try {
     if (!started || !bot.entity || bot.health <= 0) return
     try { observeHostilesNow(hostilesWithin(24).map(x => x.e)) } catch {} // AUDIT0955_OBSERVATION_CONTINUITY_V1 observation runs even during reflexes, for every nearby hostile, not only the nearest during a field task
-    try { if (Date.now() - (globalThis.__sealedWaitTickAt || 0) > 5000 && typeof isEnclosedNow === 'function' && isEnclosedNow()) { globalThis.__sealedWaitTickAt = Date.now(); sealedWaitAccumNow(sealedExitHoldingList(sealedExitThreatNow(24, 9).holding)) } } catch {} // AUDIT0425 sealed-wait clock accumulates on every dispatch path, not only when unstuck/escape happens to run (class C 5s tick)
+    try { if (Date.now() - (globalThis.__sealedWaitTickAt || 0) > 5000 && typeof isEnclosedNow === 'function') { globalThis.__sealedWaitTickAt = Date.now(); if (isEnclosedNow()) { if (!globalThis.__sealedEpisodeSince) globalThis.__sealedEpisodeSince = Date.now(); sealedWaitAccumNow(sealedExitHoldingList(sealedExitThreatNow(24, 9).holding, { hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield' })) } else globalThis.__sealedEpisodeSince = 0 } } catch {} // AUDIT0425 sealed-wait clock accumulates on every dispatch path, not only when unstuck/escape happens to run (class C 5s tick); AUDIT1225 sealed episode clock likewise, cleared only when no longer enclosed
     if (globalThis.__inCombatReflex || globalThis.__inWaterReflex || globalThis.__migrationBusy) return
     // AUDIT1055: clear a leaked interrupt flag even while idle, before
     // the no-skill return that used to preserve it forever.
@@ -6172,6 +6334,15 @@ setInterval(() => {
     }
     const skill = currentSkill || globalThis.__execOwner || ''
     if (!skill) return
+    // AUDIT1125: alt-dig commit owns the slot; envelope-only watchdog
+    // pressure (hpMargin-capped no-fire evidence) must not re-arm the
+    // interrupt flag the priced dig already weighed. Live exposure
+    // (contact/closing/open firing line/fresh damage/spawn darkness)
+    // prices interrupt in the same decision and falls through below.
+    if (typeof audit1125AltDigCommitNow === 'function') {
+      const _alt1125w = audit1125AltDigCommitNow()
+      if (_alt1125w && !_alt1125w.interrupt) { if (globalThis.__combatReflex && !globalThis.__inCombatReflex) globalThis.__combatReflex = false; if (Date.now() - (globalThis.__altDigCommitLogAt || 0) > 30000) { globalThis.__altDigCommitLogAt = Date.now(); log('[combat interrupt] AUDIT1125_ALT_DIG_COMBAT_INTERRUPT_V1 alt-dig commit holds, watchdog not interrupting', skill, _alt1125w.reason, 'hp=', bot.health.toFixed(1), 'food=', bot.food) } return }
+    }
     const hs = hostilesWithin(24).map(x => { let _los = true; try { _los = bot.canSeeEntity(x.e) } catch {}; return { ...x, los: _los } }); const h = hs.find(x => x.los) || hs[0]; if (!h) return // AUDIT2155: price the nearest hostile that can actually reach/hit, count only visible ones
     const now = Date.now(); const prev = _hostilePrevDist.get(h.e.id)
     let closingSpeed = 0
@@ -11827,11 +11998,31 @@ function cachedPlaceArrivalDecision (i = {}) {
   return { arrived, markUnreachable: !arrived, dist: +dist.toFixed(2), dy: i.dy ?? null, usableDist: usable,
     reason: arrived ? 'within usable reach ' + dist.toFixed(1) + '<=' + usable : 'ended ' + dist.toFixed(1) + ' from cached block (dy ' + (i.dy ?? '?') + '), beyond usable reach ' + usable + '; goto ok=' + !!i.ok + ' is not arrival' }
 }
+// AUDIT1525_CACHED_CORRIDOR_FALL_V1 (2026-12-26 15:25 Taipei audit):
+// dawn exit hp5.5/food0, gatherWood had no live tree and rotated cached
+// cliff-top oaks (-22,83,799) -> (-35,85,793) -> (-39,86,806). The first
+// corridor priced lethal (expectedDamage6) and DEATH259 deferred before
+// moving, but the next priced expectedDamage3/unrecovered3.0 at hp5.5
+// with no food to regen: action was already defer, yet DEATH259 only
+// blocks lethal corridors, so the first goto still spent body position
+// toward the lip and the bot fell y71->67, hp5.5->3.5, zero logs. A
+// cached fact is a hypothesis, not a destination worth permanent hp:
+// price its corridor before travelling (same information collectSeeds
+// AUDIT1825 uses per candidate); a defer-priced corridor rotates the
+// cache via unreachable evidence instead of spending position. Flat or
+// recoverable-damage corridors proceed exactly as before; essential
+// non-cached gotos keep their own first-goto pricing.
 async function gotoCachedPlace (kind, names, opts = {}) {
   const dec = cachedPlaces(kind, names, opts)
   if (!dec.best) { log('[info decision] INFO_DECISION_V1', kind, dec.reason, '- falling back to live scan/explore'); return null }
   const b = dec.best; const target = new Vec3(b.x, b.y, b.z)
   log('[info decision] INFO_DECISION_V1 using cached', kind, dec.reason, 'at', b.x, b.y, b.z, opts.label || '')
+  const _corr1525 = corridorFallPriceNow(target, opts.corridorValue ?? 1)
+  if (_corr1525.action === 'defer') { // AUDIT1525: defer-priced corridor, do not spend body position on a cached hypothesis
+    recordPlaceMemory('unreachable', b.name, target)
+    log('[info decision] AUDIT1525_CACHED_CORRIDOR_FALL_V1 cached', b.name, 'corridor defer-priced, not travelling, marked unreachable:', _corr1525.reason, posStr())
+    return null
+  }
   const ok = await gotoNear(target, opts.near || 3, Math.min(60000, 15000 + b.dist * 400))
   const here = bot.entity.position.distanceTo(target)
   const _arr0225 = cachedPlaceArrivalDecision({ ok, dist: here, dy: +(target.y - bot.entity.position.y).toFixed(1), near: opts.near || 3, usableDist: opts.usableDist })
@@ -13625,26 +13816,86 @@ function migrationBriefLine () {
 // carrier it is, and measured threat gain going negative over the
 // first segments seals/holds in the tunnel instead of surfacing or
 // handing off to open exploration beside the group.
+// AUDIT1725_CORRIDOR_INCREMENTAL_V1 (2026-12-26 17:25 Taipei): after
+// AUDIT1655 deployed, its priced exit fired 4x in daylight (09:16:58 /
+// 09:18:03 / 09:18:48 / 09:19:49Z, risk 0.46-0.55 < benefit
+// 0.486-0.71, skeleton 11.7-14.3 below the cliff closing ~0, no landed
+// hit for hundreds of seconds, hp3.5/food0) and every explore direction
+// was then refused by this corridor pricing: absolute cost 3.43-5.65
+// against a fixed benefit 0.9, even the cheapest direction whose worst
+// skeleton sat at end13.1/cor13.1 -- the same separation as standing
+// still. The corridor charged the full exposure of being near a hostile
+// the bot was already beside in the open, so a direction that neither
+// approached nor entered a firing line priced like walking into the
+// death-258 cluster, and the two pricing layers (shelter-exit benefit
+// incl. food value + hold/daylight cost vs fixed 0.9 absolute) deadlocked
+// into zero displacement until night seal, food income zero. Corridor
+// cost is therefore INCREMENTAL over the hold baseline when the caller
+// supplies current separation: per hostile, exposure above what holding
+// in the open already pays (same hostile, same geometry/no-hit evidence,
+// closing, fresh damage), plus a sustained term for exposure that stays
+// inside a contact/blast/firing envelope along the walked corridor --
+// scaled up continuously by fresh damage, closing, and contact
+// proximity, scaled down by no-hit evidence on a doubtful line
+// (vertical separation / no LOS, the AUDIT1355/1655 evidence), neutral
+// evidence, and daylight. Approaching, closing, contact zombie/creeper,
+// fresh-damage and flat-LOS near replays still rotate/refuse; spawn
+// darkness adds the new-spawn exposure no snapshot hostile carries.
+// Benefit is the caller's priced purpose value (AUDIT1655 collectFood
+// relocate / explore filler, hold cost included), not a fixed 0.9; the
+// legacy absolute pricing remains only when no hold baseline is supplied
+// (death-258 replay). Continuous information only, no strategy threshold;
+// envelope/contact distances are mechanism facts (bow ~16, witch ~10,
+// creeper fuse ~3, melee reach ~2).
 function death258ExploreHostileDecision (s = {}) {
   const hp = s.hp == null ? 20 : Math.max(0, +s.hp)
   const food = s.food == null ? 20 : Math.max(0, +s.food)
   const vuln = (1 + Math.max(0, 20 - hp) / 14) * (1 + Math.max(0, 8 - food) / 16) * (s.weapon ? 0.7 : 1) * (s.shield ? 0.6 : 1)
   const envOf = n => n === 'witch' ? 10 : ['skeleton', 'stray', 'pillager', 'drowned', 'skeleton_horse'].includes(n) ? 16 : n === 'creeper' ? 8 : 4
-  let sq = 0; let worst = null
+  const contactOf = n => n === 'creeper' ? 3 : ['skeleton', 'stray', 'pillager', 'drowned', 'skeleton_horse', 'witch'].includes(n) ? 4 : 2 // mechanism: blast fuse / firing-line / melee reach scale
+  const benefit = s.benefit == null ? 0.9 : Math.max(0.05, +s.benefit)
+  const fresh = s.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, +s.recentDamageMs) / 8000)
+  const spawnDark = Math.max(0, Math.min(1, +s.spawnDark || 0)) // mechanism: spawn-darkness exposure to hostiles not yet in the snapshot
+  let sq = 0; let holdSq = 0; let worst = null; let incremental = false
   for (const h of (s.hostiles || [])) {
     const env = envOf(h.name)
     const endD = h.endpointDist == null ? 999 : Math.max(0, +h.endpointDist)
     const corD = h.corridorDist == null ? endD : Math.max(0, +h.corridorDist)
     const closing = Math.min(2, Math.max(0, +h.closing || 0))
-    const c = (Math.exp(-endD / env) * 1.2 + Math.exp(-corD / env) * 0.7) * (1 + closing * 0.35)
-    sq += c * c
-    if (!worst || c > worst.c) worst = { name: h.name, c, endD, corD }
+    const cRaw = (Math.exp(-endD / env) * 1.2 + Math.exp(-corD / env) * 0.7) * (1 + closing * 0.35)
+    if (h.currentDist == null) { // no hold baseline: legacy absolute DEATH258 pricing
+      sq += cRaw * cRaw
+      if (!worst || cRaw > worst.c) worst = { name: h.name, c: cRaw, endD, corD }
+      continue
+    }
+    incremental = true
+    const curD = Math.max(0, +h.currentDist)
+    // Evidence factor: no landed hit over observed time on a doubtful
+    // line (dy / no LOS) in daylight discounts both hold and corridor
+    // exposure alike; closing and fresh damage collapse the discount.
+    const geom = Math.max(h.los === false ? 0.85 : 0, 1 - Math.exp(-Math.abs(+h.dy || 0) / 4))
+    const calm = 1 / (1 + Math.exp((closing - 1.0) / 0.4)) // stationary evidence near-full at closing 0, collapses as closing approaches mob speed
+    const noHit = Math.min(Math.max(Math.max(0, +h.noHitSecs || 0), Math.max(0, +s.positionNoHitSecs || 0) * geom), s.recentDamageMs == null ? Infinity : Math.max(0, +s.recentDamageMs) / 1000) // AUDIT1655 geometry-scaled position exposure inheritance
+    const noHitEvidence = (1 - Math.exp(-noHit / 240)) * geom * (1 - spawnDark) * calm * (1 - fresh)
+    const neutral = Math.max(0, Math.min(1, h.neutralFactor == null ? 1 : +h.neutralFactor))
+    const ev = neutral * (1 - 0.85 * noHitEvidence)
+    const c = cRaw * ev
+    const holdC = 1.9 * Math.exp(-curD / env) * (1 + closing * 0.35) * ev // holding in the open at current separation/geometry
+    holdSq += holdC * holdC
+    // Incremental exposure above hold, plus sustained envelope exposure
+    // along the corridor (contact/blast/firing proximity, fresh damage
+    // and closing raise its weight toward the full absolute charge).
+    const sustainedW = Math.min(1, 0.12 + Math.exp(-corD / contactOf(h.name)) * 0.8 + fresh + closing * 0.45) * (1 - 0.65 * noHitEvidence) // a disproven firing line makes staying in its envelope cheap; fresh/closing/flat-LOS evidence is zero and restores the full sustained charge
+    const evDelta = ev + (1 - ev) * (1 - Math.exp(-Math.max(0, curD - corD) / 12)) // approaching is new, unobserved geometry: the no-hit discount earned at the hold separation only partly transfers
+    const inc = Math.sqrt(Math.max(0, (cRaw * evDelta) ** 2 - (1.9 * Math.exp(-curD / env) * (1 + closing * 0.35) * evDelta) ** 2)) + sustainedW * c
+    sq += inc * inc
+    if (!worst || inc > worst.c) worst = { name: h.name, c: inc, endD, corD, curD }
   }
-  const cost = +(vuln * Math.sqrt(sq)).toFixed(3)
-  const benefit = s.benefit == null ? 0.9 : Math.max(0.05, +s.benefit)
+  const cost = +(vuln * Math.sqrt(sq) + spawnDark * vuln * 0.8).toFixed(3)
+  const holdCost = +(vuln * Math.sqrt(holdSq)).toFixed(3)
   const action = cost <= benefit ? 'go' : cost <= benefit * 3 ? 'rotate' : 'refuse'
-  return { action, cost, benefit, vuln: +vuln.toFixed(2),
-    reason: 'DEATH258 exploreHostile ' + action + ' cost=' + cost + ' benefit=' + benefit + ' vuln=' + vuln.toFixed(2) + (worst ? ' worst=' + worst.name + '@end' + worst.endD.toFixed(1) + '/cor' + worst.corD.toFixed(1) : ' no hostiles') }
+  return { action, cost, benefit, holdCost, incremental, vuln: +vuln.toFixed(2),
+    reason: 'DEATH258+AUDIT1725_CORRIDOR_INCREMENTAL_V1 exploreHostile ' + action + ' cost=' + cost + (incremental ? ' hold=' + holdCost : ' absolute') + ' benefit=' + benefit + ' vuln=' + vuln.toFixed(2) + (worst ? ' worst=' + worst.name + '@end' + worst.endD.toFixed(1) + '/cor' + worst.corD.toFixed(1) + (worst.curD == null ? '' : '/cur' + worst.curD.toFixed(1)) : ' no hostiles') }
 }
 function migrationTunnelDecision (s = {}) {
   const segments = Math.max(0, +s.segments || 0)
@@ -13709,7 +13960,7 @@ function escapeDigInterruptNow () {
   const now = Date.now()
   if (globalThis.__escapeDigEvAt && now - globalThis.__escapeDigEvAt < 1000 && globalThis.__escapeDigEv) return globalThis.__escapeDigEv
   let dec
-  try { dec = escapeDigInterruptDecision({ escapeDigBusy: true, evidence: coolingExemptEvidenceNow('fleeOrFight') }) } catch { dec = { interrupt: true, reason: 'AUDIT1455 evidence unavailable, reflex runs' } }
+  try { const _alt1125e = typeof audit1125AltDigCommitNow === 'function' ? audit1125AltDigCommitNow() : null; dec = _alt1125e && !_alt1125e.interrupt ? { interrupt: false, reason: _alt1125e.reason } : escapeDigInterruptDecision({ escapeDigBusy: true, evidence: coolingExemptEvidenceNow('fleeOrFight') }) } catch { dec = { interrupt: true, reason: 'AUDIT1455 evidence unavailable, reflex runs' } } // AUDIT1125/AUDIT1155 commit adds a hold, never a new interrupt beyond AUDIT1455 urgency
   globalThis.__escapeDigEvAt = now; globalThis.__escapeDigEv = dec
   return dec
 }
@@ -15008,7 +15259,7 @@ async function hunt (prefer = null, approachedFar = false) {
   // 全部都在崖上=環境不可達,政策取消不計失敗,讓collectFood轉採集/換區,動物下崖後可再獵。
   const _cliffAnimals = animals.filter(e => e.position.y - bot.entity.position.y > 12)
   if (_cliffAnimals.length && _cliffAnimals.length < animals.length) { log('[hunt target] skipping', _cliffAnimals.length, 'cliff animal(s) above +12:', _cliffAnimals.map(e => e.name + '@y' + e.position.y.toFixed(0)).join(','), 'own y', bot.entity.position.y.toFixed(0), 'trying reachable one instead'); animals = animals.filter(e => e.position.y - bot.entity.position.y <= 12) }
-  else if (_cliffAnimals.length && _cliffAnimals.length === animals.length) { setGoal('Animals are up a cliff; forage or switch area for food'); log('[hunt deferred] all', animals.length, 'animal(s) on cliff above +12:', animals.map(e => e.name + '@y' + e.position.y.toFixed(0) + ' d' + bot.entity.position.distanceTo(e.position).toFixed(0)).join(','), 'own y', bot.entity.position.y.toFixed(0), 'environment unreachable, policy cancel not failure'); globalThis.__policyCancel = true; return false }
+  else if (_cliffAnimals.length && _cliffAnimals.length === animals.length) { setGoal('Animals are up a cliff; forage or switch area for food'); log('[hunt deferred] all', animals.length, 'animal(s) on cliff above +12:', animals.map(e => e.name + '@y' + e.position.y.toFixed(0) + ' d' + bot.entity.position.distanceTo(e.position).toFixed(0)).join(','), 'own y', bot.entity.position.y.toFixed(0), 'environment unreachable, policy cancel not failure'); globalThis.__policyCancel = true; globalThis.__huntEnvDefer = { at: Date.now(), reason: 'cliff-prey-unreachable', count: animals.length }; return false } // AUDIT1355 collectFood prices fallback/deferral from this environment signature instead of clearing the policy flag into a counted failure
   // NO_THRESHOLD:留種畜門刪除,成年數是資訊
   if (!animals.length && !approachedFar) { // 審計1325 P1:動物在30-39格(state near pig36/cow39)時32格硬上限瞬間失敗進熔斷,explore隨機9格低血亂走入水food11->9整段白天無食物;改朝已知32-48格動物接近一次再獵
     const far = Object.values(bot.entities).filter(e => ANIMALS.includes(e.name) && e.position && !isBabyAnimal(e) && (!prefer || e.name === prefer) && (prefer || (adultCounts[e.name] || 0) > 2 || countAny(COOKED_FOODS) < 2) && bot.entity.position.distanceTo(e.position) >= 48 && bot.entity.position.distanceTo(e.position) < 64 && Math.abs(e.position.y - bot.entity.position.y) <= 10 && !(globalThis.__huntBlacklist?.[e.id] > Date.now())).sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0] // BOLD 遠獵48-64
@@ -15463,7 +15714,7 @@ async function unstuckMove () {
   { const _r = nightRisk()
     if (duskShelterHold() && !physicallyInWater() && isEnclosedNow()) { if (Date.now() - (globalThis.__escGuardLogAt || 0) > 30000) { globalThis.__escGuardLogAt = Date.now(); log('[manual escape] Dusk approaching mob-spawn/mob-spawn darkness: sealed counts as shelter; do not dig out tod=', _r.tod, _r.level, 'Seconds to mob spawn=', _r.secondsToSpawn, posStr()) } await sleep(4000); return false } } // audit1625死亡#44; audit0155緊迴圈退避
   // audit0155死亡#55:ensureSurfaceAccess脫困失敗備案走unstuckMove,同樣封閉+敵貼近+低血不挖出,防備案繞過等待守衛
-  { if (isEnclosedNow()) { const _seU = sealedExitThreatNow(24, 9); const _holdU = sealedExitHoldingList(_seU.holding); if (_holdU.length) { const _altU = sealedExitAltDigNow(_holdU); if (_altU.action === 'altDig') return await sealedAltDigOut(_altU); log('[manual escape] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 hostile holds sealed exit (' + _holdU[0].holdKind + '); do not dig out', _holdU[0].name, _holdU[0].d.toFixed(1), 'blocks hp=', bot.health.toFixed(1), _holdU[0].decision.reason, _altU.reason); await sleep(3000); return false } if (_seU.released.length) log('[manual escape] AUDIT1855_NEUTRAL_SEALED_EXIT_V1 priced-neutral hostile does not hold sealed exit', _seU.released.map(h => h.decision.reason).join('; '), posStr()) } } // 審計0835:只有真封閉才不挖出;DEATH154 scan covers exit-dig+ashore closing ETA, priced wait holds beyond the 9-block envelope; AUDIT0425 waiting is priced against digging an alternative exit away from the holder, shared wait clock across dispatch paths
+  { if (isEnclosedNow()) { const _seU = sealedExitThreatNow(24, 9); const _holdU = sealedExitHoldingList(_seU.holding, { hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield' }); if (_holdU.length) { const _altU = sealedExitAltDigNow(_holdU); if (_altU.action === 'altDig') return await sealedAltDigOut(_altU); log('[manual escape] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 hostile holds sealed exit (' + _holdU[0].holdKind + '); do not dig out', _holdU[0].name, _holdU[0].d.toFixed(1), 'blocks hp=', bot.health.toFixed(1), _holdU[0].decision.reason, _altU.reason); await sleep(3000); return false } if (_seU.released.length) log('[manual escape] AUDIT1855_NEUTRAL_SEALED_EXIT_V1 priced-neutral hostile does not hold sealed exit', _seU.released.map(h => h.decision.reason).join('; '), posStr()) } } // 審計0835:只有真封閉才不挖出;DEATH154 scan covers exit-dig+ashore closing ETA, priced wait holds beyond the 9-block envelope; AUDIT0425 waiting is priced against digging an alternative exit away from the holder, shared wait clock across dispatch paths
   // 審計0525 P1:地表開闊(頭頂淨空、四面非封閉、腳下實心)時explore失敗觸發手動脫困柱高到y74再摔落hp8.5->4.5。
   // 開闊地表不是困住:不挖路/不柱高,水平換方向移動即可;低血尤其禁止柱高後跳下。
   { // 審計1255:高處柱頂先沿柱下降,openSurface水平移動落差>3全跳過會永遠回false擋住下降分支
@@ -15651,6 +15902,49 @@ async function unstuckMove () {
 // EXPLORE_DEPRIORITIZE_V1(2026-12-15使用者:bot很愛探索周遭,改掉):explore降為最低優先填充。
 // filler=純探索:熟食>=4、hp/food健康、白天充足、工具齊、已知基地/箱子可回、無主線待辦才允許,限距限時含回程預算。
 // relocate=定向換區找食物/羊/樹/石(主線子步驟,非探索目標):仍限距、避水崖、低血夜間禁止,不漂移。
+// AUDIT1625_LOW_HP_HOLD_RELOCATE_V1 (2026-12-26 16:25 Taipei audit):
+// deaths262 hp3.5/food0 burned whole daylight segments at zero
+// displacement (07:56-08:00Z, 08:14-08:18Z, 08:19-08:21Z goal Eat,
+// 13x "holding position alert"): the low-HP branch is entered at
+// hp<=8 but its relocate arm required hp>=8, so only hp exactly 8
+// could ever explore -- a dead binary gate. Holding produces no
+// food, known chicken 38 blocks and chest raw potential stayed
+// unreachable, and explore() already prices low-HP travel itself
+// (hostile<16 cancel, hp<4 distance cap 12, satiety/cliff/water/
+// hostile-corridor pricing). Relocate-vs-hold is now continuous:
+// hold cost grows (log, unbounded) with zero-displacement /
+// zero-income hold time and collectFood failure evidence, weighted
+// by regen need and remaining daylight beyond the seal lead, plus a
+// scarcity term as that daylight burns down; risk grows as hp/food
+// fall, as the nearest hostile gets closer / closes faster, with
+// fresh damage, and as spawn darkness approaches. No food/stock
+// quota; food>=18 in regenShortfall is the natural-regen mechanism
+// fact. Fresh hold still waits (respawn/cooldown may pay); a long
+// proven-empty hold eventually out-prices travel risk unless a
+// hostile is closing, damage is fresh, or night is arriving.
+function audit1625LowHpHoldRelocateDecision (s = {}) {
+  const clamp01 = v => Math.max(0, Math.min(1, v))
+  const hp = s.hp ?? 20
+  const food = s.food ?? 20
+  const hpFrac = clamp01(hp / 20)
+  const foodFrac = clamp01(food / 20)
+  const regenShortfall = clamp01((18 - food) / 18)
+  const need = 0.65 * regenShortfall + 0.55 * (1 - hpFrac)
+  const holdSecs = Math.max(0, s.holdSecs || 0)
+  const failEvidence = Math.max(0, s.collectFailEvidence || 0)
+  const slack = (s.secondsToSpawn ?? 999) - (s.leadSeconds ?? 60)
+  const daylightFactor = 1 / (1 + Math.exp(-slack / 90))
+  const scarcity = slack > 0 ? Math.exp(-slack / 240) : 0
+  const holdCost = need * daylightFactor * (0.6 * Math.log1p(holdSecs / 45) + 0.4 * Math.log1p(failEvidence)) + need * scarcity * 0.5 * Math.log1p(holdSecs / 60)
+  const hostileDist = s.hostileDist ?? 999
+  const closing = Math.max(0, s.closingSpeed || 0)
+  const hostileRisk = Math.exp(-Math.max(0, hostileDist) / 10) * (1 + 1.5 * closing) * (2 - hpFrac) * 2
+  const damageRisk = s.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, s.recentDamageMs) / 15000) * 0.8 * (1.5 - hpFrac)
+  const spawnRisk = s.surfaceSpawn ? 2.5 : 1.2 * Math.exp(-Math.max(0, slack) / 90)
+  const risk = 0.35 + 1.2 * Math.pow(1 - hpFrac, 1.5) + 0.3 * (1 - foodFrac) + hostileRisk + damageRisk + spawnRisk
+  const relocate = holdCost > risk
+  return { action: relocate ? 'relocate' : 'hold', holdCost: +holdCost.toFixed(3), risk: +risk.toFixed(3), need: +need.toFixed(3), slack: Math.round(slack), daylightFactor: +daylightFactor.toFixed(3), hostileRisk: +hostileRisk.toFixed(3), damageRisk: +damageRisk.toFixed(3), spawnRisk: +spawnRisk.toFixed(3), reason: relocate ? 'zero-income hold cost out-prices cautious relocate risk; explore() re-caps/prices the corridor' : 'hold cost has not out-priced relocate risk yet; waiting may still pay (respawn/cooldown) or threat/night prices travel in' }
+}
 function exploreGateDecision (s) { // NO_THRESHOLD:探索/換區門全刪,回傳風險資訊供評分
   const risks = []
   if (s.inWater) risks.push('In water')
@@ -16346,8 +16640,25 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
   { const _g = exploreGate(purpose, 'explore()', toolsExempt); log('[explore] NO_THRESHOLD', purpose, 'distance', dist, 'risk:', _g.risks.join(';') || 'none') }
   // NO_THRESHOLD:探索夜間/回程限距門刪除
   // NO_THRESHOLD:低血探索門刪除
+  let _pricedBenefit1725 = null; let _pricedNoHit1725 = 0 // AUDIT1725 caller purpose benefit (collectFood relocate / explore filler, hold cost included) for corridor incremental pricing
   if (bot.health < 8) { // 審計2155 P0死鎖:hp3.4/food17無食物,探索被禁→找不到樹/食物→永遠不回血,原地3秒一輪空轉。白天無敵對時改短距離謹慎探索找樹/食物
-    if (nearestHostile(16)) { log('[explore cancelled] low HP and hostile approaching hp=' + bot.health.toFixed(1)); return false }
+    // AUDIT1655_EXPLORE_LOWHP_PRICED_V1 (2026-12-26 16:55 Taipei):
+    // hp3.5/food0 open daylight, AUDIT1355 cliff-prey fallback priced
+    // shelter-exit=exit and called explore(32, relocate), which this
+    // binary gate cancelled outright because a neutral enderman sat
+    // 12 blocks away and a below-cliff skeleton 14.3 (closing 0, no
+    // landed hit in 4+ minutes) was inside 16 -- the same gate would
+    // cancel AUDIT1625's priced low-hp relocate whenever any hostile
+    // is within 16, however stationary/neutral/doubtful its line.
+    // The gate now prices the same continuous shelter-exit evidence
+    // (distance/closing/neutral/LOS/dy/no-hit/hold/daylight) that
+    // released the caller: relocate is an area switch for food and
+    // resources, so it carries collectFood's benefit; filler keeps
+    // explore's. Hold still cancels; exit proceeds under the
+    // cautious distance cap, satiety pricing, and DEATH258 corridor
+    // hostile pricing below. Closing/fresh-damage/flat-LOS replays
+    // price hold and cancel exactly as before.
+    if (nearestHostile(16)) { let _exit1655 = null; try { _exit1655 = shelterExitDecisionNow(purpose === 'filler' ? 'explore' : 'collectFood') } catch {} if (!_exit1655 || _exit1655.action !== 'exit') { log('[explore cancelled] AUDIT1655_EXPLORE_LOWHP_PRICED_V1 low HP hostile priced hold hp=' + bot.health.toFixed(1), _exit1655 ? 'risk=' + _exit1655.risk + ' benefit=' + _exit1655.benefit + ' hostile=' + _exit1655.hostileName + '@' + _exit1655.hostileDist : 'pricing unavailable'); return false } _pricedBenefit1725 = _exit1655.benefit; _pricedNoHit1725 = _exit1655.noHitSecs || 0; log('[explore] AUDIT1655_EXPLORE_LOWHP_PRICED_V1 low HP hostile priced exit, cautious relocate hp=' + bot.health.toFixed(1), 'risk=', _exit1655.risk, 'benefit=', _exit1655.benefit, 'hostile=', _exit1655.hostileName + '@' + _exit1655.hostileDist) }
     const cap = bot.health < 4 ? 12 : 20; if (dist > cap) { log('[low-HP cautious explore] hp=' + bot.health.toFixed(1), 'Distance limit' + cap); dist = cap }
   }
   { const _sat1755 = audit1755SatietyTravelDecision({ hp: bot.health, food: bot.food, saturation: bot.foodSaturation ?? 0, distance: dist, carriedSatiety: (() => { try { return foodReserve().stock.carryValue } catch { return 0 } })(), hostileDist: (() => { const h = nearestHostile(24); return h ? bot.entity.position.distanceTo(h.position) : 999 })(), recentDamageMs: Date.now() - (globalThis.__lastDamageAt || 0) })
@@ -16395,6 +16706,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
     return { wet, total, centreWet, centreTotal, shoreBlacklistDist, deepFraction: groundTotal ? deep / groundTotal : 0, darkFraction: groundTotal ? dark / groundTotal : 0 }
   }
   const exploreCandidates176 = [] // DEATH176 least-cost direction when all are poor
+  const _refuseCounts1725 = { wetRefuse: 0, hostileRefuse: 0, hostileRotate: 0, cliff: 0, shore: 0, tries: 0 } // AUDIT1725 honest refuse-cause counts for the DEATH176 log
   let dirBad = true
   for (let round = 0; round < 2 && dirBad; round++) {
     for (let tries = 0; tries < 6; tries++) {
@@ -16412,9 +16724,12 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
       let wet = _corr.centreWet > 0 ? 'corridor-centre' : _corr.wet > 0 ? 'corridor-side' : null
       const _sb = memory.shoreBlacklist; const shoreBad = shoreExploreBad(tx, tz, p.x, p.z, _sb, Date.now()) // AUDIT0055:剛上岸亦擋,只准遠離黑名單方向
       const _corrDec = death176ExploreCorridorDecision({ wetFraction: _corr.total ? _corr.wet / _corr.total : 0, centreWetFraction: _corr.centreTotal ? _corr.centreWet / _corr.centreTotal : 0, shoreBlacklistDist: _corr.shoreBlacklistDist, deepFraction: _corr.deepFraction, darkFraction: _corr.darkFraction, vulnerability: exploreVuln1755(), cliffDrop: groundY === null ? 0 : Math.max(0, p.y - groundY), cliffClimb: groundY === null ? 0 : Math.max(0, groundY - p.y) })
-      const _h258 = (() => { try { const hs = hostilesWithin(48).map(h => { const hx = h.e.position.x; const hz = h.e.position.z; const vx = tx - p.x; const vz = tz - p.z; const tt = Math.max(0.3, Math.min(1, ((hx - p.x) * vx + (hz - p.z) * vz) / Math.max(1, vx * vx + vz * vz))); const v = h.e.velocity || {}; const closing = h.d > 0.5 ? Math.max(0, -(((v.x || 0) * (hx - p.x) + (v.z || 0) * (hz - p.z)) / h.d) * 20) : 0; return { name: h.name, endpointDist: Math.hypot(hx - tx, hz - tz), corridorDist: Math.hypot(hx - (p.x + vx * tt), hz - (p.z + vz * tt)), closing } }); return death258ExploreHostileDecision({ hostiles: hs, hp: bot.health, food: bot.food, weapon: inv().some(i => /_sword|_axe$/.test(i.name)), shield: has('shield') }) } catch { return { action: 'go', cost: 0, reason: 'DEATH258 unavailable' } } })()
+      const _h258 = (() => { try { const hs = hostilesWithin(48).map(h => { const hx = h.e.position.x; const hz = h.e.position.z; const vx = tx - p.x; const vz = tz - p.z; const tt = Math.max(0.3, Math.min(1, ((hx - p.x) * vx + (hz - p.z) * vz) / Math.max(1, vx * vx + vz * vz))); let closing = 0; try { closing = Math.max(0, hostileClosingSpeedNow(h.e) || 0) } catch {} let los1725 = true; try { los1725 = bot.canSeeEntity(h.e) } catch {} let neutral1725 = 1; try { if (h.name === 'enderman') neutral1725 = endermanNeutralDecision({ hostileDist: h.d, stillSecs: hostileStillSecsNow(h.e), hostileClosingSpeed: closing, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, gazeAlignment: gazeAlignmentNow(h.e) }).factor } catch {} return { name: h.name, endpointDist: Math.hypot(hx - tx, hz - tz), corridorDist: Math.hypot(hx - (p.x + vx * tt), hz - (p.z + vz * tt)), currentDist: h.d, dy: h.e.position.y - p.y, los: los1725, closing, noHitSecs: (() => { try { return hostileStillSecsNow(h.e) } catch { return 0 } })(), neutralFactor: neutral1725 } }); let _benefit1725 = _pricedBenefit1725; let _posNoHit1725 = _pricedNoHit1725; if (_benefit1725 == null) { try { const _sd1725 = shelterExitDecisionNow(purpose === 'filler' ? 'explore' : 'collectFood'); _benefit1725 = _sd1725.benefit; _posNoHit1725 = _sd1725.noHitSecs || 0 } catch { _benefit1725 = 0.9 } } return death258ExploreHostileDecision({ hostiles: hs, hp: bot.health, food: bot.food, weapon: inv().some(i => /_sword|_axe$/.test(i.name)), shield: has('shield'), benefit: _benefit1725, positionNoHitSecs: _posNoHit1725, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, spawnDark: (() => { try { return nightRisk().mustShelter ? 1 : 0 } catch { return 0 } })() }) } catch { return { action: 'go', cost: 0, reason: 'DEATH258 unavailable' } } })() // AUDIT1725 incremental over hold baseline, caller benefit
       const _totalCost258 = _corrDec.cost + _h258.cost
-      if (!exploreCandidates176.length || _totalCost258 < exploreCandidates176[0].cost) exploreCandidates176[0] = { ang, dist, cost: _totalCost258, action: (_corrDec.action === 'refuse' || _h258.action === 'refuse') ? 'refuse' : _corrDec.action, reason: _corrDec.reason + '; ' + _h258.reason }
+      _refuseCounts1725.tries++; if (_corrDec.action === 'refuse') _refuseCounts1725.wetRefuse++; if (_h258.action === 'refuse') _refuseCounts1725.hostileRefuse++; else if (_h258.action === 'rotate') _refuseCounts1725.hostileRotate++; if (cliff) _refuseCounts1725.cliff++; if (shoreBad) _refuseCounts1725.shore++
+      const _candAction1725 = (_corrDec.action === 'refuse' || _h258.action === 'refuse') ? 'refuse' : (_h258.action === 'rotate' || _corrDec.action === 'shorten') ? 'rotate' : 'go'
+      const _rank1725 = a => a === 'refuse' ? 2 : a === 'rotate' ? 1 : 0
+      if (!exploreCandidates176.length || _rank1725(_candAction1725) < _rank1725(exploreCandidates176[0].action) || (_rank1725(_candAction1725) === _rank1725(exploreCandidates176[0].action) && _totalCost258 < exploreCandidates176[0].cost)) exploreCandidates176[0] = { ang, dist, cost: _totalCost258, action: _candAction1725, reason: _corrDec.reason + '; ' + _h258.reason } // AUDIT1725 a non-refused direction outranks a cheaper refused one
       if (_h258.action !== 'go') { log('[explore hostile corridor] DEATH258_EXPLORE_HOSTILE_CORRIDOR_V1', _h258.reason, 'rotating direction'); wet = wet || 'hostile-corridor' }
       if (_corrDec.action === 'refuse') wet = wet || 'corridor-refuse'
       if (shoreBad) log('[explore avoid shore blacklist] Target near shore-landing blacklist', _sb.x, _sb.z, 'Change direction')
@@ -16431,7 +16746,7 @@ async function explore (dist = 24, preferAng = null, purpose = 'relocate', tools
   if (dirBad) { // DEATH176: never walk a majority-wet corridor anyway
     const _best176 = exploreCandidates176[0]
     log('[explore] NO_THRESHOLD surrounding water/cliff info', _best176 ? _best176.reason : 'no candidate')
-    if (!_best176 || _best176.action === 'refuse') { log('[explore] DEATH176 all corridors majority-wet/blacklisted, refusing relocate instead of falling in; caller re-prices'); return false }
+    if (!_best176 || _best176.action === 'refuse') { log('[explore] DEATH176+AUDIT1725 all corridors refused wetRefuse=' + _refuseCounts1725.wetRefuse + ' hostileRefuse=' + _refuseCounts1725.hostileRefuse + ' hostileRotate=' + _refuseCounts1725.hostileRotate + ' cliff=' + _refuseCounts1725.cliff + ' shore=' + _refuseCounts1725.shore + ' tries=' + _refuseCounts1725.tries + ', refusing relocate; caller re-prices'); return false } // AUDIT1725 name the true refuse cause (hostile-corridor vs wet/blacklist), never majority-wet by default
     ang = _best176.ang; dist = Math.max(8, Math.ceil(Math.min(dist, _best176.dist) / 2))
     log('[explore] DEATH176 least-cost corridor at shortened distance', dist, _best176.reason)
   }
@@ -16848,9 +17163,80 @@ function surfaceClearDecision (i = {}) {
   return { clear, reason: clear ? 'not enclosed and not roofed-underground; surface reachable' : `still ${i.enclosed ? 'enclosed' : 'roofed-underground'}; escape must dig, not report clear` }
 }
 // Mindcraft modes.unstuck 改寫：被庇護所/地形封住時挖開一面牆離開，避免探索無路徑無限迴圈
+// AUDIT1155_ESCAPE_DIG_COMMIT_V1 (2026-12-26 audit-1155): dawn escape
+// digs under outer gatherWood/collectFood (stairDig toward grass at
+// (-33,66,788), skeleton@14.9 dy-8 closing~0, awareness no_los/
+// unreachable, hp6.5 unchanged for >1h) died in <1s with
+// COMBAT_REFLEX_INTERRUPT at watchdog pressure 1.249, repeatedly, into
+// late morning: AUDIT1125 priced only the alt-dig commit, while the
+// general escapeIfEnclosed dig owned __escapeDigBusy (AUDIT1455 sleep
+// exemption) but published no commit, so watchdog/requestReflex priced
+// the outer field-task name and stopDigging-ed the escape itself.
+// Fix: every escape dig publishes the same priced commit (sealed-wait/
+// stall margin x still/no-damage evidence, continuous) that sleep,
+// watchdog and requestReflex already re-price via
+// audit1125AltDigCommitNow against live exposure -- contact/blast,
+// closing ETA, open unenclosed firing line, fresh damage and spawn
+// darkness still interrupt at once; a stationary no-damage holder
+// outside contact while enclosed/roofed commits however low hp is.
+// Margin/evidence scales are class C engineering; reach/envelope/spawn
+// facts in the shared decision are class A mechanism.
+function audit1155EscapeDigCommitInputs (i = {}) { // pure, unit-tested
+  // AUDIT1225_SEALED_EPISODE_EVIDENCE_V1 (2026-12-26 audit-1225): the
+  // AUDIT1155 commit held once (04:12:37Z margin25.6 ev0.87) then every
+  // daytime stairDig died in ~0.5s with COMBAT_REFLEX_INTERRUPT, pos
+  // (-33.4,63,787.5) unchanged tod308->12308, zero wood/food. Evidence
+  // was capped by the nearest holder's stillSecs: a skeleton wandering
+  // at 13.7-14.9 blocks (dy-8, no landed hit since 02:39Z, hp6.5
+  // constant) resets stillness every few seconds, collapsing evidence
+  // and the commit below the sealed-gap firing-line pressure, even
+  // though the seal itself is the mechanism that blocks arrows --
+  // no-damage duration while enclosed is the observation, holder
+  // wander outside the wall is not exposure. Margin likewise keyed
+  // only on the holding-list wait clock, which never accumulates when
+  // the holder prices unreachable/no-LOS. Price both from the sealed
+  // episode duration (enclosed continuously, tracked on the watchdog
+  // tick): waited includes the episode, observation is the longer of
+  // still/no-damage and enclosed/no-damage. Live exposure still
+  // interrupts via audit1125AltDigCommitDecision (contact/blast,
+  // closing ETA, open firing line, fresh damage, spawn darkness);
+  // fresh damage caps both observation terms.
+  const episode = Math.max(0, i.sealedEpisodeSecs || 0)
+  const waited = Math.max(0, i.sealedWaitSecs || 0, (i.stallSecs || 0) * 0.5, episode)
+  const margin = 26 * (1 - Math.exp(-waited / 240)) + 14 * Math.log1p(waited / 900) // same wait-cost shape as AUDIT0425 alt-dig pricing
+  const damageAge = i.damageAgeSecs == null ? null : Math.max(0, i.damageAgeSecs)
+  const stillObs = Math.min(i.stillSecs == null ? 0 : i.stillSecs, damageAge == null ? (i.stillSecs || 0) : damageAge)
+  const sealedObs = Math.min(episode, damageAge == null ? episode : damageAge) // enclosed with no landed hit: walls block arrows (mechanism)
+  const obs = Math.max(0, stillObs, sealedObs)
+  const calm = 1 / (1 + Math.exp(((i.closingSpeed || 0) - 0.6) / 0.3)) // hostile's own approach, not bot motion
+  const evidence = (1 - Math.exp(-obs / 90)) * calm // long still/sealed observation with no landed damage
+  return { margin: +margin.toFixed(3), evidence: +evidence.toFixed(3), waitedSecs: Math.round(waited), obsSecs: Math.round(obs) }
+}
 async function escapeIfEnclosed () { // AUDIT1455 wrapper: nested escape (under gatherWood/collectFood) owns the dig slot for evidence-conditional reflex interrupts
   globalThis.__escapeDigBusy = (globalThis.__escapeDigBusy || 0) + 1
-  try { return await escapeIfEnclosedInner() } finally { globalThis.__escapeDigBusy = Math.max(0, (globalThis.__escapeDigBusy || 1) - 1) }
+  const _prevCommit1155 = globalThis.__sealedAltDigCommit || null
+  if (!_prevCommit1155) {
+    try {
+      const _h1155 = typeof nearestHostile === 'function' ? nearestHostile(24) : null
+      if (!globalThis.__sealedEpisodeSince && typeof isEnclosedNow === 'function' && isEnclosedNow()) globalThis.__sealedEpisodeSince = Date.now() // AUDIT1225 episode identity
+      const _episode1225 = globalThis.__sealedEpisodeSince ? (Date.now() - globalThis.__sealedEpisodeSince) / 1000 : 0
+      const _inputs1155 = audit1155EscapeDigCommitInputs({
+        sealedWaitSecs: globalThis.__sealedWaitSecs || 0,
+        sealedEpisodeSecs: _episode1225,
+        stallSecs: typeof stall1255Now === 'function' ? stall1255Now().stallSecs : 0,
+        stillSecs: _h1155 && typeof hostileStillSecsNow === 'function' ? hostileStillSecsNow(_h1155) : 0,
+        damageAgeSecs: globalThis.__lastDamageAt ? (Date.now() - globalThis.__lastDamageAt) / 1000 : null,
+        closingSpeed: _h1155 && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(_h1155) : 0 })
+      globalThis.__sealedAltDigCommit = { margin: _inputs1155.margin, evidence: _inputs1155.evidence, at: Date.now() } // AUDIT1155 general escape dig publishes priced commit
+      // AUDIT1355 log throttle only (no decision change): this line
+      // fired every second 684x in one audit window (margin 0, ev
+      // 0.881, obs ticking up); log on material change or 30s cadence.
+      const _escLog1355 = globalThis.__escapeDigCommitLog || (globalThis.__escapeDigCommitLog = { at: 0, margin: null, evidence: null })
+      if (Date.now() - _escLog1355.at > 30000 || Math.abs((_escLog1355.margin ?? -999) - _inputs1155.margin) > 1 || Math.abs((_escLog1355.evidence ?? -999) - _inputs1155.evidence) > 0.05) { _escLog1355.at = Date.now(); _escLog1355.margin = _inputs1155.margin; _escLog1355.evidence = _inputs1155.evidence; log('[escape dig commit] AUDIT1225_SEALED_EPISODE_EVIDENCE_V1 margin=', _inputs1155.margin, 'ev=', _inputs1155.evidence, 'waited=', _inputs1155.waitedSecs, 'obs=', _inputs1155.obsSecs, 'episode=', Math.round(_episode1225), posStr()) }
+      if (!globalThis.__inCombatReflex) globalThis.__combatReflex = false // stale envelope flag; fresh interrupt pricing re-sets it via audit1125AltDigCommitNow
+    } catch {}
+  }
+  try { return await escapeIfEnclosedInner() } finally { globalThis.__escapeDigBusy = Math.max(0, (globalThis.__escapeDigBusy || 1) - 1); if (!_prevCommit1155) globalThis.__sealedAltDigCommit = null }
 }
 async function escapeIfEnclosedInner () {
   if (duskShelterHold()) { if (isEnclosedNow()) { sheltered = true; if (Date.now() - (globalThis.__escGuardLogAt || 0) > 30000) { globalThis.__escGuardLogAt = Date.now(); log('[escape guard] dusk near mob spawn, sealed treated as shelter, do not dig out tod=', nightRisk().tod, 'Seconds to mob spawn=', nightRisk().secondsToSpawn) } await sleep(4000) } return false } // audit1625死亡#44; audit0155守衛瞬間回false被呼叫端緊迴圈重試,8秒洗版7723行+CPU空轉,加退避+log節流
@@ -16864,12 +17250,13 @@ async function escapeIfEnclosedInner () {
     // that can close during exit-dig+ashore is priced before digging;
     // envelope stays 9, priced wait holds beyond it, and the waiting
     // loop releases on the holding list, not a fixed 9-block distance.
-    const _seE = sealedExitThreatNow(24, 9); const _holdE = sealedExitHoldingList(_seE.holding)
+    const _seE = sealedExitThreatNow(24, 9); const _holdE = sealedExitHoldingList(_seE.holding, { hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield' }) // DEATH262
     if (!_holdE.length && _seE.released.length) log('[unstuck] AUDIT1855_NEUTRAL_SEALED_EXIT_V1 priced-neutral hostile does not hold sealed exit, digging out', _seE.released.map(h => h.decision.reason).join('; '), posStr())
     if (_holdE.length) { // audit0325死亡#57:已封閉敵貼近一律先等,不分血量(AUDIT1855 priced-neutral enderman exempt; DEATH154 priced wait beyond envelope)
       log('[unstuck wait] DEATH154_SEALED_EXIT_AQUATIC_ETA_V1 hostile holds sealed exit (' + _holdE[0].holdKind + '), not digging out', _holdE[0].name, _holdE[0].d.toFixed(1), 'blocks hp=', bot.health.toFixed(1), _holdE[0].decision.reason, posStr())
-      for (let _w = 0; _w < 10 && bot.health > 0; _w++) { await sleep(2500); const _breachE = nearestHostile(2.6); let _breachLos = false; try { _breachLos = !!(_breachE && bot.canSeeEntity(_breachE)) } catch {}; if (_breachE && (_breachLos || Date.now() - (globalThis.__lastDamageAt || 0) < 6000)) break; if (!sealedExitHoldingList(sealedExitThreatNow(24, 9).holding).length) break } // DEATH218_222 wall-separated contact does not end the wait
-      const _holdAfterE = sealedExitHoldingList(sealedExitThreatNow(24, 9).holding)
+      for (let _w = 0; _w < 10 && bot.health > 0; _w++) { await sleep(2500); const _breachE = nearestHostile(2.6); let _breachLos = false; try { _breachLos = !!(_breachE && bot.canSeeEntity(_breachE)) } catch {}; if (_breachE && Date.now() - (globalThis.__lastDamageAt || 0) < 6000) break; // DEATH262 LOS through a gap is not a breach; fresh damage is
+      if (!sealedExitHoldingList(sealedExitThreatNow(24, 9).holding, { hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield' }).length) break } // DEATH218_222 wall-separated contact does not end the wait
+      const _holdAfterE = sealedExitHoldingList(sealedExitThreatNow(24, 9).holding, { hp: bot.health, armor: [5, 6, 7, 8].filter(x => bot.inventory.slots[x]).length, shield: has('shield') || bot.inventory.slots[45]?.name === 'shield' }) // DEATH262
       if (_holdAfterE.length) { // DEATH218_222 contact holder outside wall keeps seal/alt-dig pricing
         // audit0855:陰影骷髏白天不燒不走,無上限等待=死鎖(food只降)。
         // AUDIT0425: the old cell-keyed daytime wait>180s cap reset when
@@ -17674,6 +18061,96 @@ function death253DarkStationaryDecision (s = {}, h = {}) { // pure, unit-tested
     pressureAdd: +(exposure * 0.5).toFixed(3),
     reason: 'DEATH253 darkStationary dark=' + darkFactor.toFixed(2) + ' work=' + Math.round(workSecs) + 's ttc=' + Math.min(ttc, 99).toFixed(1) + ' crowd=' + crowd.toFixed(2) + ' exposure=' + exposure.toFixed(2) }
 }
+// DEATH261_CLOSING_LOOP_SEAL_DEFICIT_V1 (death #261, 2026-12-26
+// 03:35 Taipei): hp16/food4 (hunger<=6 cannot sprint, mechanism), no
+// armor, no carried food, stick x8 + wooden pickaxe only. For ~85s
+// escapeEnclosed/gatherWood/collectFood policy-deferred beside an
+// enderman that kept closing (11.9 closing1.5, 9.4 closing2.9,
+// 7.3 closing2.5); neutralEvidence 0.327 discounted each tick to
+// watch/no-action. Explore then walked toward a destination with the
+// enderman 2 blocks from its endpoint, goto stalled 21s, barrierFlee
+// (-0.455) tied digIn (-0.457) but DEATH129 cover-first forced a
+// no-seal-block emergency dig (sealDeficit 9, sealSecs 25), DEATH251
+// priced the slow dig out at contact 0.6/hp7, the poor escape route
+// re-entered digIn, and the enderman killed hp7 -> 2.5 -> 0 with no
+// blocks to seal and no sprint. Price continuously: realized closing
+// + decayed approach memory + accumulated exposed-defer evidence +
+// fresh damage (closing evidence overrides the neutral discount it
+// contradicts) x proximity envelope x vulnerability (hp/food sprint
+// mechanism/armor/shield/weapon/cooked) x seal-material deficit.
+// Watch is exposure, flee/barrier gain, digIn gains only as carried
+// seal stock covers open cells; commitFlee lets the executor skip
+// cover-first and route-poor digIn retries. A long-still neutral
+// enderman (no closing/approach/defer evidence) collapses to ~0.
+function death261ClosingLoopDecision (s = {}, h = {}) { // pure, unit-tested
+  if (!h.name) return { exposure: 0, watchPenalty: 0, fleeBonus: 0, barrierBonus: 0, digInBonus: 0, digInPenalty: 0, commitFlee: false, reason: 'no-hostile' }
+  const envelope = ['skeleton', 'stray', 'pillager', 'drowned'].includes(h.name) ? 16 : h.name === 'witch' ? 10 : h.name === 'enderman' ? 8 : h.name === 'creeper' ? 6 : 3.2 // mechanism envelopes
+  const d = Math.max(0, h.d ?? 999)
+  const inside = Math.exp(-Math.max(0, d - envelope * 0.6) / (envelope * 0.6))
+  const closing = Math.max(0, h.closingSpeed ?? h.hostileClosingSpeed ?? 0)
+  const closingEvidence = 1 / (1 + Math.exp(-(closing - 0.6) / 0.45))
+  const approachEvidence = 1 / (1 + Math.exp(-(Math.max(0, h.approachMemory || 0) - 0.7) / 0.4))
+  const deferEvidence = Math.min(1, (1 - Math.exp(-Math.max(0, s.exposedDeferSecs || 0) / 40)) + Math.log1p(Math.max(0, s.exposedDeferCount || 0)) * 0.12)
+  const fresh = h.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, h.recentDamageMs) / 8000)
+  const evidence = Math.max(closingEvidence, approachEvidence * 0.9, deferEvidence * Math.max(closingEvidence, approachEvidence), fresh)
+  const neutralFactor = s.neutralFactor == null ? 1 : Math.min(1, Math.max(0, s.neutralFactor))
+  const provocationFactor = Math.max(neutralFactor, evidence * 0.9) // realized closing contradicts the neutral discount
+  const sealBlocks = Math.max(0, s.sealBlocks ?? s.scaffold ?? 0)
+  const openCells = s.openCells == null ? 9 : Math.max(0, s.openCells)
+  const sealDeficit = Math.max(0, openCells - sealBlocks)
+  const deficitFactor = sealDeficit / (sealDeficit + 3)
+  const weapon = /_(sword|axe)$/.test(s.weaponName || '')
+  const vulnerability = (0.8 + Math.max(0, 16 - (s.hp ?? 20)) / 20) * ((s.food ?? 20) <= 6 ? 1.35 : 1) *
+    (1 - Math.min(0.45, Math.max(0, s.armor || 0) * 0.09)) * (s.shield ? 0.75 : 1.1) * (weapon ? 0.85 : 1.15) *
+    ((s.cooked || 0) > 0 ? 0.9 : 1.1)
+  const geometry = s.enclosed && fresh < 0.25 ? 0.15 : h.los === false && fresh < 0.25 ? 0.45 : 1
+  const exposure = inside * evidence * provocationFactor * vulnerability * geometry
+  const fleeScore = exposure * (0.7 + deficitFactor)
+  const digScore = exposure * (1 - deficitFactor) * 0.8
+  return { exposure: +exposure.toFixed(3), evidence: +evidence.toFixed(3), sealDeficit,
+    watchPenalty: +(exposure * 2.4).toFixed(3), fleeBonus: +(exposure * 0.95).toFixed(3),
+    barrierBonus: +(exposure * 1.0).toFixed(3), digInBonus: +(digScore * 0.5).toFixed(3),
+    digInPenalty: +(exposure * deficitFactor * 1.3).toFixed(3),
+    commitFlee: fleeScore > digScore + 0.18 && exposure > 0.22,
+    reason: 'DEATH261 closingLoop ' + h.name + '@' + d.toFixed(1) + ' closing=' + closing.toFixed(1) + ' evidence=' + evidence.toFixed(2) + ' defer=' + Math.round(s.exposedDeferSecs || 0) + 's/' + (s.exposedDeferCount || 0) + ' deficit=' + sealDeficit + ' exposure=' + exposure.toFixed(2) }
+}
+// DEATH263_PILLAR_HEIGHT_FALL_V1 (death #263, 2026-12-26 17:40
+// Taipei): hp1.5/food0 alt-dig exit y61, creeper 7-9 blocks closing~0;
+// pillarOrFlee won three rounds in a row, each pillarEscape rising a
+// fixed +3 (y63->66->69->72) because pillar utility priced threat
+// only -- never current elevation, separation already bought, or the
+// fall that leaving the pillar would cost. Scaffold then ran out,
+// barrierFlee walked the best-of-bad route off the pillar and the
+// 7-block fall (mechanism damage ceil(drop-3)=4 >= hp1.5) killed.
+// Pillar height is continuous information: separation benefit decays
+// with drop already below the body, planned +3 fall damage is priced
+// against hp/food (must descend eventually, no sprint at food<=6),
+// and a route whose priced fall is lethal loses to staying/barrier/
+// dig-in by price, not by a height gate.
+function death263PillarHeightDecision (s = {}, h = {}) { // pure, unit-tested
+  const hp = Math.max(0.1, s.hp ?? 20)
+  const currentDrop = Math.max(0, s.adjacentDrop ?? Math.max(0, -(h.dy || 0)))
+  const plannedDrop = currentDrop + 3 // pillarEscape rises 3 (executor fact)
+  const fallDamage = Math.max(0, Math.ceil(plannedDrop - 3)) // mechanism: safe fall 3
+  const separationScale = Math.exp(-currentDrop / 2.2) // already above melee/blast reach buys little
+  const noSprint = 1 / (1 + Math.exp(((s.food ?? 20) - 6.5) / 1.2)) // mechanism: sprint needs food>6
+  const exitExposure = 0.45 + 0.55 * Math.max(noSprint, (s.cooked || 0) > 0 ? 0.3 : 0.8) // must descend to eat/progress; fed+cooked can wait longer
+  const lethal = 1 / (1 + Math.exp(-(fallDamage - hp) / 1.2))
+  const fallPenalty = exitExposure * (lethal * Math.min(1, fallDamage / 2) * 2.6 + (fallDamage / hp) * 0.7) * (s.shield ? 0.9 : 1)
+  return { currentDrop: +currentDrop.toFixed(1), plannedDrop: +plannedDrop.toFixed(1), fallDamage,
+    separationScale: +separationScale.toFixed(3), fallPenalty: +fallPenalty.toFixed(3), lethal: +lethal.toFixed(3),
+    reason: 'DEATH263 pillarHeight drop=' + currentDrop.toFixed(1) + '->' + plannedDrop.toFixed(1) + ' fallDamage=' + fallDamage + ' hp=' + hp + ' scale=' + separationScale.toFixed(2) + ' fallPenalty=' + fallPenalty.toFixed(2) }
+}
+function death263LethalRouteHoldDecision (s = {}) { // pure, unit-tested
+  const hp = Math.max(0.1, s.hp ?? 20)
+  const fallPenalty = Math.max(0, s.fallPenalty || 0)
+  const hostileDist = s.hostileDist ?? 999
+  const closing = Math.max(0, s.closingSpeed || 0)
+  const contactPressure = Math.exp(-Math.max(0, hostileDist - 2) / 3) * (1 + closing) // ignite/melee contact can still force leaving
+  const holdScore = fallPenalty * 0.12 - contactPressure * 2.2 - Math.max(0, (s.routeScore ?? 0)) * 0.05
+  return { hold: holdScore > 0.6 && fallPenalty > hp * 2, holdScore: +holdScore.toFixed(3),
+    reason: 'DEATH263 lethalRoute fallPenalty=' + fallPenalty.toFixed(1) + ' hp=' + hp + ' hostile=' + hostileDist.toFixed(1) + ' closing=' + closing.toFixed(1) + ' holdScore=' + holdScore.toFixed(2) }
+}
 function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   const hs = (s.hostiles || []).filter(h => h.d < 32).sort((a, b) => a.d - b.d)
   if (!hs.length) return { action: 'none', reason: 'No hostiles' }
@@ -17748,20 +18225,22 @@ function combatDecision (s) { // batch3 expected-utility argmax, no hard gates
   const defer251 = typeof death251DigExposureDecision === 'function' ? death251DigExposureDecision({ ...s, neutralFactor: neutral.factor }, h) : { watchPenalty: 0, barrierBonus: 0, digInBonus: 0, fleeBonus: 0, reason: '' } // DEATH251 accumulated exposed deferral prices watch
   const dark253 = typeof death253DarkStationaryDecision === 'function' ? death253DarkStationaryDecision({ ...s, taskName: 'approachFight', approachSecs: Math.max(0, h.d - 3) * (h.los === false ? 2.2 : 0.35) + Math.abs(h.dy || 0) * 2, hostileCount: hs.length }, h) : { approachPenalty: 0, fightPenalty: 0, watchPenalty: 0, digInBonus: 0, barrierBonus: 0, fleeBonus: 0, reason: '' } // DEATH253 dark stationary/approach exposure
   const engage253b = (() => { const approachSecs = Math.max(0, h.d - 3) * (h.los === false ? 2.2 : 0.35) + Math.abs(h.dy || 0) * 2; const routeCost = approachSecs * 0.012 * (1 - Math.min(0.4, Math.max(0, s.armor || 0) * 0.08)) * (s.shield ? 0.8 : 1); return { approachSecs: +approachSecs.toFixed(1), routeCost: +routeCost.toFixed(3), carriedValue: +(s.carriedValue || 0), reason: 'DEATH253B engage carry=' + Math.round(s.carriedValue || 0) + ' routeSecs=' + approachSecs.toFixed(1) + ' routeCost=' + routeCost.toFixed(3) } })() // DEATH253B approach seconds are convergence/dusk exposure: #253 dug ~24s up dy+7 while surround 0.08->0.68 and win 0.77->0.63; flat short approach costs ~0
+  const loop261 = typeof death261ClosingLoopDecision === 'function' ? death261ClosingLoopDecision({ ...s, neutralFactor: neutral.factor }, h) : { watchPenalty: 0, fleeBonus: 0, barrierBonus: 0, digInBonus: 0, digInPenalty: 0, commitFlee: false, reason: '' } // DEATH261 closing/defer loop + seal deficit
+  const pillar263 = typeof death263PillarHeightDecision === 'function' ? death263PillarHeightDecision(s, h) : { separationScale: 1, fallPenalty: 0, reason: '' } // DEATH263 pillar height/fall pricing
   const stall1255 = typeof audit1255StallExitDecision === 'function' ? audit1255StallExitDecision({ zeroProgress: s.stallZeroProgress, stallSecs: s.stallSecs, displacement: s.stallDisplacement, hp: s.hp, food: s.food, tod: s.tod ?? h.tod, hostileName: h.name, closingSpeed: h.hostileClosingSpeed ?? h.closingSpeed, stillSecs: h.stillSecs, recentDamageMs: h.recentDamageMs, coverValue: s.coverValue, enclosed: s.enclosed, softDigSecs: s.softDigSecs, scaffold: s.scaffold }) : { exitBonus: 0, relocatePenalty: 0, watchPenalty: 0, commit: false, reason: '' } // AUDIT1255 shared zero-progress evidence
   const utilities = {
     fight: +(fightEU - (h.d > 4 ? approachCost + rangedApproach.cost : rangedApproach.cost * 0.2) - witch244.fightPenalty - dark253.fightPenalty).toFixed(3), // DEATH244 + DEATH253
     approachFight: +(fightEU - approachCost + isolation * 0.35 - rangedApproach.cost - witch244.fightPenalty - dark253.approachPenalty - engage253b.routeCost).toFixed(3), // DEATH244 + DEATH253 + DEATH253B digging toward a mob is convergence exposure
-    watch: +(0.35 - threatEff * 1.5 - closingDec.score * 1.2 + Math.min(0.35, h.d / 40) + obs.stillEvidence * 0.2 - (teleportMob && !s.lowCover ? coverBonus * 0.9 : 0) + (teleportMob && s.lowCover ? 1.2 : 0) - witch244.watchPenalty - gap250.watchPenalty - defer251.watchPenalty - stall1255.watchPenalty - dark253.watchPenalty).toFixed(3), // DEATH129 + DEATH244 + DEATH250 + DEATH251 + AUDIT1255 + DEATH253 watch in a shot-through shelter is exposure watch inside potion envelope is exposure
-    flee: +(threatEff * 2.4 + closingDec.score * 1.0 - 0.35 - (s.nightExposed ? 0.15 : 0) - noProgressCost - escapePenalty - sealVsFlee242.fleePenalty - switch248.fleePenalty - contact249.fleePenalty - (teleportMob ? coverBonus * 0.55 : 0) + witch244.fleeBonus + defer251.fleeBonus + dark253.fleeBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH242 + DEATH244 + DEATH251 + DEATH253 separation breaks the potion envelope
-    pillarOrFlee: +((s.scaffold || 0) >= 3 ? threatEff * 1.7 + coverBonus * 0.75 - 0.35 - noProgressCost + contact249.pillarBonus + stall1255.exitBonus * 0.7 : -9).toFixed(3), // DEATH129 + AUDIT1255 pillar/dig exit gains with stall evidence (scaffold snapshot un-swallowed)
-    barrierFlee: +(threatEff * 2.1 + closingDec.score * 0.7 + (ranged || h.name === 'creeper' ? 0.75 : -0.25) * barrierExposure - 0.3 - noProgressCost - escapePenalty * 0.55 - sealVsFlee242.fleePenalty * 0.55 - switch248.fleePenalty * 0.85  + contact249.barrierBonus + witch244.fleeBonus * 0.85 + gap250.barrierBonus + defer251.barrierBonus + dark253.barrierBonus).toFixed(3), // DEATH144 + DEATH242 + DEATH244 + DEATH253 barrier breaks splash LOS
-    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor - Math.min(1.2, (sealVsFlee242.sealDeficit || 0) * 0.18) * neutral.factor + witch244.digInBonus + switch248.digInBonus + gap250.digInBonus + defer251.digInBonus + stall1255.exitBonus * 0.85 + dark253.digInBonus).toFixed(3), // DEATH129 + DEATH144 + DEATH240 + DEATH242 + DEATH244 + DEATH245 + AUDIT1255 + DEATH253 digIn now includes the priced dig-exit
+    watch: +(0.35 - threatEff * 1.5 - closingDec.score * 1.2 + Math.min(0.35, h.d / 40) + obs.stillEvidence * 0.2 - (teleportMob && !s.lowCover ? coverBonus * 0.9 : 0) + (teleportMob && s.lowCover ? 1.2 : 0) - witch244.watchPenalty - gap250.watchPenalty - defer251.watchPenalty - stall1255.watchPenalty - dark253.watchPenalty - loop261.watchPenalty).toFixed(3), // DEATH129 + DEATH261 + DEATH244 + DEATH250 + DEATH251 + AUDIT1255 + DEATH253 watch in a shot-through shelter is exposure watch inside potion envelope is exposure
+    flee: +(threatEff * 2.4 + closingDec.score * 1.0 - 0.35 - (s.nightExposed ? 0.15 : 0) - noProgressCost - escapePenalty - sealVsFlee242.fleePenalty - switch248.fleePenalty - contact249.fleePenalty - (teleportMob ? coverBonus * 0.55 : 0) + witch244.fleeBonus + defer251.fleeBonus + dark253.fleeBonus + loop261.fleeBonus).toFixed(3), // DEATH129 + DEATH261 + DEATH144 + DEATH242 + DEATH244 + DEATH251 + DEATH253 separation breaks the potion envelope
+    pillarOrFlee: +((s.scaffold || 0) >= 3 ? (threatEff * 1.7 + coverBonus * 0.75 + contact249.pillarBonus + stall1255.exitBonus * 0.7) * pillar263.separationScale - 0.35 - noProgressCost - pillar263.fallPenalty : -9).toFixed(3), // DEATH129 + AUDIT1255 + DEATH263 separation decays with height already bought, planned fall priced vs hp
+    barrierFlee: +(threatEff * 2.1 + closingDec.score * 0.7 + (ranged || h.name === 'creeper' ? 0.75 : -0.25) * barrierExposure - 0.3 - noProgressCost - escapePenalty * 0.55 - sealVsFlee242.fleePenalty * 0.55 - switch248.fleePenalty * 0.85  + contact249.barrierBonus + witch244.fleeBonus * 0.85 + gap250.barrierBonus + defer251.barrierBonus + dark253.barrierBonus + loop261.barrierBonus).toFixed(3), // DEATH144 + DEATH261 + DEATH242 + DEATH244 + DEATH253 barrier breaks splash LOS
+    digIn: +(threatEff * 1.9 + closingDec.score * 0.5 + (s.nightExposed ? 0.95 * Math.min(1, threatEff * 2 + 0.15) : -0.2) - Math.max(0, 8 - h.d) * 0.08 - noProgressCost + coverBonus + noSprint * 0.3 * neutral.factor - sealExposure.cost * neutral.factor + sealVsFlee242.digInBonus * neutral.factor - Math.min(1.2, (sealVsFlee242.sealDeficit || 0) * 0.18) * neutral.factor + witch244.digInBonus + switch248.digInBonus + gap250.digInBonus + defer251.digInBonus + stall1255.exitBonus * 0.85 + dark253.digInBonus + loop261.digInBonus - loop261.digInPenalty).toFixed(3), // DEATH129 + DEATH261 + DEATH144 + DEATH240 + DEATH242 + DEATH244 + DEATH245 + AUDIT1255 + DEATH253 digIn now includes the priced dig-exit
     fleeEat: +(threatEff * 1.8 + closingDec.score * 0.6 + ((s.cooked || 0) > 0 ? Math.max(0, 12 - (s.hp ?? 20)) * 0.16 + 0.35 : -1.1) - escapePenalty - sealVsFlee242.fleePenalty - switch248.fleePenalty).toFixed(3) // DEATH144 + DEATH242 fleeEat hp desire only counts with food to eat
   }
   if (h.d <= 4) utilities.approachFight = -99 // already in reach: fight is the same act without approach cost (mechanism)
   const action = Object.entries(utilities).sort((a, b) => b[1] - a[1])[0][0]
-  return { action, target: h.name, sealExposure, sealVsFlee242, witch244, switch248, contact249, gap250, defer251, stall1255, dark253, engage253b, neutralEvidence: neutral.neutralEvidence, neutralFactor: neutral.factor, winChance: wc.chance, surround, threat, obs, closing: closingDec, threatEff: +threatEff.toFixed(3), rangedApproach, utilities, expectedHpLoss: +expectedHpLoss.toFixed(1), record: action === 'fight' || action === 'approachFight', reason: 'expected utility argmax ' + JSON.stringify(utilities) + ' threat=' + threat.score + ' win=' + wc.chance + ' (kill ' + wc.ttk + 's/survival ' + wc.ttd + 's) surround=' + surround.score + ' DEATH133 closingScore=' + closingDec.score + ' eta=' + closingDec.eta + ' ' + rangedApproach.reason + ' ' + (sealVsFlee242.reason || '') + ' ' + (witch244.reason || '') + ' ' + (switch248.reason || '') + ' ' + (contact249.reason || '') + ' ' + (gap250.reason || '') + ' ' + (defer251.reason || '') + ' ' + (stall1255.reason || '') + ' ' + (dark253.reason || '') + ' ' + engage253b.reason }
+  return { action, target: h.name, pillar263, loop261, sealExposure, sealVsFlee242, witch244, switch248, contact249, gap250, defer251, stall1255, dark253, engage253b, neutralEvidence: neutral.neutralEvidence, neutralFactor: neutral.factor, winChance: wc.chance, surround, threat, obs, closing: closingDec, threatEff: +threatEff.toFixed(3), rangedApproach, utilities, expectedHpLoss: +expectedHpLoss.toFixed(1), record: action === 'fight' || action === 'approachFight', reason: 'expected utility argmax ' + JSON.stringify(utilities) + ' threat=' + threat.score + ' win=' + wc.chance + ' (kill ' + wc.ttk + 's/survival ' + wc.ttd + 's) surround=' + surround.score + ' DEATH133 closingScore=' + closingDec.score + ' eta=' + closingDec.eta + ' ' + rangedApproach.reason + ' ' + (sealVsFlee242.reason || '') + ' ' + (witch244.reason || '') + ' ' + (switch248.reason || '') + ' ' + (contact249.reason || '') + ' ' + (gap250.reason || '') + ' ' + (defer251.reason || '') + ' ' + (stall1255.reason || '') + ' ' + (dark253.reason || '') + ' ' + engage253b.reason + ' ' + (loop261.reason || '') + ' ' + (pillar263.reason || '') }
 }
 function hostilesWithin (r = 16) {
   return Object.values(bot.entities)
@@ -17782,6 +18261,7 @@ function combatSnapshot () {
     nightTier: typeof nightCapability === 'function' ? nightCapability().tier : 0, carriedValue: (() => { try { return deathCost().score || 0 } catch { return 0 } })(), // DEATH253B carried death-drop value prices engaging ...(() => { try { const r = nightRisk(); return { spawnableHere: r.spawnableHere, localDark: r.localDark, internalLight: r.internalLight, secondsToSpawn: r.secondsToSpawn } } catch { return {} } })(), // DEATH253 darkness facts
     waterRisk: (() => { try { const p = bot.entity.position.floored(); let wet = 0; let cells = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (const dy of [-1, 0]) { const b = bot.blockAt(p.offset(dx, dy, dz)); if (!b) continue; cells++; if (WATER_BLOCKS.includes(b.name)) wet++ } return cells ? +(wet / cells).toFixed(3) : 0 } catch { return 0 } })(), // DEATH238 shore/water terrain around the body prices approach/retreat speed
     groundName: (() => { try { return bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name || '' } catch { return '' } })(), openCells: (() => { try { const _pp245 = bot.entity.position.floored(); let _o245 = 0; for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) for (let dy = 0; dy < 2; dy++) if (bot.blockAt(_pp245.offset(dx, dy, dz))?.boundingBox !== 'block') _o245++; if (bot.blockAt(_pp245.offset(0, 2, 0))?.boundingBox !== 'block') _o245++; return _o245 } catch { return null } })(), hasPickaxe: inv().some(i => i.name.endsWith('_pickaxe')), sealBlocks: (() => { try { return scaffoldCount() } catch { return 0 } })(), // DEATH242 seal feasibility facts
+    adjacentDrop: (() => { try { const _p263 = bot.entity.position.floored(); let _drop263 = 0; for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) { let _g263 = null; for (let gy = _p263.y - 1; gy > _p263.y - 25; gy--) { const _b263 = bot.blockAt(_p263.offset(dx, gy - _p263.y, dz)); if (_b263 && _b263.boundingBox === 'block') { _g263 = gy; break } if (_b263 && (_b263.name === 'water')) { _g263 = _p263.y - 1; break } } _drop263 = Math.max(_drop263, _g263 == null ? 24 : _p263.y - (_g263 + 1)) } return _drop263 } catch { return 0 } })(), // DEATH263 drop below neighbouring columns prices pillar height/fall
     enclosed: (() => { try { return isEnclosedNow() } catch { return false } })(), coverValue: (() => { try { return shelterCoverValueNow() } catch { return 0 } })(), shelterGapAttempts: (globalThis.__shelterGap && Date.now() - globalThis.__shelterGap.at < 180000) ? globalThis.__shelterGap.attempts : 0, shelterGapDefer: (globalThis.__shelterGap && Date.now() - globalThis.__shelterGap.at < 180000) ? globalThis.__shelterGap.defers : 0, exposedDeferSecs: (() => { try { return exposedDefer251Now().secs || 0 } catch { return 0 } })(), exposedDeferCount: (() => { try { return globalThis.__exposedDefer251?.count || 0 } catch { return 0 } })(), scaffold: (() => { try { return scaffoldCount() } catch { return 0 } })(), lowCover: (() => { try { const _p = bot.entity.position.floored(); return bot.blockAt(_p.offset(0, 2, 0))?.boundingBox === 'block' } catch { return false } })(), tod: bot.time ? bot.time.timeOfDay : null, stallZeroProgress: stall1255Now().zeroProgress, stallSecs: stall1255Now().stallSecs, stallDisplacement: stall1255Now().displacement, softDigSecs: stall1255SoftDigSecsNow(), // AUDIT1655 + DEATH129 + AUDIT1255
     hostiles: hostilesWithin(24).map(h => { let los = true; try { los = bot.canSeeEntity(h.e) } catch {}; const closingSpeed = typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(h.e) : 0; return { name: h.name, d: h.d, dy: h.e.position.y - bot.entity.position.y, dx: h.e.position.x - bot.entity.position.x, dz: h.e.position.z - bot.entity.position.z, los, closingSpeed: +closingSpeed.toFixed(2), hostileClosingSpeed: +closingSpeed.toFixed(2), /* AUDIT1955 displacement closing, last raw-velocity caller removed */ stillSecs: +hostileStillSecsNow(h.e).toFixed(1), approachMemory: +(typeof hostileApproachMemoryNow === 'function' ? hostileApproachMemoryNow(h.e) : 0).toFixed(3), gazeAlignment: gazeAlignmentNow(h.e), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null, tod: bot.time ? bot.time.timeOfDay : null } }), fleeNoProgress: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? globalThis.__fleeNoProgress.count : 0, fleeEvidenceHpLoss: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? (globalThis.__fleeNoProgress.hpLoss || 0) : 0, fleeSepGain: (globalThis.__fleeNoProgress && Date.now() - globalThis.__fleeNoProgress.at < 180000) ? (globalThis.__fleeNoProgress.sepGain || 0) : 0, food: bot.food // DEATH248 realized flee evidence // batch3 threat facts + AUDIT1725 observation info
   }
@@ -17806,6 +18286,8 @@ async function placeBarrierToward (h) {
 async function pillarEscape (h) {
   // 殭屍類墊高3格脫離近戰;蜘蛛會爬牆不用,骷髏會射不用
   if (countAny(['dirt', 'cobblestone', 'cobbled_deepslate', ...PLANKS, ...LOGS, 'stone', 'andesite', 'diorite', 'granite']) < 3) return false // audit2125
+  const _p263 = death263PillarHeightDecision(combatSnapshot(), { name: h.name, dy: h.position ? h.position.y - bot.entity.position.y : 0 }) // DEATH263 executor re-prices height before rising again
+  if (_p263.fallPenalty > 1.2 && _p263.separationScale < 0.35) { log('[combat survival] DEATH263 pillar priced out, already high with lethal planned fall', _p263.reason, posStr()); return false }
   const y0 = bot.entity.position.y
   log('[combat survival] padding up to escape', h.name, posStr())
   await pillarUp(3)
@@ -18092,7 +18574,7 @@ async function fleeOrFight () {
     // keeps returning false so field work is not held hostage.
     const _h0 = snap.hostiles[0] || {}
     const _wc = watchClosingDecision({ name: h.name, dist: d, closingSpeed: _h0.closingSpeed, stillSecs: _h0.stillSecs, los: _h0.los, dy: _h0.dy, armor: snap.armor, shield: snap.shield, weapon: /_(sword|axe)$/.test(snap.weaponName || ''), hp: bot.health, food: bot.food, enclosed: snap.enclosed, cooldownSecs: (Date.now() - (globalThis.__watchMoveAwayAt || 0)) / 1000, neutralFactor: h.name === 'enderman' && typeof endermanNeutralDecision === 'function' ? endermanNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, closingSpeed: _h0.closingSpeed, approachMemory: _h0.approachMemory, recentDamageMs: _h0.recentDamageMs, gazeAlignment: _h0.gazeAlignment }).factor : h.name === 'spider' && typeof spiderNeutralDecision === 'function' ? spiderNeutralDecision({ hostileDist: d, stillSecs: _h0.stillSecs, hostileClosingSpeed: _h0.hostileClosingSpeed ?? _h0.closingSpeed, recentDamageMs: _h0.recentDamageMs, tod: _h0.tod }).factor : 1 }) // AUDIT0055B
-    if (!_wc.act) { const _stallW = stall1255DecisionNow(); if (_stallW.commit) { log('[combat survival] AUDIT1255 watch would policy-defer in a stalled pocket;', _stallW.reason, 'digging out instead', posStr()); if (await stallDigExitNow(_stallW)) return true } return false }
+    if (!_wc.act && dec.loop261 && dec.loop261.commitFlee) { log('[combat survival] DEATH261_CLOSING_LOOP_SEAL_DEFICIT_V1 watch would policy-defer beside a closing hostile with no seal stock;', dec.loop261.reason, 'kiting instead hp=', bot.health.toFixed(1), 'food=', bot.food, posStr()) } else if (!_wc.act) { const _stallW = stall1255DecisionNow(); if (_stallW.commit) { log('[combat survival] AUDIT1255 watch would policy-defer in a stalled pocket;', _stallW.reason, 'digging out instead', posStr()); if (await stallDigExitNow(_stallW)) return true } return false }
     log('[combat survival] DEATH133 watch closing score', _wc.score, 'eta', _wc.eta, 'closing', _wc.closing, h.name, 'distance', d.toFixed(1), 'kiting instead of watch no-action', posStr())
     globalThis.__watchMoveAwayAt = Date.now(); const _p = bot.entity.position
     // DEATH132_SHORE_FLEE_V1: watch kite direction prices shoreline and
@@ -18121,7 +18603,8 @@ async function fleeOrFight () {
     log('[combat survival] COMBAT_DAMAGE_REFLEX_V1 watch goto made no progress, falling through to sprint flee instead of instant failure') }
   if (h.name === 'enderman' && (dec.neutralEvidence || 0) > 0.65 && Date.now() - (globalThis.__lastDamageAt || 0) >= 6000) { log('[combat survival] AUDIT1955 long-observed neutral enderman at', d.toFixed(1), 'blocks evidence=', dec.neutralEvidence, 'watch information, field work resumes instead of dig-in loop hp=', bot.health.toFixed(1), 'food=', bot.food); return false } // AUDIT1955 fleeEat utility is hp/food desire, not provocation; converting it to DEATH129 dig-in sealed the bot beside a neutral mob all morning
   if (h.name === 'spider' && (dec.neutralEvidence || 0) > 0.65 && Date.now() - (globalThis.__lastDamageAt || 0) >= 6000) { log('[combat survival] AUDIT0055B_DAY_SPIDER_NEUTRAL_V1 long-observed daylight spider at', d.toFixed(1), 'blocks evidence=', dec.neutralEvidence, 'watch information, field work resumes hp=', bot.health.toFixed(1), 'food=', bot.food); return false }
-  if (h.name === 'enderman' && !['fight', 'approachFight', 'watch'].includes(dec.action) && !(['flee', 'barrierFlee'].includes(dec.action) && (dec.sealExposure?.cost || 0) > 0.5)) { // DEATH129: seal under 2-high cover / dig+cap before any sprint; teleport negates sprint separation // DEATH240: when contact seal exposure already priced movement above sealing in the argmax, forcing cover-first stands still placing blocks under fresh hits; fall through to the flee loop, which re-seals after moving
+  if (h.name === 'enderman' && dec.loop261 && dec.loop261.commitFlee) log('[combat survival] DEATH261_CLOSING_LOOP_SEAL_DEFICIT_V1 skipping cover-first digIn with no seal stock;', dec.loop261.reason, 'flee route owns the body hp=', bot.health.toFixed(1), 'food=', bot.food, posStr()) // DEATH261
+  if (h.name === 'enderman' && !(dec.loop261 && dec.loop261.commitFlee) && !['fight', 'approachFight', 'watch'].includes(dec.action) && !(['flee', 'barrierFlee'].includes(dec.action) && (dec.sealExposure?.cost || 0) > 0.5)) { // DEATH129: seal under 2-high cover / dig+cap before any sprint; teleport negates sprint separation // DEATH240: when contact seal exposure already priced movement above sealing in the argmax, forcing cover-first stands still placing blocks under fresh hits; fall through to the flee loop, which re-seals after moving
     log('[combat survival] DEATH129 enderman teleport cover first, decision', dec.action, 'distance', d.toFixed(1), 'scaffold', snap.scaffold, 'lowCover', snap.lowCover, posStr())
     if (snap.lowCover && await sealShelter()) return true
     if (await digInNow('DEATH129 enderman: 2-block-high cover excludes teleporting 2.9-tall mob')) { await eatIfNeeded(); return true }
@@ -18253,7 +18736,9 @@ async function fleeOrFight () {
   if (_route.score < 2.2 && _surroundNow.score > 0.8) {
     if (!['skeleton','stray','pillager','drowned','spider','cave_spider','creeper'].includes(h.name) && await pillarEscape(h)) return true // COVER_FIRST_V1:pillaring does not stop tridents
     await placeBarrierToward(h)
-    if (await digInNow('escape route poor and surrounded, sealing cave, not entering dead end')) return true
+    if (!(dec.loop261 && dec.loop261.commitFlee) && await digInNow('escape route poor and surrounded, sealing cave, not entering dead end')) return true // DEATH261 no-seal-stock closing loop does not re-enter digIn
+    const _hold263 = death263LethalRouteHoldDecision({ fallPenalty: _route.fallPenalty, routeScore: _route.score, hp: bot.health, hostileDist: h && h.position ? bot.entity.position.distanceTo(h.position) : 999, closingSpeed: typeof hostileClosingSpeedNow === 'function' && h ? hostileClosingSpeedNow(h) : 0 }) // DEATH263 best route is a priced lethal fall; staying/barrier beats walking it
+    if (_hold263.hold) { log('[escape route] DEATH263 lethal fall route held, barrier/wait instead of walking it', _hold263.reason, posStr()); await placeBarrierToward(h); if (await digInNow('DEATH263 lethal fall route, seal in place instead of falling')) return true; await sleep(2500); return true }
     log('[escape route] Pillar/seal failed, still leave via best route')
   }
   let _contactPillar = false; let _contactDigIn = false; const _fleeHp0 = bot.health; const _fleeT0 = Date.now(); const _fleeStartDist = h && h.position ? bot.entity.position.distanceTo(h.position) : null // DEATH123_CONTACT_FLEE_V1 + DEATH218_222 separation baseline
@@ -19073,8 +19558,54 @@ function shelterExitDecision (i = {}) {
   // still exits; open-air starvation (AUDIT0455, not enclosed) untouched.
   const nightExitExposure = i.enclosed && i.nightSpawn ? lethality * 0.35 : 0
   const _exp237 = death237RangedExposureDecision({ hostileName: i.hostileName, hostileDist: dist, los: i.los, enclosed: i.enclosed, coverValue: i.coverValue, stillSecs: i.stillSecs, hostileClosingSpeed: i.closingSpeed, recentDamageMs: i.recentDamageMs, hp, food: i.food, armor: i.armor, shield: i.shield, carriedFood: i.carriedFood, prospectiveExit: !!i.enclosed, waterRisk: i.waterRisk }) // DEATH237 exit opens the firing line sealed observation never tested
-  const _residual252 = (i.taskName || i.exposureSecs != null) && typeof death252DawnResidualDecision === 'function' ? death252DawnResidualDecision({ ...i, prospectiveExit: true }) : { riskAdd: 0, benefitScale: 1, reason: '' } // DEATH252 dawn residual x task exposure; legacy callers without task/exposure facts keep prior pricing
-  const risk = lethality * proximity * (i.enclosed ? 1 : 0.85) * (1 + 0.25 * Math.max(0, (i.hostileCount || 1) - 1)) * obs.exposure * neutralFactor + nightExitExposure + _exp237.risk * 0.18 + _residual252.riskAdd // AUDIT1755 neutral evidence scales attacker risk, night-spawn exposure unchanged; DEATH252
+  // AUDIT1355_NO_HIT_RESIDUAL_DECAY_V1 (2026-12-26 13:55 Taipei):
+  // hp6.5/food0, skeleton stationary at 10.4-10.5 (inside the ~16
+  // bow envelope, mechanism rangeTable) closing 0.0, no fresh
+  // damage, zero displacement across two dawns; low-hp field defer
+  // looped 74x at risk ~0.45 > benefit (collectFood 0.35 decaying,
+  // others 0.12-0.28) and the whole daylight burned with zero food
+  // income. AUDIT1955 fixed the beyond-range case; inside range
+  // effDist=0 so separation credit came only from dy, hold/open-idle
+  // benefit saturated, and risk had a floor (stillFactor >=0.35,
+  // constant DEATH252 residual) that no amount of no-hit observation
+  // could decay. No-hit evidence is therefore priced directly:
+  // observation duration (still/hold/sealed/stall, capped by time
+  // since last landed damage) x doubtful-line geometry (no LOS,
+  // vertical separation, enclosed) x daylight x calm x no fresh
+  // damage decays the ranged risk and the residual, and the
+  // starvation/daylight waiting cost grows into the benefit.
+  // Closing, fresh damage, night-spawn darkness, and open flat LOS
+  // geometry collapse every term back to hold. Continuous only.
+  const _holdSecs1355 = Math.max(Math.max(0, i.sealedSecs || 0), Math.max(0, i.holdSecs || 0), (i.zeroProgress || 0) > 0 ? Math.max(0, i.stallSecs || 0) : 0)
+  const _geom1355 = Math.max(i.los === false ? 0.85 : 0, 1 - Math.exp(-Math.abs(i.hostileDy || 0) / 4), i.enclosed ? 0.8 : 0)
+  // AUDIT1655_NOHIT_GEOM_INHERIT_V1 (2026-12-26 16:55 Taipei): hp3.5/food0
+  // open daylight, skeleton 14.3 below the cliff (dy~-11) closing 0, risk
+  // 0.427 vs benefit 0.423 nearly crossed, then DEATH260 pack pricing
+  // rotated to a second skeleton (20.6, observation 39s) and the no-hit
+  // evidence reset to 39s although the bot itself had stood exposed at
+  // this spot for 4+ minutes with no landed hit from anyone. Exposure
+  // without damage is evidence about this position's geometry, scaled
+  // by how doubtful the new hostile's firing line is (_geom1355): a
+  // below-cliff/no-LOS line inherits it, a flat-LOS line (geom~0)
+  // inherits nothing, and closing/fresh damage still collapse it via
+  // calm/fresh below. Continuous only.
+  const _stillEff1655 = Math.max(i.stillSecs || 0, _holdSecs1355 * _geom1355)
+  const _noHit1355 = Math.min(_holdSecs1355, _stillEff1655 > 0 ? _stillEff1655 : _holdSecs1355, i.recentDamageMs == null ? Infinity : Math.max(0, i.recentDamageMs) / 1000) // evidence is time actually spent waiting beside it with no landed hit; entity stillness alone (bot elsewhere, fresh seal) earns nothing; AUDIT1655 geometry-scaled position exposure
+  const _tod1355 = i.tod == null ? null : ((i.tod % 24000) + 24000) % 24000
+  const _day1355 = i.nightSpawn ? 0.05
+    : i.secondsToSpawn != null ? Math.max(0, Math.min(1, i.secondsToSpawn / 300))
+    : _tod1355 == null ? 1
+    : _tod1355 <= 11500 ? 1
+    : _tod1355 < 14000 ? 1 - 0.85 * (_tod1355 - 11500) / 2500
+    : _tod1355 >= 22000 ? 0.15 + 0.45 * (_tod1355 - 22000) / 2000
+    : 0.15 // mechanism: surface hostile spawn window ~tod13188-22812 (clear)
+  const _calm1355 = 1 / (1 + Math.exp(((i.closingSpeed || 0) - 0.5) / 0.4))
+  const _fresh1355 = i.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, i.recentDamageMs) / 8000)
+  const _noHitEvidence1355 = (1 - Math.exp(-_noHit1355 / 240)) * _geom1355 * _day1355 * _calm1355 * (1 - _fresh1355)
+  const _residual252 = (i.taskName || i.exposureSecs != null) && typeof death252DawnResidualDecision === 'function' ? death252DawnResidualDecision({ ...i, prospectiveExit: true, noHitSecs: _noHit1355, noHitGeom: _geom1355, noHitDaylight: _day1355 }) : { riskAdd: 0, benefitScale: 1, reason: '' } // DEATH252 dawn residual x task exposure; AUDIT1355 no-hit evidence decays it; legacy callers without task/exposure facts keep prior pricing
+  const _riskRaw1355 = lethality * proximity * (i.enclosed ? 1 : 0.85) * (1 + 0.25 * Math.max(0, (i.hostileCount || 1) - 1)) * obs.exposure * neutralFactor + nightExitExposure + _exp237.risk * 0.18 + _residual252.riskAdd // AUDIT1755 neutral evidence scales attacker risk, night-spawn exposure unchanged; DEATH252
+  const _riskFactor1355 = weaponRange > 0 ? 1 - 0.85 * _noHitEvidence1355 : 1 // AUDIT1355 only a ranged firing line is disproven by no landed hits; contact/blast risk is not
+  const risk = (_riskRaw1355 - _residual252.riskAdd) * _riskFactor1355 + _residual252.riskAdd // residual already decayed inside DEATH252, do not double-decay it
   // AUDIT0455_STARVATION_HOLD_COST_V1 (2026-12-17 audit-0455): hp7/food0/
   // cooked0 in the open, skeleton 21.1 blocks (beyond arrow range) priced
   // risk 0.122 > benefit 0.113, so collectFood AND chestStore (the food
@@ -19139,15 +19670,26 @@ function shelterExitDecision (i = {}) {
   // (no floor), night-spawn darkness keeps holding cheap, and carried
   // food that can restore regen zeroes the cost via _regenShortfall.
   // Continuous information only, no strategy threshold.
-  const _holdSecs1955 = Math.max(_sealedSecs, Math.max(0, i.holdSecs || 0), (i.zeroProgress || 0) > 0 ? Math.max(0, i.stallSecs || 0) : 0)
-  const _tod1955 = i.tod == null ? null : ((i.tod % 24000) + 24000) % 24000
-  const _daylightFactor = i.nightSpawn ? 0.05
-    : i.secondsToSpawn != null ? Math.max(0, Math.min(1, i.secondsToSpawn / 300))
-    : _tod1955 == null ? 1
-    : _tod1955 <= 11500 ? 1
-    : _tod1955 < 14000 ? 1 - 0.85 * (_tod1955 - 11500) / 2500
-    : _tod1955 >= 22000 ? 0.15 + 0.45 * (_tod1955 - 22000) / 2000
-    : 0.15 // mechanism: surface hostile spawn window ~tod13188-22812 (clear); daylight opportunity decays into it
+  const _holdSecs1955 = _holdSecs1355 // AUDIT1355 same hold duration feeds no-hit evidence and hold cost, one definition
+  // AUDIT1655_DUSK_HOLD_COST_V1 (2026-12-26 16:55 Taipei): the hold
+  // opportunity cost reused the no-hit evidence daylight factor
+  // (secondsToSpawn/300), so as dusk approached the priced cost of
+  // burning the remaining daylight decayed toward zero exactly when
+  // that daylight became scarcest -- benefit collapsed 0.42 -> 0.17
+  // between secondsToSpawn 318 and 100 at tod<11500, locking the
+  // hp3.5/food0 open hold until night shelter with zero food income.
+  // Evidence quality and opportunity cost are different quantities:
+  // evidence keeps _day1355 (a dusk no-hit observation proves less),
+  // while hold cost stays priced through the usable day and only
+  // collapses in actual spawn darkness (nightSpawn / spawn window),
+  // where holding sealed is genuinely cheap. Continuous only.
+  const _holdDaylight1655 = i.nightSpawn ? 0.05
+    : _tod1355 == null ? _day1355
+    : _tod1355 <= 11500 ? 1
+    : _tod1355 < 14000 ? 1 - 0.85 * (_tod1355 - 11500) / 2500
+    : _tod1355 >= 22000 ? 0.15 + 0.45 * (_tod1355 - 22000) / 2000
+    : 0.15 // mechanism: surface hostile spawn window ~tod13188-22812 (clear)
+  const _daylightFactor = _holdDaylight1655 // AUDIT1655 hold opportunity cost, not evidence quality
   const _damageFresh1855 = i.recentDamageMs == null ? 0 : Math.exp(-Math.max(0, i.recentDamageMs) / 8000)
   const _calm1855 = 1 / (1 + Math.exp(((i.closingSpeed || 0) - 0.5) / 0.4))
   // A long hold with no fresh damage is itself no-harm evidence (the
@@ -19167,9 +19709,35 @@ function shelterExitDecision (i = {}) {
   // scaling hold cost by task food value left chestStore/getWoolBed/
   // organizeInventory/placeTorch deferring forever). Forage benefit
   // keeps its task-value scaling; hold cost keeps a high floor.
-  const benefit = forageBenefit * _residual252.benefitScale + holdCost * Math.max(_residual252.benefitScale, 0.65) + _stall1255.fieldBenefitAdd // DEATH252 + AUDIT1255 + AUDIT1955
+  // AUDIT0825_OPEN_IDLE_HOLD_COST_V1 (2026-12-26 08:25 Taipei): dawn
+  // exit hp15/food9, no tools/food/armor, creeper stationary 12 blocks
+  // closing 0 in open daylight: gatherWood low-hp-deferred every 30s
+  // for the whole morning (risk 0.377->0.197 vs benefit 0.089->0.118,
+  // flee watch no-action, zero displacement), then fell in water and
+  // food 13->7 with zero wood/food income. AUDIT1955 hold cost is
+  // suppressed by regenShortfall/hp-deficit factors tuned for enclosed
+  // or starving holds, but an open-field hold buys no cover at any hp:
+  // standing exposed beside the hostile is the exposure itself, and
+  // daylight is the only income window. Price that idle exposure
+  // continuously: it grows with zero-displacement hold duration and
+  // stationary/no-harm evidence, separation beyond weapon range,
+  // daylight, satiety deficit and regen shortfall (carried food that
+  // can restore regen, a fed bot, night, fresh damage, or a closing
+  // hostile collapse it back to hold). Replay exits gatherWood after
+  // ~4 minutes of proven-stationary open idle, not instantly.
+  const _openIdle0825 = i.enclosed ? 0 : 1.2 * (1 - Math.exp(-_holdSecs1955 / 180)) * _stationary1855 * _calm1855 * (1 - Math.exp(-_sepDist1955 / 4)) * _daylightFactor * (0.4 + 0.6 * _satietyDeficit) * _regenShortfall
+  // AUDIT1355: waiting itself is priced -- starvation hold cost
+  // (food0 cannot regen, mechanism hunger>=18) and daylight
+  // opportunity loss grow with zero-progress hold duration and the
+  // no-hit evidence that waiting buys nothing, scaled by how much
+  // food value the released task carries. Night, fresh damage,
+  // closing, carried food that restores regen, and open flat LOS
+  // geometry collapse it; it never prices rushing a firing line
+  // that is actually landing hits.
+  const _waitCost1355 = 0.55 * (1 - Math.exp(-_holdSecs1355 / 300)) * _regenShortfall * _noHitEvidence1355 * (0.35 + 0.65 * Math.max(0, Math.min(1, _residual252.taskFoodValue ?? 0.15)))
+  const benefit = forageBenefit * _residual252.benefitScale + (holdCost + _openIdle0825) * Math.max(_residual252.benefitScale, 0.65) + _stall1255.fieldBenefitAdd + _waitCost1355 // DEATH252 + AUDIT1255 + AUDIT1955 + AUDIT0825 + AUDIT1355
   const _risk1255 = risk * _stall1255.riskFactor // AUDIT1255 stationary no-damage evidence discounts the priced exit risk continuously
-  return { action: _risk1255 > benefit ? 'hold' : 'exit', risk: +_risk1255.toFixed(3), benefit: +benefit.toFixed(3), stall1255: _stall1255, holdCost: +holdCost.toFixed(3), sealedSecs: Math.round(_sealedSecs), holdSecs: Math.round(_holdSecs1955), sepDist: +_sepDist1955.toFixed(2), regenShortfall: +_regenShortfall.toFixed(3), hitsToDie, contactSeconds: +contactSeconds.toFixed(1), dmgPerHit: +dmgPerHit.toFixed(2), obs, neutralFactor, rangedExposure: _exp237, residual252: _residual252 }
+  return { action: _risk1255 > benefit ? 'hold' : 'exit', risk: +_risk1255.toFixed(3), benefit: +benefit.toFixed(3), stall1255: _stall1255, holdCost: +holdCost.toFixed(3), openIdleCost: +_openIdle0825.toFixed(3), waitCost1355: +_waitCost1355.toFixed(3), holdDaylight1655: +_holdDaylight1655.toFixed(3), noHitSecs: Math.round(_noHit1355), noHitEvidence: +_noHitEvidence1355.toFixed(3), riskFactor1355: +_riskFactor1355.toFixed(3), sealedSecs: Math.round(_sealedSecs), holdSecs: Math.round(_holdSecs1955), sepDist: +_sepDist1955.toFixed(2), regenShortfall: +_regenShortfall.toFixed(3), hitsToDie, contactSeconds: +contactSeconds.toFixed(1), dmgPerHit: +dmgPerHit.toFixed(2), obs, neutralFactor, rangedExposure: _exp237, residual252: _residual252 }
 }
 // DEATH260_PACK_EXIT_PRICING_V1 (death #260, 2026-12-26 02:34 Taipei):
 // hp6.6/food12/no armor/no carried food held sealed cover while the
@@ -19218,12 +19786,22 @@ function shelterExitDecisionNow (taskName, exposureSecs) { // DEATH252 task/expo
   // 0 through the 6-minute replay and hold cost never accumulated.
   let _holdSecs1955 = 0
   try {
-    if (!h || !bot.entity) globalThis.__fieldHold1955 = null
-    else {
+    // AUDIT1355: the anchor used to reset whenever no hostile was in
+    // the snapshot (wandering out of 32 blocks) and on every restart,
+    // so a zero-displacement hold across two dawns kept re-pricing
+    // from ~0 and the hold/no-hit evidence never accumulated. The
+    // anchor now survives hostile absence and restart (memory, same
+    // precedent as sealedHold); only real displacement >4 retires it.
+    if (bot.entity) {
       const _p1955 = bot.entity.position
-      const _fh1955 = globalThis.__fieldHold1955
-      if (!_fh1955 || Math.hypot(_p1955.x - _fh1955.x, _p1955.y - _fh1955.y, _p1955.z - _fh1955.z) > 4) globalThis.__fieldHold1955 = { x: _p1955.x, y: _p1955.y, z: _p1955.z, since: Date.now() }
-      _holdSecs1955 = Math.max(0, (Date.now() - globalThis.__fieldHold1955.since) / 1000)
+      let _fh1955 = globalThis.__fieldHold1955
+      if (!_fh1955 && typeof memory !== 'undefined' && memory.fieldHold1955) _fh1955 = memory.fieldHold1955
+      if (!_fh1955 || Math.hypot(_p1955.x - _fh1955.x, _p1955.y - _fh1955.y, _p1955.z - _fh1955.z) > 4) {
+        _fh1955 = { x: _p1955.x, y: _p1955.y, z: _p1955.z, since: Date.now() }
+        if (typeof memory !== 'undefined') { memory.fieldHold1955 = _fh1955; try { saveMemory() } catch {} }
+      }
+      globalThis.__fieldHold1955 = _fh1955
+      if (h) _holdSecs1955 = Math.max(0, (Date.now() - _fh1955.since) / 1000)
     }
   } catch {}
   let _secsToSpawn1855 = null; try { _secsToSpawn1855 = nightRisk().secondsToSpawn } catch {}
@@ -20851,6 +21429,27 @@ async function fishFood () {
   log('[fishing income]', 'food increment', gained, 'raw fish', count('cod') + count('salmon'))
   return gained > 0
 }
+// AUDIT1355_CLIFF_PREY_FALLBACK_V1 (2026-12-26 13:55 Taipei):
+// collectFood truly ran 4x and failed in 0s each time: every animal
+// was on a cliff above (chicken@y99 d40, sheep@y111 d44, own y81),
+// hunt policy-deferred, forage/seeds found nothing instantly, the
+// relocate/explore fallback was gated hp>=10 (hp was 6.5), and the
+// audit0555 tail cleared __policyCancel so the environment deferral
+// counted as failure and burned circuit 60/180s on the same
+// signature (feasibility 1 -> 0.122, strategy never changed).
+// Fallback is priced, not gated: when prey is environment-
+// unreachable and no source produced, a daylight area switch is
+// attempted whenever the same shelter-exit pricing that deferred
+// field work now releases collectFood (no-hit evidence included);
+// if no path is feasible the session stays a policy deferral
+// (cooling rotation lets other work run and re-prices on change),
+// never a counted failure on an unchanged environment signature.
+function audit1355FoodFallbackDecision (i = {}) { // pure, unit-tested
+  if (!i.huntEnvDefer || i.progress) return { relocate: false, policyDefer: false, reason: 'no-environment-deferral-or-progress' }
+  const daylight = Math.max(0, Math.min(1, (i.secondsToSpawn ?? 0) / 300))
+  const relocate = !!i.outdoor && daylight > 0.5 && i.exitAction === 'exit'
+  return { relocate, policyDefer: true, daylight: +daylight.toFixed(3), reason: relocate ? 'cliff prey unreachable; priced daylight area switch, then hunt/forage again' : 'cliff prey unreachable and no priced fallback path; policy defer, not failure' }
+}
 async function collectFood () { // FOOD_INFO_V1 bounded food session; stock facts + marginal value decide effort, no required count
   { const _h = nearestHostile(16); if (_h) { log('[food core] NO_THRESHOLD hostile info', _h.name, 'Hand to combat reflex to judge'); requestReflex('hostile_near') } }
   if (!await ensureSurfaceAccess('collectFood')) return false // audit1655
@@ -20888,13 +21487,33 @@ async function collectFood () { // FOOD_INFO_V1 bounded food session; stock fact
       if (foodReserve().stock.acquireScore < 3.2) return finish() // FOOD_NIGHT_CALIB_V2
     } }
   // 狩獵最多3隻,每隻驗證進帳;留種畜由 hunt 內建
+  let _huntEnvDefer1355 = false
   for (let i = 0; i < 3 && Date.now() < deadline && outdoorWorkOk() && nightRisk().secondsToSpawn > 60; i++) {
     if (foodReserve().stock.acquireScore < 2.8) break // FOOD_NIGHT_CALIB_V2 marginal value decayed
     sources.push('hunt')
     globalThis.__policyCancel = false
     const ok = await hunt()
-    if (!ok) break
+    if (!ok) { if (globalThis.__huntEnvDefer && Date.now() - globalThis.__huntEnvDefer.at < 10000) _huntEnvDefer1355 = true; break } // AUDIT1355 environment signature, priced below
     if (countAny(RAW_FOOD_ITEMS) >= 4) { sources.push('cook'); await cookFood() }
+  }
+  // AUDIT1355: cliff prey -> priced area switch (forage/seeds/fish
+  // below still run in-session); the hp>=10 relocate gate further
+  // down is for the general no-source case, this path is released
+  // only by the shelter-exit pricing itself.
+  if (_huntEnvDefer1355 && !progress()) {
+    let _exitAction1355 = 'hold'; try { _exitAction1355 = shelterExitDecisionNow('collectFood').action } catch {}
+    const _fb1355 = audit1355FoodFallbackDecision({ huntEnvDefer: true, progress: false, outdoor: outdoorWorkOk(), secondsToSpawn: nightRisk().secondsToSpawn, exitAction: _exitAction1355 })
+    log('[food fallback] AUDIT1355_CLIFF_PREY_FALLBACK_V1', _fb1355.reason, 'exit=', _exitAction1355, 'daylight=', _fb1355.daylight)
+    if (_fb1355.relocate) {
+      sources.push('relocate-cliff-prey')
+      globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {}
+      const _from1355 = bot.entity.position.clone()
+      const _moved1355 = await explore(32, foodPlainsAngle(), 'relocate')
+      if (_moved1355 || bot.entity.position.distanceTo(_from1355) >= 20) {
+        sources.push('hunt-after-cliff-relocate'); globalThis.__policyCancel = false; await hunt()
+        if (!progress()) { sources.push('forage-after-cliff-relocate'); await forageFood() }
+      }
+    }
   }
   if (foodReserve().stock.acquireScore < 3.2) { log('[food core] marginal value low after hunting, switch to bed/base/main line'); return finish() } // FOOD_INFO_V1
   if (foodReserve().stock.acquireScore > 0 && Date.now() < deadline && outdoorWorkOk() && nightRisk().secondsToSpawn > 60) { sources.push('forage'); await forageFood() } // FOOD_INFO_V1
@@ -20946,6 +21565,7 @@ async function collectFood () { // FOOD_INFO_V1 bounded food session; stock fact
   // a policy deferral (pending now waits 30s, AUDIT0825) so fallback
   // tasks can run; only clear when healthy enough that sources were tried.
   if (!progress() && bot.health <= 1.5) { globalThis.__policyCancel = true; log('[food core] AUDIT0825 hp', bot.health.toFixed(1), 'too low to hunt/relocate and no local food income; deferring collectFood, not counted as failure') }
+  else if (!progress() && _huntEnvDefer1355) { globalThis.__policyCancel = true; log('[food core] AUDIT1355_CLIFF_PREY_FALLBACK_V1 prey environment-unreachable and fallback sources produced nothing; policy defer with cooling rotation, not counted as failure, no circuit burn on unchanged signature') }
   else if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 60) globalThis.__policyCancel = false // audit0555:白天無動物/無採集/農場空轉是真無進展,不是黃昏政策;清hunt殘留旗標防pending立即重試3次+快失敗熔斷
   return finish()
 }
@@ -21530,14 +22150,29 @@ async function mainLoop () {
       if (outdoorWorkOk() && bot.health <= 8 && bot.food < 18 && countAny(FOODS) === 0 && !nearestHostile(16)) { // BOLD 低血只找食物10->8
         if (nightTradeoff().choice !== 'continue' && (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180))) { if (isEnclosedNow()) { setGoal('Night low-HP shelter, wait for dawn') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleepUnlessReseal(10000); continue } log('[combat v3] low HP, no food, and dusk, sealing cave for night instead of idling hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[combat v3] sealShelter failed repeatedly', globalThis.__duskSealFails, ' times (no roof reference surface), escalating to shelterForNight to dig in/build shelter instead of staying exposed'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
         log('[combat v3] low HP no food, focus on finding food hp=', bot.health.toFixed(1), 'food=', bot.food)
+        // AUDIT1625: zero-displacement / zero-income hold anchor for
+        // this branch; real displacement (>4, same engineering scale
+        // as the stall/field-hold trackers) retires it and the
+        // collectFood failure streak, food income resets the streak.
+        { const _p1625 = bot.entity.position; const _a1625 = globalThis.__lowHpHold1625; if (!_a1625 || Math.hypot(_p1625.x - _a1625.x, _p1625.y - _a1625.y, _p1625.z - _a1625.z) > 4) globalThis.__lowHpHold1625 = { x: _p1625.x, y: _p1625.y, z: _p1625.z, since: Date.now(), fails: 0 } }
         const bf = countAny(FOODS)
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)
+        if (hunted && globalThis.__lowHpHold1625) globalThis.__lowHpHold1625.fails = 0 // AUDIT1625 income resets failure evidence
         if (!hunted) {
           const _brk = breakerState(); const _bothCooling = (_brk.huntFood?.cooldownUntil || 0) > Date.now() && (_brk.explore?.cooldownUntil || 0) > Date.now()
           // 審計1255:hunt無動物+explore熔斷雙冷卻時舊版只剩productiveWait環顧,無鎬木板1永遠不砍樹做工作台/石鎬;樹在旁先砍樹補鏈
           if (_bothCooling && !has('stone_pickaxe') && !has('iron_pickaxe') && countAny(PLANKS) < 4) { log('[combat v3] hunt/explore both circuit-broken, no pickaxe and short on planks, chop trees to restore crafting-table chain'); await runSkill('gatherWood', () => gatherLogs(4), () => countAny(LOGS) >= 1); await runSkill('craftChain', () => ensureBasics(), () => has('stone_pickaxe') || has('wooden_pickaxe')) }
-          else if (bot.health >= 8 && Date.now() - (globalThis.__lowHpExploreAt || 0) >= 60000) { globalThis.__lowHpExploreAt = Date.now(); await runSkill('explore', () => explore(24, null, 'relocate')); globalThis.__huntNoAnimalUntil = 0 } // EXPLORE_DEPRIORITIZE_V1:低血不探索漂移 // audit0555:低血explore每2-10s無增量重跑52次/28分耗food15->11;節流60s,換區後清hunt冷卻讓下輪真掃動物
-          else { log('[combat v3] low HP, explore throttled, holding position alert while waiting for collectFood cooldown/animal respawns, not wandering and wasting hunger'); await productiveWait(12000, 'Low health waiting for food source') }
+          else { // AUDIT1625_LOW_HP_HOLD_RELOCATE_V1: continuous hold-cost pricing replaces the dead hp>=8 gate (branch entry is hp<=8)
+            const _a1625 = globalThis.__lowHpHold1625 || { since: Date.now(), fails: 0 }; _a1625.fails = (_a1625.fails || 0) + 1; globalThis.__lowHpHold1625 = _a1625
+            const _nr1625 = nightRisk(); const _h1625 = nearestHostile(32)
+            const _dec1625 = audit1625LowHpHoldRelocateDecision({ hp: bot.health, food: bot.food, holdSecs: Math.max(0, (Date.now() - _a1625.since) / 1000), collectFailEvidence: _a1625.fails + ((globalThis.__huntEnvDefer && Date.now() - globalThis.__huntEnvDefer.at < 120000) ? 1 : 0), secondsToSpawn: _nr1625.secondsToSpawn, leadSeconds: _nr1625.leadSeconds, surfaceSpawn: _nr1625.surfaceSpawn, hostileDist: _h1625 ? bot.entity.position.distanceTo(_h1625.position) : 999, closingSpeed: _h1625 && typeof hostileClosingSpeedNow === 'function' ? hostileClosingSpeedNow(_h1625) : 0, recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null })
+            // 60s below is an engineering anti-rerun cooldown only
+            // (audit0555: explore re-ran every 2-10s, 52x/28min,
+            // food15->11), not a strategy gate: the priced decision
+            // above decides relocate vs hold.
+            if (_dec1625.action === 'relocate' && Date.now() - (globalThis.__lowHpExploreAt || 0) >= 60000) { globalThis.__lowHpExploreAt = Date.now(); log('[combat v3] AUDIT1625_LOW_HP_HOLD_RELOCATE_V1 relocate holdCost=', _dec1625.holdCost, 'risk=', _dec1625.risk, 'holdSecs=', Math.round((Date.now() - _a1625.since) / 1000), 'fails=', _a1625.fails, 'slack=', _dec1625.slack, _dec1625.reason); await runSkill('explore', () => explore(24, null, 'relocate')); globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {} }
+            else { log('[combat v3] AUDIT1625_LOW_HP_HOLD_RELOCATE_V1 hold holdCost=', _dec1625.holdCost, 'risk=', _dec1625.risk, 'holdSecs=', Math.round((Date.now() - _a1625.since) / 1000), 'fails=', _a1625.fails, 'slack=', _dec1625.slack, _dec1625.reason); await productiveWait(12000, 'Low health waiting for food source') }
+          }
         }
         await runSurvival('eat', () => eatIfNeeded()) // INTENT_V1/B2
         continue

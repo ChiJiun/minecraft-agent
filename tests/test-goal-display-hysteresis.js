@@ -45,4 +45,12 @@ const hud = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/js/30-hud.j
 const order = ['class="goal-head"', 'class="goal-row goal-stage"', 'class="goal-row goal-current"', 'class="goal-row goal-pending"', 'class="goal-row goal-small goal-step"'].map(x => hud.indexOf(x))
 assert(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), 'goal hierarchy order ' + order)
 assert(!hud.includes("pendingGoal ? 'Pending: ' + pendingGoal"), 'pending must not merge into Step')
+// DANMAKU_ARCH_GOAL_FOOD_V1: starving shelter-wait headline must surface food recovery
+assert(src.includes('DANMAKU_ARCH_GOAL_FOOD_V1'))
+assert.deepStrictEqual(
+  goalDisplayDecision({ currentGoal: 'Night low HP shelter wait for dawn', food: 0, cookedCarried: 0 }),
+  { headline: 'Night low HP shelter wait for dawn · food recovery next (hunger 0, no cooked food)', subGoal: '' })
+assert.strictEqual(goalDisplayDecision({ currentGoal: 'Collect food', food: 0, cookedCarried: 0 }).headline, 'Collect food')
+assert.strictEqual(goalDisplayDecision({ currentGoal: 'Mine stone', food: 0, cookedCarried: 2 }).headline, 'Mine stone')
+assert.strictEqual(goalDisplayDecision({ currentGoal: 'Mine stone', food: 18, cookedCarried: 0 }).headline, 'Mine stone')
 console.log('test-goal-display-hysteresis PASS')
