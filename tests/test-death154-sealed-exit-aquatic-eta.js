@@ -16,7 +16,7 @@ assert.ok(src.includes('sealedExitThreatNow(24, 9)'), 'unstuck/escape scan cover
 assert.ok(src.includes('sealedExitThreatNow(24, 12)'), 'dawn exit scan covers closing ETA')
 assert.ok(!src.includes('sealedExitThreatNow(9, 9)'), 'old 9-block scan gone')
 assert.ok(!src.includes('sealedExitThreatNow(16, 12)'), 'old 16-block dawn scan gone')
-assert.ok(src.includes('sealedExitHoldingList(sealedExitThreatNow(24, 9).holding)'), 'waiting loop releases on holding list (AUDIT0425 filtered list), not fixed distance')
+assert.ok(src.includes('sealedExitHoldingList(sealedExitThreatNow(24, 9).holding') /* DEATH262 adds a hp/armor/shield ctx argument */, 'waiting loop releases on holding list (AUDIT0425 filtered list), not fixed distance')
 assert.ok(src.includes('exitWaterEvidenceNow()'), 'exit water sensed for aquatic pricing')
 const seg = src.slice(src.indexOf('function endermanNeutralDecision'), src.indexOf('function gazeAlignmentNow'))
 const { sealedExitHostileDecision, sealedExitWaitDecision } =

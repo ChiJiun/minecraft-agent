@@ -38,7 +38,7 @@ assert.strictEqual(aggro.interrupt, true, 'aggro own-closing enderman interrupts
 const dmg = nonCombatInterruptDecision({ skill: 'gatherWood', hostileName: 'enderman', hostileDist: 13.9, hostileCount: 4, closingSpeed: 3.5, hostileClosingSpeed: 0.2, recentDamageMs: 1000, hp: 20, canSprint: true, weapon: false, shield: false, enclosed: false, lowCover: false, los: true, stillSecs: 20, gazeAlignment: 0.2 })
 assert.strictEqual(dmg.interrupt, true, 'fresh damage restores interrupt ' + JSON.stringify(dmg))
 // Sealed-exit contact holder
-const hseg = extract('sealedExitHoldingList', '// AUDIT0425_SEALED_EXIT_ALT_DIG_V1')
+const hseg = extract('death262ContactHoldDecision', '// AUDIT0425_SEALED_EXIT_ALT_DIG_V1') // DEATH262 holding list prices LOS contact via death262ContactHoldDecision
 const { sealedExitHoldingList } = new Function(hseg + ';return {sealedExitHoldingList}')()
 assert.strictEqual(sealedExitHoldingList([{ name: 'zombie', d: 1.8, los: false, recentDamageMs: null }]).length, 1, 'wall-separated contact holds')
 assert.strictEqual(sealedExitHoldingList([{ name: 'zombie', d: 1.8, los: true, recentDamageMs: null }]).length, 0, 'LOS contact = breached, not hold')

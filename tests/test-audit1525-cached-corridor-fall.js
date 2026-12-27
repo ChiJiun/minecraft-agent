@@ -11,7 +11,7 @@ const assert = require('assert')
 const _p = require('path')
 const src = fs.readFileSync([process.env.BOT_JS, _p.join(__dirname, '../src/bot/bot.js')].filter(Boolean).find(c => fs.existsSync(c)), 'utf8')
 assert.ok(src.includes('AUDIT1525_CACHED_CORRIDOR_FALL_V1'), 'marker present')
-const gotoCached = src.slice(src.indexOf('async function gotoCachedPlace'), src.indexOf('async function gotoCachedPlace') + 1600)
+const gotoCached = src.slice(src.indexOf('async function gotoCachedPlace'), src.indexOf('\n}\n', src.indexOf('async function gotoCachedPlace'))) // whole function: DEATH265 exposure pricing pushed gotoNear past a fixed 1600-char window
 assert.ok(gotoCached.includes('corridorFallPriceNow(target'), 'corridor priced before travel')
 assert.ok(gotoCached.indexOf("corridorFallPriceNow(target") < gotoCached.indexOf('gotoNear(target'), 'pricing precedes gotoNear')
 assert.ok(gotoCached.includes("recordPlaceMemory('unreachable'"), 'defer rotates cache')

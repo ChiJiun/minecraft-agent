@@ -386,6 +386,9 @@ export class ActionManager {
         // food first, migration). That is neither a success nor a circuit
         // failure: counted as failures, 1229 deferrals opened the breaker.
         const policyDeferred = value?.status === 'policy_deferred';
+        // AUDIT2025: neutral outcomes (policy deferral) are neither success
+        // nor a breaker/audit failure.
+        const neutralOutcome = policyDeferred;
         const success = !policyDeferred && !error && !timedOut && !fnFailed && verifyResult !== false && !entry.token.cancelled;
         const status = timedOut ? 'timeout'
             : entry.token.cancelled ? 'cancelled'
@@ -397,7 +400,7 @@ export class ActionManager {
 
         // Circuit breaker accounting: preemption/cancel are not failures.
         if (success) this.breaker.recordSuccess(entry.strategyKey);
-        else if (!policyDeferred && !entry.token.cancelled && !entry.token.preemptedBy) {
+        else if (!neutralOutcome && !entry.token.cancelled && !entry.token.preemptedBy) {
             const { fails, openUntil } = this.breaker.recordFailure(entry.strategyKey);
             if (openUntil > Date.now()) {
                 this._log(`circuit-open:${entry.strategyKey}`,
@@ -409,7 +412,7 @@ export class ActionManager {
             this.pendingResume.push({ ...this.commitment, interruptedAt: Date.now() });
             this.pendingResume = this.pendingResume.slice(-4);
         } else if (success) this.audit.completed++;
-        else if (!policyDeferred) this.audit.failed++;
+        else if (!neutralOutcome) this.audit.failed++;
         else this.audit.policyDeferred = (this.audit.policyDeferred || 0) + 1;
 
         this._brain({ event: 'action_end', label: actionLabel, status,
