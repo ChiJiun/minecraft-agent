@@ -4,6 +4,7 @@ const mineflayer = require('mineflayer')
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
 const { mineflayer: viewer } = require('prismarine-viewer')
 const Vec3 = require('vec3')
+const _recovery = require('./runtime/recovery-priority') // RECOVERY_PRIORITY_V1 food-first / sealed-escape escalation / respawn recovery pricing
 
 // MINDCRAFT_EMBEDDED_V1: Mindcraft Agent creates the bot; this runtime
 // attaches to the same instance as the survival executor (commands/modes
@@ -2855,7 +2856,10 @@ function strategyDeathDecision (s) {
   // 連續效用:重置收益 vs 覓食機會(food高=吃到東西就能回血,不值得全存賭重置);困住無覓食機會時不扣。
   const benefit = (20 - s.hp) * 0.55 + (20 - s.food) * 0.2
   const forageOpp = s.trapped ? 0 : Math.max(0, s.food - 6) * 0.55 + (s.nearQuickFood ? 3 : 0)
-  const utility = +(benefit - forageOpp).toFixed(2)
+  // RECOVERY_PRIORITY_V1: a reset soon after a respawn lands at the same
+  // respawn point with the same empty kit; its cost decays with life age.
+  const repeatCost = s.lifeMins == null ? 0 : +(6 * Math.exp(-Math.max(0, s.lifeMins) / 30)).toFixed(2)
+  const utility = +(benefit - forageOpp - repeatCost).toFixed(2)
   // WATER_STARVE_RESET_V1: in water with no sprint-swim, store+reset can win
   // even when chest food exists far away (starving flag above would block it).
   const waterReset = s.waterDecision && s.waterDecision.action === 'store_reset'
@@ -3745,11 +3749,22 @@ function planQueue () { // FOOD_CORE_V1 planQueue
     return q.slice(0, 4)
   } catch { return taskQueue }
 }
+// RECOVERY_PRIORITY_V1: live inputs for hungerFoodFirstDecision. The
+// cooldown is set when a food-first search makes no gain, so a place with
+// no food does not block the tool chain forever.
+function hungerFoodFirstNow () {
+  try {
+    return _recovery.hungerFoodFirstDecision({ hp: bot.health, food: bot.food, carryEdible: countAny(FOODS),
+      cooldownActive: Date.now() < (globalThis.__foodFirstRetryAt || 0) })
+  } catch { return { foodFirst: false, reason: 'unavailable' } }
+}
 function refreshQueue (reason) {
   const _prevHead = taskQueue[0] && taskQueue[0].id // GOAL_HYSTERESIS_V2 incumbent next-up
   taskQueue = applyDbDecisionBias(planQueue()) // DB_DECISION_WIRING_V1
   let _starveLock = { locked: false }
-  try { const _r = foodReserve(); _starveLock = starvationQueueLockDecision(taskQueue, { urgency: _r.satietyUrgency, carryCooked: _r.carryCooked, chestCooked: _r.chestCooked }); if (_starveLock.locked) { taskQueue = _starveLock.ordered; if (Date.now() - (globalThis.__starveLockLogAt || 0) > 30000) { globalThis.__starveLockLogAt = Date.now(); log('[starvation queue lock] STARVATION_QUEUE_LOCK_V1 head', taskQueue.map(t => t.id).join('>'), _starveLock.reason) } } } catch {}
+  try { const _r = foodReserve(); _starveLock = starvationQueueLockDecision(taskQueue, { urgency: _r.satietyUrgency, carryCooked: _r.carryCooked, chestCooked: _r.chestCooked })
+    if (!_starveLock.locked) { const _ff = hungerFoodFirstNow(); if (_ff.foodFirst) _starveLock = { ordered: _recovery.foodFirstQueueOrder(taskQueue), locked: true, foodFirst: true, reason: 'RECOVERY_PRIORITY_V1 ' + _ff.reason } } // food first before the tool chain when nothing edible is carried
+    if (_starveLock.locked) { taskQueue = _starveLock.ordered; if (Date.now() - (globalThis.__starveLockLogAt || 0) > 30000) { globalThis.__starveLockLogAt = Date.now(); log('[starvation queue lock] STARVATION_QUEUE_LOCK_V1 head', taskQueue.map(t => t.id).join('>'), _starveLock.reason) } } } catch {}
   if (!_starveLock.locked && !taskCommit && _prevHead) {
     const _cooling = taskQueue.filter(t => { try { return taskCooling(t.id) } catch { return false } }).map(t => t.id)
     const _hold = goalQueueHysteresisDecision(_prevHead, taskQueue, { now: Date.now(), headSince: globalThis.__queueHeadSince || 0, coolingIds: _cooling })
@@ -3759,7 +3774,7 @@ function refreshQueue (reason) {
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
   const pin = taskCommit || duePendingCommit() // RAW_EAT_V1 缺前置待恢復不 pin 進佇列頭
-  if (pin && _starveLock.locked && !['chestStore', 'eat', 'escapeWater', 'fleeOrFight'].includes(pin.id)) { const _lockHead = taskQueue.filter(t => ['escapeWater', 'fleeOrFight', 'chestStore', 'eat'].includes(t.id)); taskQueue = [..._lockHead, { id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id && !_lockHead.includes(t))].slice(0, 4) } // STARVATION_QUEUE_LOCK_V1 pending resume waits until fed
+  if (pin && _starveLock.locked && !['chestStore', 'eat', 'escapeWater', 'fleeOrFight', ...(_starveLock.foodFirst ? _recovery.FOOD_FIRST_KEEP_AHEAD.concat('collectFood') : [])].includes(pin.id)) { const _lockHead = taskQueue.filter(t => ['escapeWater', 'fleeOrFight', 'chestStore', 'eat', ...(_starveLock.foodFirst ? _recovery.FOOD_FIRST_KEEP_AHEAD.concat('collectFood') : [])].includes(t.id)); taskQueue = [..._lockHead, { id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id && !_lockHead.includes(t))].slice(0, 4) } // STARVATION_QUEUE_LOCK_V1 pending resume waits until fed
   else if (pin) { taskQueue = [{ id: pin.id, label: (taskCommit ? 'In progress:' : 'Pending:') + pin.label, tool: [] }, ...taskQueue.filter(t => t.id !== pin.id)].slice(0, 4) }
   const preview = taskQueue.map(t => t.label).join(' → ')
   if (preview && preview !== queuePreview) {
@@ -16002,8 +16017,9 @@ function respawnRetrieveDecision (s = {}) {
     const speed = (s.night ? 70 : 120) * (s.deathInWater ? 0.6 : 1)
     const etaMin = dist / speed
     const arriveP = minsLeft <= 0 ? 0 : Math.max(0, Math.min(0.9, (minsLeft - etaMin) / Math.max(1, minsLeft))) * (s.night ? 0.55 : 0.85) * (s.deathInWater ? 0.5 : 1)
-    const risk = (s.night?6:0) + Math.max(0, 16-(s.hostileDist??999))*0.8 + (s.deathInWater?8:0) + Math.max(0, Math.abs(s.deathDy||0)-8)*0.3
-    opts.push({ action:'death_drops', pos:s.deathPos, dist:Math.round(dist), value:+(s.deathValue).toFixed(1), arriveP:+arriveP.toFixed(2), utility:+(s.deathValue*arriveP - dist*0.06 - risk).toFixed(2), reason:'Drop value'+(+s.deathValue).toFixed(1)+' distance'+Math.round(dist)+' remaining'+minsLeft.toFixed(1)+'points arrival probability'+arriveP.toFixed(2)+' risk'+risk.toFixed(1) })
+    const risk = (s.night?6:0) + Math.max(0, 16-(s.hostileDist??999))*0.8 + (s.deathInWater?8:0) + Math.max(0, Math.abs(s.deathDy||0)-8)*0.3 + (s.killerRisk||0) // RECOVERY_PRIORITY_V1 killer likely still at the drops: cost of dying again
+    const keepP = 1 - Math.max(0, Math.min(0.9, s.killerPDie || 0)) // RECOVERY_PRIORITY_V1 drops only count if the bot survives the walk back
+    opts.push({ action:'death_drops', pos:s.deathPos, dist:Math.round(dist), value:+(s.deathValue).toFixed(1), arriveP:+arriveP.toFixed(2), utility:+(s.deathValue*arriveP*keepP - dist*0.06 - risk).toFixed(2), reason:'Drop value'+(+s.deathValue).toFixed(1)+' distance'+Math.round(dist)+' remaining'+minsLeft.toFixed(1)+'points arrival probability'+arriveP.toFixed(2)+' risk'+risk.toFixed(1) })
   }
   if (s.chestPos && (s.chestUseful||0) > 0) {
     const dist = s.chestDist ?? 999
@@ -16093,7 +16109,9 @@ function respawnRetrieveInfo () {
     // 取箱決策 night=false risk0.0 夜闖47格死亡。刷怪黑暗以 tod 刷怪窗本身為準。
     const tod=bot.time?.timeOfDay ?? nr.tod ?? 0
     const spawnDark = tod>=13188 && tod<=22812
-    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy, deathInWater,
+    let killerRisk=0, killerPDie=0
+    try { const _last=(memory.deathInfo&&memory.deathInfo.last)||{}; const _k=_recovery.respawnKillerRisk({ cause:_last.cause, detail:_last.detail, deathAgeMin: ld?.at ? (Date.now()-Date.parse(ld.at))/60000 : 0, armed: inv().some(i=>/_(sword|axe)$/.test(i.name)), night: spawnDark }); killerRisk=_k.risk; killerPDie=_k.pDie; if (_k.risk>0) log('[respawn supply retrieval decision] RECOVERY_PRIORITY_V1', _k.reason) } catch {}
+    return respawnRetrieveDecision({ deathPos:ld?.pos||null, deathValue, deathDist, deathMinsLeft, deathDy, deathInWater, killerRisk, killerPDie,
       chestPos:chestBest?{x:chestBest.x,y:chestBest.y,z:chestBest.z}:null, chestUseful:chestBest?chestBest.useful:0, chestDist:chestBest?chestBest.dist:999,
       night:!!(spawnDark || nr.surfaceSpawn || nr.level==='spawn' || nr.level==='hostile'), hostileDist:h?bot.entity.position.distanceTo(h.position):999 })
   } catch(e){ return {action:'rebuild',best:null,options:[],reason:'evaluation failed'+e.message} }
@@ -18348,8 +18366,17 @@ async function escapeIfEnclosedInner () {
   // audit2125 P1:舊版只認封閉(solid>=3+屋頂),隧道中不封閉就回false/escaped=true假成功
   // (12:57Z skyClear=false escaped=true),地表任務在地下goto全No path整天耗food。
   // 頭頂24格內有岩層且y<=68同樣要階梯脫困到見天。
-  if (!isEnclosedNow() && !roofedUndergroundNow()) return false // AUDIT2155 daylight overhang is not sealed/underground
+  if (!isEnclosedNow() && !roofedUndergroundNow()) { globalThis.__escapeEpisode = null; return false } // AUDIT2155 daylight overhang is not sealed/underground; RECOVERY_PRIORITY_V1 episode over
   setGoal('Escape and leave sealed space')
+  // RECOVERY_PRIORITY_V1: one escape call used to give up after a single
+  // no-height attempt and the next dispatch repeated the same top-ranked
+  // method for hours. Failed calls in this sealed episode escalate: keep
+  // trying every method plus the pathfinder dig route, then a rising
+  // tunnel sideways toward open sky.
+  const _ep = globalThis.__escapeEpisode || (globalThis.__escapeEpisode = { since: Date.now(), fails: 0 })
+  let _spawnDarkEsc = false; try { _spawnDarkEsc = isNight() && nightTradeoff().choice !== 'continue' } catch {}
+  const _esc = _recovery.sealedEscapeEscalationDecision({ episodeSecs: (Date.now() - _ep.since) / 1000, failedCalls: _ep.fails, spawnDark: _spawnDarkEsc })
+  if (_esc.tier > 0) log('[escape] RECOVERY_PRIORITY_V1 escalation', _esc.reason, posStr())
   // 審計0355:舊版四面兩層挖8格(~30s)+跳350ms盲放柱高,淨上升約1格/分鐘,黃昏仍困y64。
   // 改斜上挖階梯 stairUp 為主(可靠),柱高 pillarStep 版為備案,不再四面亂挖。
   log('[escape] Sealed face', solid, 'Dig stairs diagonally up to escape', posStr())
@@ -18365,11 +18392,18 @@ async function escapeIfEnclosedInner () {
     await runVerticalUp(6, { abortAtDusk: true, urgency: 0.5, horizontal: 2 })
     if (skyClear()) break
     if (bot.entity.position.y <= beforeY + 0.5) { // audit1525:階梯瞄準天花板連環失敗+柱高1/32假成功困7分鐘;pathfinder挖路16秒成功,改優先備案
-      if (attempt === 0 && await unstuckMove() && skyClear()) break
-      if (!skyClear() && bot.entity.position.y <= beforeY + 0.5) break // 無進展不重跑多輪,交下個任務/天亮再試
+      if ((attempt === 0 || _esc.persist) && await unstuckMove() && skyClear()) break
+      if (!_esc.persist && !skyClear() && bot.entity.position.y <= beforeY + 0.5) break // 無進展不重跑多輪,交下個任務/天亮再試 (RECOVERY_PRIORITY_V1: escalated episodes keep trying)
     }
   }
+  if (!skyClear() && _esc.tunnel && bot.health > 0 && !duskShelterHold()) { // RECOVERY_PRIORITY_V1 tier 2: rising tunnel sideways, side rotates per failed call
+    const _tg = _recovery.escapeTunnelGoal(bot.entity.position, _ep.fails)
+    log('[escape] RECOVERY_PRIORITY_V1 tunnel toward', _tg.x, _tg.y, _tg.z, posStr())
+    try { await digPathTunnel(_tg, 'escape sealed space') } catch (e) { log('[escape] tunnel failed', e.message) }
+    if (!skyClear()) { try { await runVerticalUp(6, { abortAtDusk: true, urgency: 0.8, horizontal: 2 }) } catch (e) { if (/WATER_REFLEX_INTERRUPT|DEATH_INTERRUPT/.test(e.message)) throw e } }
+  }
   const escaped = skyClear() // audit2125:不封閉!=到地表,舊判式整天假成功
+  if (escaped) globalThis.__escapeEpisode = null; else _ep.fails++ // RECOVERY_PRIORITY_V1 escalation evidence
   log('[unstuck complete] skyClear=', skyClear(), 'escaped=', escaped, posStr()); if (escaped) { globalThis.__lastSurfaceClearAt = Date.now(); const _c1355 = globalThis.__sealEscapeCycle1355 || {}; if (Date.now() - (_c1355.lastEscapeAt || 0) > 120000) globalThis.__sealEscapeCycle1355 = { count: (_c1355.count || 0) + 1, lastEscapeAt: Date.now(), lastSealAt: _c1355.lastSealAt || 0 }; else globalThis.__sealEscapeCycle1355 = { ..._c1355, lastEscapeAt: Date.now() } } // DEATH236 stale-plan evidence + AUDIT1355 seal-escape cycle evidence
   if (escaped) { const _p1855 = bot.entity.position.floored(); const _exit1855 = audit1855SealedExitDecision({ candidates: audit1855ExitCandidatesNow(_p1855, [[1, 0], [-1, 0], [0, 1], [0, -1]]), vulnerability: audit1855VulnerabilityNow() }); log('[escape exit pricing] AUDIT1855_DEATH178_RESET_SHORE_EXIT_V1', _exit1855.reason, posStr()); if (_exit1855.action === 'exit' && _exit1855.best) await gotoNear(_p1855.offset(_exit1855.best.dx * 5, 0, _exit1855.best.dz * 5), 1, 20000); else log('[escape exit pricing] AUDIT1855 every exit priced into water at current vulnerability; staying at exit lip for re-priced next task instead of blind east walk into water', posStr()) } // AUDIT1855_DEATH178 was blind offset(5,0,0) east
   return escaped
@@ -23322,6 +23356,7 @@ function strategyDeathSnapshot () {
     secondsToSpawn: nightRisk().secondsToSpawn, hostileNear: !!nearestHostile(12),
     sinceStrategyDeathMs: Date.now() - ((memory.strategyDeath && memory.strategyDeath.lastAtMs) || 0),
     sinceRespawnMs: Date.now() - (globalThis.__deathAt || memory.lastRespawnAtMs || 0),
+    lifeMins: memory.lastRespawnAtMs ? (Date.now() - memory.lastRespawnAtMs) / 60000 : null, // RECOVERY_PRIORITY_V1 reset repeat cost
     inWater: physicallyInWater(), enclosed: isEnclosedNow(), trapped: isEnclosedNow() || (typeof hasRoofAbove === 'function' && hasRoofAbove() && pos.y <= 68), anchor, chest, // AUDIT0555
     value: deathCost().itemValue || 0, valuable: deathCost().valuable,
     canPlaceChest: has('chest') || countAny(PLANKS) >= 8 || countAny(LOGS) >= 2,
@@ -23746,6 +23781,7 @@ async function mainLoop () {
       // TASK_COMMIT_V1:緊急中斷/夜間延後後優先恢復原小目標(安全條件下),不被planner或自主分支換掉
       { const pend = duePendingCommit() // SURVIVAL_B_V1
         if (pend && PLAN_TASKS[pend.id] && nightFieldDeferNow(pend.id)) log('[night shelter defer] AUDIT0055 pending', pend.id, 'kept for dawn; falling through to night policy instead of resuming in spawn darkness')
+        else if (pend && PLAN_TASKS[pend.id] && !['collectFood', 'huntFood', 'cookFood', 'chestStore', ..._recovery.FOOD_FIRST_KEEP_AHEAD].includes(pend.id) && hungerFoodFirstNow().foodFirst) { if (Date.now() - (globalThis.__foodFirstPendLogAt || 0) > 30000) { globalThis.__foodFirstPendLogAt = Date.now(); log('[food first] RECOVERY_PRIORITY_V1 pending', pend.id, 'waits: hungry with nothing edible carried, food search goes first') } }
         else if (pend && PLAN_TASKS[pend.id]) {
           if (true) { // NO_THRESHOLD 小目標恢復門刪除
              log('[subgoal commitment] Resume original task', pend.id, pend.label, '#' + pend.attempt + '/' + COMMIT_MAX_ATTEMPTS + ' times', 'Last reason:', pend.reason); await PLAN_TASKS[pend.id](); await sleep(300); continue } // E116瞬間回傳防空轉
@@ -23758,9 +23794,10 @@ async function mainLoop () {
       // NO_THRESHOLD:低血強制撤退門刪除
       if (!EMBEDDED && await runPlannerQueue()) continue // NATIVE: plan queue via ActionManager
       // 戰鬥v3:低血無食物時只找食物,不砍樹挖石耗血(hp4.7探索/採集持續掉血缺口)
-      if (outdoorWorkOk() && bot.health <= 8 && bot.food < 18 && countAny(FOODS) === 0 && !nearestHostile(16)) { // BOLD 低血只找食物10->8
+      const _foodFirst = hungerFoodFirstNow() // RECOVERY_PRIORITY_V1: hunger <= 6 with nothing edible also goes here, not only hp <= 8 (easy starvation stops at hp 10, so hp alone never got here)
+      if (outdoorWorkOk() && _foodFirst.foodFirst && !nearestHostile(16)) { // BOLD 低血只找食物10->8
         if (nightTradeoff().choice !== 'continue' && (nightRisk().shelterDue || (bot.health <= 8 && nightRisk().secondsToSpawn < 180))) { if (isEnclosedNow()) { setGoal('Night low-HP shelter, wait for dawn') /*audit1055:hp4.3距刷怪70s仍productiveWait原地等,低血提前3分鐘封洞不賭lead*/ /*審計1325 P2已封閉不每10s seal洗版*/; await sleepUnlessReseal(10000); continue } log('[combat v3] low HP, no food, and dusk, sealing cave for night instead of idling hp=', bot.health.toFixed(1)); if (await runSurvival('sealShelter', () => sealShelter())) { globalThis.__duskSealFails = 0; await sleep(10000) } else if ((globalThis.__duskSealFails = (globalThis.__duskSealFails || 0) + 1) >= 2) { log('[combat v3] sealShelter failed repeatedly', globalThis.__duskSealFails, ' times (no roof reference surface), escalating to shelterForNight to dig in/build shelter instead of staying exposed'); globalThis.__duskSealFails = 0; await runSurvival('nightShelter', () => shelterForNight()); await sleep(3000) } else await sleep(3000); continue } // INTENT_V1/B2 // 審計1225:sealShelter四面實心但屋頂放不上sheltered=false,舊版每10s重試12次黃昏暴露2分鐘hp2.7;連敗2次升級
-        log('[combat v3] low HP no food, focus on finding food hp=', bot.health.toFixed(1), 'food=', bot.food)
+        log('[food first] RECOVERY_PRIORITY_V1 focus on finding food before tools hp=', bot.health.toFixed(1), 'food=', bot.food, _foodFirst.reason)
         // AUDIT1625: zero-displacement / zero-income hold anchor for
         // this branch; real displacement (>4, same engineering scale
         // as the stall/field-hold trackers) retires it and the
@@ -23769,6 +23806,8 @@ async function mainLoop () {
         const bf = countAny(FOODS)
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)
         if (hunted && globalThis.__lowHpHold1625) globalThis.__lowHpHold1625.fails = 0 // AUDIT1625 income resets failure evidence
+        if (hunted) globalThis.__foodFirstRetryAt = 0
+        if (!hunted && bot.health > 8) { globalThis.__foodFirstRetryAt = Date.now() + _recovery.FOOD_FIRST_RETRY_MS; log('[food first] RECOVERY_PRIORITY_V1 no food found this round; tools/other work for', _recovery.FOOD_FIRST_RETRY_MS / 1000, 's, then search again'); await runSurvival('eat', () => eatIfNeeded()); continue } // healthy: a failed search must not block the tool chain (a sword/axe also helps the next hunt)
         if (!hunted) {
           const _brk = breakerState(); const _bothCooling = (_brk.huntFood?.cooldownUntil || 0) > Date.now() && (_brk.explore?.cooldownUntil || 0) > Date.now()
           // 審計1255:hunt無動物+explore熔斷雙冷卻時舊版只剩productiveWait環顧,無鎬木板1永遠不砍樹做工作台/石鎬;樹在旁先砍樹補鏈

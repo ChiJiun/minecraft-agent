@@ -1,0 +1,96 @@
+// RECOVERY_PRIORITY_V1 (2026-12-27 live watch, deaths #263-#272):
+// 1. hunger 0, nothing edible, goal stayed "gather wood / make tools";
+// 2. sealed for hours, each escape call gave up after one attempt;
+// 3. new lives died on day 0-1 (walk back to the killer at the drops,
+//    strategic reset right after a respawn).
+const fs = require('fs'); const assert = require('assert'); const path = require('path')
+const rp = require('../src/bot/runtime/recovery-priority')
+const src = fs.readFileSync(path.join(__dirname, '../src/bot/bot.js'), 'utf8')
+assert.ok(src.includes('RECOVERY_PRIORITY_V1'), 'marker')
+
+// ---- 1. food first -------------------------------------------------------
+const ff = rp.hungerFoodFirstDecision
+// live: hp 20, hunger 6, no food -> was "Gather wood", now food first
+assert.strictEqual(ff({ hp: 20, food: 6, carryEdible: 0 }).foodFirst, true, 'hunger 6 no food goes food first at full hp')
+assert.strictEqual(ff({ hp: 10, food: 0, carryEdible: 0 }).foodFirst, true, 'easy starvation floor hp10 food0 goes food first')
+assert.strictEqual(ff({ hp: 7, food: 15, carryEdible: 0 }).foodFirst, true, 'old low-hp case kept')
+assert.strictEqual(ff({ hp: 20, food: 12, carryEdible: 0 }).foodFirst, false, 'hunger 12 full hp still workable')
+assert.strictEqual(ff({ hp: 10, food: 0, carryEdible: 2 }).foodFirst, false, 'food carried: eat, no search')
+assert.strictEqual(ff({ hp: 20, food: 3, carryEdible: 0, cooldownActive: true }).foodFirst, false, 'healthy: failed search lets tools run')
+assert.strictEqual(ff({ hp: 6, food: 3, carryEdible: 0, cooldownActive: true }).foodFirst, true, 'low hp ignores the retry cooldown')
+assert.ok(rp.FOOD_FIRST_RETRY_MS > 0 && rp.FOOD_FIRST_RETRY_MS <= 300000)
+
+// queue: the live no-pickaxe queue had collectFood last
+const live = [{ id: 'gatherWood' }, { id: 'craftChain' }, { id: 'mineStone' }, { id: 'collectFood' }]
+assert.deepStrictEqual(rp.foodFirstQueueOrder(live).map(t => t.id), ['collectFood', 'gatherWood', 'craftChain', 'mineStone'])
+// escape / night shelter keep their place ahead of food
+assert.deepStrictEqual(rp.foodFirstQueueOrder([{ id: 'nightShelter' }, { id: 'gatherWood' }, { id: 'escapeWater' }]).map(t => t.id),
+  ['nightShelter', 'escapeWater', 'collectFood', 'gatherWood'])
+assert.ok(rp.foodFirstQueueOrder([{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]).length === 4, 'queue stays 4 long')
+
+// wiring: main loop branch and queue use the decision, not hp <= 8 alone
+assert.ok(src.includes("const _foodFirst = hungerFoodFirstNow()"), 'main loop food-first branch')
+assert.ok(src.includes('outdoorWorkOk() && _foodFirst.foodFirst && !nearestHostile(16)'), 'branch gate uses the decision')
+assert.ok(!src.includes('outdoorWorkOk() && bot.health <= 8 && bot.food < 18 && countAny(FOODS) === 0'), 'old hp<=8-only gate gone')
+assert.ok(src.includes('_recovery.foodFirstQueueOrder(taskQueue)'), 'refreshQueue puts collectFood first')
+assert.ok(src.includes("globalThis.__foodFirstRetryAt = Date.now() + _recovery.FOOD_FIRST_RETRY_MS"), 'failed search sets retry cooldown')
+assert.ok(src.includes("[food first] RECOVERY_PRIORITY_V1 pending"), 'pending non-food task waits while food first')
+// food-first branch sits before the local tool ladder
+assert.ok(src.indexOf("const _foodFirst = hungerFoodFirstNow()") < src.indexOf("await runSkill('gatherWood', () => gatherLogs(6)"), 'food before tools in main loop')
+
+// ---- 2. sealed escape escalation ---------------------------------------
+const se = rp.sealedEscapeEscalationDecision
+assert.deepStrictEqual([se({ episodeSecs: 30, failedCalls: 0 }).tier, se({ episodeSecs: 30, failedCalls: 0 }).persist], [0, false], 'fresh episode unchanged')
+assert.strictEqual(se({ episodeSecs: 60, failedCalls: 2 }).persist, true, 'two failed calls keep trying')
+assert.strictEqual(se({ episodeSecs: 700, failedCalls: 0 }).tier, 1, '10+ min sealed escalates')
+assert.strictEqual(se({ episodeSecs: 60, failedCalls: 4 }).tunnel, true, 'four failed calls tunnel sideways')
+assert.strictEqual(se({ episodeSecs: 3 * 3600, failedCalls: 1 }).tunnel, true, 'hours sealed tunnels')
+assert.strictEqual(se({ episodeSecs: 3 * 3600, failedCalls: 9, spawnDark: true }).tier, 0, 'night shelter is not a trap')
+assert.strictEqual(se({ episodeSecs: 3 * 3600, failedCalls: 9, hostileHolding: true }).tier, 0, 'holder pricing owns the exit')
+const g0 = rp.escapeTunnelGoal({ x: 0.5, y: 55, z: 825.5 }, 0); const g1 = rp.escapeTunnelGoal({ x: 0.5, y: 55, z: 825.5 }, 1)
+assert.ok(g0.y > 55 && g0.y <= 67, 'tunnel rises (capped 12)')
+assert.notDeepStrictEqual([g0.x, g0.z], [g1.x, g1.z], 'side rotates per failed call')
+assert.strictEqual(rp.escapeTunnelGoal({ x: 0, y: 69, z: 0 }, 0).y, 73, 'near the surface still rises at least 4')
+// wiring in escapeIfEnclosedInner
+const esc = src.slice(src.indexOf('async function escapeIfEnclosedInner'), src.indexOf('\nfunction nearestHostile'))
+assert.ok(esc.includes('_recovery.sealedEscapeEscalationDecision('), 'escape prices escalation')
+assert.ok(esc.includes('(attempt === 0 || _esc.persist) && await unstuckMove()'), 'escalated attempts fall back to the dig route each time')
+assert.ok(esc.includes('if (!_esc.persist && !skyClear()'), 'escalated call does not give up after one attempt')
+assert.ok(esc.includes('_esc.tunnel') && esc.includes('digPathTunnel(_tg'), 'tier 2 tunnels')
+assert.ok(esc.includes('else _ep.fails++'), 'failed calls counted')
+assert.ok(esc.includes('globalThis.__escapeEpisode = null; return false'), 'episode clears once out')
+
+// ---- 3. respawn recovery -------------------------------------------------
+const kr = rp.respawnKillerRisk
+assert.strictEqual(kr({ cause: 'fall', deathAgeMin: 1 }).risk, 0, 'no killer for a fall')
+const zFresh = kr({ cause: 'hostile', detail: 'zombie', deathAgeMin: 0.5 }).risk
+const sFresh = kr({ cause: 'hostile', detail: 'skeleton', deathAgeMin: 0.5 }).risk
+assert.ok(zFresh > 4 && sFresh > zFresh, 'fresh killer priced, ranged more')
+assert.ok(kr({ cause: 'hostile', detail: 'skeleton', deathAgeMin: 0.5, night: true }).pDie <= 0.9, 'pDie capped')
+assert.ok(kr({ cause: 'hostile', detail: 'zombie', deathAgeMin: 0.5, armed: true }).risk < zFresh, 'armed lowers risk')
+assert.ok(kr({ cause: 'hostile', detail: 'zombie', deathAgeMin: 20 }).risk < 0.2 * zFresh, 'risk decays')
+assert.ok(kr({ cause: 'creeper', deathAgeMin: 0.5 }).risk < zFresh, 'creeper is gone after the blast')
+
+// respawnRetrieveDecision consumes killerRisk (same extraction as test-hunt-crit-retrieve)
+const seg = src.slice(src.indexOf('const WEAPON_STATS'), src.indexOf('async function attackWithCrit'))
+const { respawnRetrieveDecision } = new Function(seg + ';return{respawnRetrieveDecision}')()
+const drops = { deathPos: { x: 0, y: 64, z: 0 }, deathValue: 25, deathDist: 30, deathMinsLeft: 4.5, hostileDist: 999 }
+assert.strictEqual(respawnRetrieveDecision(drops).action, 'death_drops', 'unchanged without a killer')
+const kS = kr({ cause: 'hostile', detail: 'skeleton', deathAgeMin: 0.5 })
+assert.strictEqual(respawnRetrieveDecision({ ...drops, killerRisk: kS.risk, killerPDie: kS.pDie }).action, 'rebuild', 'fresh skeleton kill: rebuild, do not walk back empty-handed')
+const kOld = kr({ cause: 'hostile', detail: 'zombie', deathAgeMin: 4, armed: true })
+assert.strictEqual(respawnRetrieveDecision({ ...drops, deathMinsLeft: 1, deathDist: 10, killerRisk: kOld.risk, killerPDie: kOld.pDie }).action, 'death_drops', 'armed, older melee kill close by: still worth the drops')
+assert.ok(src.includes('_recovery.respawnKillerRisk(') && src.includes('killerRisk, killerPDie,'), 'live info passes killer risk')
+
+// strategic reset right after respawn
+const sseg = src.slice(src.indexOf('function strategyDeathDecision'), src.indexOf('function strategyStoreDecision'))
+const { strategyDeathDecision } = new Function(sseg + ';return {strategyDeathDecision}')()
+const base = { cooked: 0, rawEdible: 0, chestCooked: 0, nearQuickFood: false, chestKnown: true, chestDist: 8, hostileNear: false, inWater: false, lowValue: true }
+assert.strictEqual(strategyDeathDecision({ ...base, hp: 17, food: 0 }).eligible, true, 'old behaviour without life age')
+assert.ok(!strategyDeathDecision({ ...base, hp: 17, food: 0, lifeMins: 25 }).eligible, 'fresh life does not reset into the same empty respawn')
+assert.strictEqual(strategyDeathDecision({ ...base, hp: 6, food: 0, lifeMins: 25 }).eligible, true, 'still allowed when truly dying')
+assert.strictEqual(strategyDeathDecision({ ...base, hp: 17, food: 0, lifeMins: 240 }).eligible, true, 'old life unchanged')
+assert.strictEqual(rp.respawnRepeatCost(25), +(6 * Math.exp(-25 / 30)).toFixed(2), 'module and inline cost agree')
+assert.ok(src.includes('lifeMins: memory.lastRespawnAtMs ?'), 'snapshot passes life age')
+
+console.log('test-recovery-priority PASS')

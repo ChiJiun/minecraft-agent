@@ -1,0 +1,118 @@
+'use strict'
+// RECOVERY_PRIORITY_V1 (2026-12-27, live watch 12/26-12/27): three
+// recurring patterns between deaths #263 and #272.
+//
+// 1. Food too late. Hunger sat at 0 with nothing edible carried while the
+//    goal stayed "gather wood / make tools" and food was only ever the
+//    next step. The main loop's food-only branch required hp <= 8, but on
+//    this easy server starvation stops at hp 10, so hunger alone never
+//    reached it; planQueue put collectFood after the tool chain.
+// 2. Stuck sealed. After a respawn or a shelter the bot sat in its own
+//    seal for hours. escapeIfEnclosed gave up after one attempt that made
+//    no height and returned false, and the next dispatch repeated the same
+//    top-ranked vertical method, forever.
+// 3. Dying right after respawn. Empty-handed, the bot walked back to the
+//    death spot for the drops while whatever killed it was still there,
+//    and a starving fresh life could pick a strategic reset that puts it
+//    back at the same respawn with the same empty kit.
+//
+// All decisions here are pure so tests can pin them.
+
+// Mechanism: below 7 hunger the player cannot sprint, and below 18 there
+// is no natural regeneration. With nothing edible carried, every other
+// task only spends the hunger that is left.
+function hungerFoodFirstDecision (i = {}) {
+  const hp = i.hp ?? 20
+  const food = i.food ?? 20
+  const carryEdible = i.carryEdible ?? 0
+  if (carryEdible > 0) return { foodFirst: false, reason: 'edible food carried (' + carryEdible + '), eat instead of searching' }
+  const cannotSprint = food <= 6
+  const lowHpNoRegen = hp <= 8 && food < 18
+  // The retry cooldown only lets a healthy bot make tools between searches;
+  // at low hp the existing low-hp hold/relocate pricing owns the retries.
+  if (i.cooldownActive && !lowHpNoRegen) return { foodFirst: false, reason: 'food search just failed, let tool/other work run before retrying' }
+  const foodFirst = cannotSprint || lowHpNoRegen
+  return {
+    foodFirst,
+    reason: foodFirst
+      ? 'no edible food carried and ' + (cannotSprint ? 'hunger ' + food + ' <= 6 (cannot sprint, no regen)' : 'hp ' + hp + ' <= 8 with no regen') + ': food search goes before tools'
+      : 'hunger ' + food + ' hp ' + hp + ' still workable'
+  }
+}
+
+// Seconds a food search is skipped after one fails, so a place with no
+// animals or crops does not block the tool chain (a sword/axe also makes
+// the next hunt easier). Engineering bound, not a strategy gate.
+const FOOD_FIRST_RETRY_MS = 120000
+
+// Queue ordering when hungerFoodFirstDecision says food first: escape and
+// night-safety tasks keep their place, collectFood goes right after them.
+const FOOD_FIRST_KEEP_AHEAD = ['escapeWater', 'fleeOrFight', 'nightShelter', 'sealShelter', 'sleep', 'eat']
+function foodFirstQueueOrder (queue = [], label) {
+  const q = (queue || []).slice()
+  const ahead = q.filter(t => FOOD_FIRST_KEEP_AHEAD.includes(t.id))
+  const food = q.find(t => t.id === 'collectFood') || { id: 'collectFood', label: label || 'Find food first (hungry, nothing edible carried)', tool: ['stone_sword'] }
+  const rest = q.filter(t => t.id !== 'collectFood' && !ahead.includes(t))
+  return [...ahead, food, ...rest].slice(0, 4)
+}
+
+// Sealed escape escalation. tier 0 keeps the current single attempt;
+// tier 1 keeps trying every method in one dispatch and falls back to the
+// pathfinder dig route after each failed vertical try; tier 2 also digs a
+// rising tunnel sideways toward open sky. Night spawn darkness keeps the
+// seal (a shelter is not a trap at night).
+function sealedEscapeEscalationDecision (i = {}) {
+  const episodeSecs = Math.max(0, i.episodeSecs || 0)
+  const fails = Math.max(0, i.failedCalls || 0)
+  if (i.spawnDark) return { tier: 0, persist: false, tunnel: false, reason: 'spawn darkness: sealed counts as shelter' }
+  if (i.hostileHolding) return { tier: 0, persist: false, tunnel: false, reason: 'hostile holds the exit: wait/alt-dig pricing owns it' }
+  let tier = 0
+  if (fails >= 2 || episodeSecs >= 600) tier = 1
+  if (fails >= 4 || episodeSecs >= 1800) tier = 2
+  return {
+    tier,
+    persist: tier >= 1,
+    tunnel: tier >= 2,
+    reason: 'sealed episode ' + Math.round(episodeSecs) + 's, ' + fails + ' failed escape calls -> tier ' + tier
+  }
+}
+
+// Direction for the sideways tunnel: rotate through the four sides so a
+// wall of hard rock on one side does not trap every retry.
+const TUNNEL_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+function escapeTunnelGoal (pos, failedCalls = 0, surfaceY = 70) {
+  const [dx, dz] = TUNNEL_DIRS[Math.abs(failedCalls) % 4]
+  const rise = Math.max(4, Math.min(12, Math.ceil(surfaceY - pos.y)))
+  return { x: Math.floor(pos.x) + dx * 8, y: Math.floor(pos.y) + rise, z: Math.floor(pos.z) + dz * 8, range: 2 }
+}
+
+// Hostile kill near the drops: the killer usually stays near the death
+// spot for the few minutes the drops last. pDie is the chance the
+// empty-handed walk back ends in another death; it decays with time and
+// is smaller when armed. risk is that chance times the cost of a death
+// (respawn walk, rebuild, lost day progress) on the drop-value scale.
+const RANGED = ['skeleton', 'stray', 'pillager', 'drowned_trident', 'witch']
+const DEATH_AGAIN_COST = 15
+function respawnKillerRisk (i = {}) {
+  if (i.cause !== 'hostile' && i.cause !== 'creeper') return { pDie: 0, risk: 0, reason: 'death was not a hostile kill (' + (i.cause || 'unknown') + ')' }
+  const ageMin = Math.max(0, i.deathAgeMin ?? 0)
+  const killer = String(i.detail || '').toLowerCase()
+  const base = i.cause === 'creeper' ? 0.15 : RANGED.some(n => killer.includes(n)) ? 0.55 : 0.45 // a creeper is gone after the blast
+  const pDie = +Math.min(0.9, base * (i.armed ? 0.6 : 1) * (i.night ? 1.25 : 1) * Math.exp(-ageMin / 6)).toFixed(3)
+  const risk = +(pDie * DEATH_AGAIN_COST).toFixed(2)
+  return { pDie, risk, reason: 'killed by ' + (i.detail || i.cause) + ' ' + ageMin.toFixed(1) + ' min ago, killer likely near the drops: pDie ' + pDie + ' risk ' + risk }
+}
+
+// A strategic reset soon after a respawn puts the bot back at the same
+// respawn point with the same empty kit; its value is low and repeating it
+// only stacks deaths. Cost decays as the life gets older.
+function respawnRepeatCost (lifeMins) {
+  if (lifeMins == null || !Number.isFinite(lifeMins)) return 0
+  return +(6 * Math.exp(-Math.max(0, lifeMins) / 30)).toFixed(2)
+}
+
+module.exports = {
+  hungerFoodFirstDecision, FOOD_FIRST_RETRY_MS, FOOD_FIRST_KEEP_AHEAD, foodFirstQueueOrder,
+  sealedEscapeEscalationDecision, escapeTunnelGoal,
+  respawnKillerRisk, respawnRepeatCost
+}
