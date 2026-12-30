@@ -3770,6 +3770,7 @@ function refreshQueue (reason) {
     const _hold = goalQueueHysteresisDecision(_prevHead, taskQueue, { now: Date.now(), headSince: globalThis.__queueHeadSince || 0, coolingIds: _cooling })
     if (_hold.held) { if (globalThis.__queueHoldLog !== _prevHead + '>' + taskQueue[0].id) { globalThis.__queueHoldLog = _prevHead + '>' + taskQueue[0].id; log('[goal hysteresis] GOAL_HYSTERESIS_V2 queue head held', _prevHead, 'over', taskQueue[0].id, '(switching cost, incumbent still viable)') } taskQueue = _hold.ordered }
   }
+  try { const _eatQ = _recovery.eatNeedsFoodOrder(taskQueue, countAny(FOODS)); if (_eatQ.map(t => t.id).join('>') !== taskQueue.map(t => t.id).join('>')) taskQueue = _eatQ } catch {} // RECOVERY_PRIORITY_V2: no 'eat' head with nothing edible carried
   if ((taskQueue[0] && taskQueue[0].id) !== _prevHead) globalThis.__queueHeadSince = Date.now()
   // EXPLORE_DEPRIORITIZE_V1:佇列中探索任務未過閘門即清除,不讓舊計畫把bot帶去漂移
   // NO_THRESHOLD:佇列不因探索/床閘門清除
@@ -10249,7 +10250,7 @@ const PLAN_TASKS = {
   scanVillage: () => runSkill('scanVillage', async () => scanVillage(), () => !!memory.village),
   farmAutomation: () => runSkill('farmAutomation', () => farmAutomationCheck(), () => true),
   dragonFight: () => runSkill('dragonFight', () => dragonFight(), () => true),
-  eat: async () => { const ate = await eatIfNeeded(); return ate || bot.food >= 18 },
+  eat: async () => { if (countAny(FOODS) === 0 && bot.food < 18) { if (Date.now() - (globalThis.__eatNoFoodLogAt || 0) > 30000) { globalThis.__eatNoFoodLogAt = Date.now(); log('[eat] RECOVERY_PRIORITY_V2 nothing edible carried; policy-deferred so the food search runs instead of an eat spin') } return markPolicyDefer('eat') } const ate = await eatIfNeeded(); return ate || bot.food >= 18 },
   sleep: () => placeBedAndSleep(),
   mineIron: n => { const b0 = count('raw_iron'); const effort = n ? Math.min(16, Math.max(1, n)) : Math.max(1, Math.min(16, Math.round(2 + marginalCarryOf('iron') * 6))); return runSkill('mineIron', async () => { foodGateLog('mineIron'); return mineOre(['iron_ore','deepslate_iron_ore'], 'raw_iron', b0 + effort) }, () => count('raw_iron') > b0) }, // batch3 planner-queued only; session effort priced, no target6
   escapeEnclosed: () => runSkill('escapeEnclosed', () => escapeIfEnclosed(), () => surfaceClearDecision({ enclosed: isEnclosedNow(), roofedUnderground: roofedUndergroundNow() }).clear), // AUDIT0125 verify matches escape clear definition; daylight overhang counts clear
@@ -16160,7 +16161,9 @@ async function hunt (prefer = null, approachedFar = false) {
       const _kp = new Vec3(_known.pos[0], _known.pos[1], _known.pos[2])
       const _okK = await gotoNear(_kp, 10, Math.min(60000, 15000 + _known.dist * 400))
       if (!_okK && bot.entity.position.distanceTo(_kp) > 24) { try { aw().recordUnreachable(_known.pos, 'herd') } catch {} }
-      else return hunt(prefer, true)
+      else { const _hk = await hunt(prefer, true) // RECOVERY_PRIORITY_V2: an empty remembered herd is forgotten so the next search goes elsewhere
+        try { const _dk = _recovery.knownHerdArrivalDecision({ huntOk: _hk, distToHerd: bot.entity.position.distanceTo(_kp), animalsSeen: (adultAnimalCounts(48) || {})[_known.what] || 0, what: _known.what }); if (_dk.mark) { aw().recordUnreachable(_known.pos, 'herd-gone'); log('[spatial memory] RECOVERY_PRIORITY_V2', _dk.reason, posStr()) } } catch {}
+        return _hk }
     }
   }
   if (!animals.length) { setGoal(prefer ? `No ${prefer} nearby; switch area to search` : 'No animals nearby, change zone to find food'); log('[hunt cancelled] none within 48 blocks nearby', prefer || 'Animal', 'Environment missing materials, not counted toward circuit breaker, recheck in 90 seconds'); globalThis.__policyCancel = true; return false } // NO_THRESHOLD 無動物是物理資訊,無冷卻 // 審計2355 goal誤顯示;審計1355不計熔斷
@@ -21897,11 +21900,11 @@ async function digInNow (reason = '') {
 async function digInNowInner (reason = '', _tok = 0) {
   if (!bot.entity || bot.health <= 0) return false
   if (bot.vehicle) await dismountIfRiding('Dismount before digging hole') // 審計0655:船上封洞全失敗
-  if (isEnclosedNow() && !(globalThis.__shelterGapCommitUntil && Date.now() < globalThis.__shelterGapCommitUntil && Date.now() - (globalThis.__lastDamageAt || 0) < 12000)) { sheltered = true; return true } // DEATH250 enclosed geometry shot through is not shelter
+  if (isEnclosedNow() && !(globalThis.__shelterGapCommitUntil && Date.now() < globalThis.__shelterGapCommitUntil && Date.now() - (globalThis.__lastDamageAt || 0) < 12000)) { sheltered = true; globalThis.__digInNoopCount = (globalThis.__digInNoopCount || 0) + 1; return true } // DEATH250 enclosed geometry shot through is not shelter; RECOVERY_PRIORITY_V2 counts the no-op for the flee spin guard
   if (digInBusy) { const _own240b = death240DigInOwnershipDecision({ digInBusy, cancelAt: globalThis.__digInCancelAt, startedAt: globalThis.__digInStartedAt }); if (_own240b.action === 'yield') { log('[dig-in seal] Already in progress, treat as handling, do not interfere', reason); return true } log('[dig-in seal] DEATH240_DIGIN_OWNERSHIP_V1 inner stale cancelled seal, not handled', reason, posStr()); return false } // 反射誤判失敗改逃跑會移動打斷挖掘(實測hp18->4)
   digInBusy = true; globalThis.__digInBusy = true; globalThis.__digInStartedAt = Date.now() // DEATH172 cancel token scope
   try {
-    setGoal('At night immediately dig a hole, seal it, and spend the night')
+    setGoal(_recovery.digInGoalLabel(isNight())) // RECOVERY_PRIORITY_V2: same dig-in runs for daytime combat
     log('[dig-in seal] start', reason, posStr(), 'hp=', bot.health.toFixed(1), 'Backpack', invStr())
     try { bot.pathfinder.setGoal(null) } catch {}
     for (const c of ['forward','back','left','right','jump','sprint']) { try { bot.setControlState(c, false) } catch {} }
@@ -22175,7 +22178,7 @@ async function emergencyHole () {
     const _dec0325 = sealedFloorDigDecision({ enclosed: isEnclosedNow(), shelterGapCommit: !!(globalThis.__shelterGapCommitUntil && Date.now() < globalThis.__shelterGapCommitUntil), recentDamageMs: globalThis.__lastDamageAt ? Date.now() - globalThis.__lastDamageAt : null })
     if (!_dec0325.dig) { sheltered = true; bot.museSheltered = true; log('[emergency hole] AUDIT0325_SEALED_FLOOR_DIG_V1 already sealed, not digging through the floor', posStr()); return true }
   }
-  setGoal('dig emergency hole, seal top for night')
+  setGoal(isNight() ? 'dig emergency hole, seal top for night' : 'dig emergency hole, seal top against hostile') // RECOVERY_PRIORITY_V2 daytime combat dig-in is not night prep
   let _abortReason = '' // AUDIT2025B abort must not leave a stale sheltered=true
   const _evSkip0 = globalThis.__sealPlaceEvidenceSkips || 0
   const _hostileNearHole = (() => { try { return !!nearestHostile(12) } catch { return false } })()
@@ -23770,7 +23773,10 @@ async function mainLoop () {
       // AUDIT2255: fleeOrFight itself only acts on a hostile within 24
       // (or recent damage); calling it unconditionally every iteration
       // enqueued a no-op intent per loop. Gate on the same facts.
-      { const _fh = nearestHostile(24); const _fleeCool = fleeNoActionCoolingDecision({ cooling: policyDeferCooling('fleeOrFight'), enclosed: isEnclosedNow(), recentDamageMs: Date.now() - (globalThis.__lastDamageAt || 0), nearestDist: _fh ? bot.entity.position.distanceTo(_fh.position) : Infinity, spiderNeutralEvidence: _fh && _fh.name === 'spider' && typeof spiderNeutralEvidenceNow === 'function' ? spiderNeutralEvidenceNow(_fh).neutralEvidence : 0 }); if ((_fh || Date.now() - (globalThis.__lastDamageAt || 0) < 12000) && !_fleeCool.skip && await runSurvival('fleeOrFight', () => fleeOrFight())) { await sleep(300); continue } } // audit0725 P0 + AUDIT1525 sealed no-action cooling
+      { const _fh = nearestHostile(24); const _fleeCool = fleeNoActionCoolingDecision({ cooling: policyDeferCooling('fleeOrFight'), enclosed: isEnclosedNow(), recentDamageMs: Date.now() - (globalThis.__lastDamageAt || 0), nearestDist: _fh ? bot.entity.position.distanceTo(_fh.position) : Infinity, spiderNeutralEvidence: _fh && _fh.name === 'spider' && typeof spiderNeutralEvidenceNow === 'function' ? spiderNeutralEvidenceNow(_fh).neutralEvidence : 0 }); if ((_fh || Date.now() - (globalThis.__lastDamageAt || 0) < 12000) && !_fleeCool.skip) { const _noop0 = globalThis.__digInNoopCount || 0; const _fr = await runSurvival('fleeOrFight', () => fleeOrFight())
+        const _spin = _recovery.sealedFleeSpinDecision({ fleeResult: _fr, digInNoop: (globalThis.__digInNoopCount || 0) > _noop0, enclosed: isEnclosedNow(), recentDamageMs: Date.now() - (globalThis.__lastDamageAt || 0) }) // RECOVERY_PRIORITY_V2
+        if (_spin.spin) { globalThis.__policyDeferUntil = { ...(globalThis.__policyDeferUntil || {}), fleeOrFight: Date.now() + _spin.coolMs }; if (Date.now() - (globalThis.__fleeSpinLogAt || 0) > 60000) { globalThis.__fleeSpinLogAt = Date.now(); log('[flee] RECOVERY_PRIORITY_V2 sealed no-op flee cooled', _spin.coolMs / 1000, 's:', _spin.reason, _fh ? _fh.name + '@' + bot.entity.position.distanceTo(_fh.position).toFixed(1) : '', posStr()) } }
+        else if (_fr) { await sleep(300); continue } } } // audit0725 P0 + AUDIT1525 sealed no-action cooling
       if (globalThis.__resealRequest && await consumeResealRequest()) { await sleep(300); continue } // SURVIVAL_FSM_V1:夜間/受傷庇護缺口補封(#61)
       if ((bot.food < 18 || bot.health < 16) && countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // audit1525:無可食物品不呼叫eat,避免executor_failed熔斷空轉(延續audit1455) // INTENT_V1/B2
       if (memory.strategyDeath && memory.strategyDeath.deposited && memory.strategyDeath.chest && !memory.strategyDeath.retrievedAt) memory.strategyDeath.retrievePending = true // STRATEGY_RETRIEVE_PERSIST_V1 存箱未取回跨死亡/重啟保留(21:31拿錯箱後pending被清,貴重物還在13,64,910)
@@ -23807,7 +23813,7 @@ async function mainLoop () {
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)
         if (hunted && globalThis.__lowHpHold1625) globalThis.__lowHpHold1625.fails = 0 // AUDIT1625 income resets failure evidence
         if (hunted) globalThis.__foodFirstRetryAt = 0
-        if (!hunted && bot.health > 8) { globalThis.__foodFirstRetryAt = Date.now() + _recovery.FOOD_FIRST_RETRY_MS; log('[food first] RECOVERY_PRIORITY_V1 no food found this round; tools/other work for', _recovery.FOOD_FIRST_RETRY_MS / 1000, 's, then search again'); await runSurvival('eat', () => eatIfNeeded()); continue } // healthy: a failed search must not block the tool chain (a sword/axe also helps the next hunt)
+        if (!hunted && bot.health > 8) { globalThis.__foodFirstRetryAt = Date.now() + _recovery.FOOD_FIRST_RETRY_MS; log('[food first] RECOVERY_PRIORITY_V1 no food found this round; tools/other work for', _recovery.FOOD_FIRST_RETRY_MS / 1000, 's, then search again'); if (countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()); continue } // healthy: a failed search must not block the tool chain (a sword/axe also helps the next hunt)
         if (!hunted) {
           const _brk = breakerState(); const _bothCooling = (_brk.huntFood?.cooldownUntil || 0) > Date.now() && (_brk.explore?.cooldownUntil || 0) > Date.now()
           // 審計1255:hunt無動物+explore熔斷雙冷卻時舊版只剩productiveWait環顧,無鎬木板1永遠不砍樹做工作台/石鎬;樹在旁先砍樹補鏈
@@ -23824,7 +23830,7 @@ async function mainLoop () {
             else { log('[combat v3] AUDIT1625_LOW_HP_HOLD_RELOCATE_V1 hold holdCost=', _dec1625.holdCost, 'risk=', _dec1625.risk, 'holdSecs=', Math.round((Date.now() - _a1625.since) / 1000), 'fails=', _a1625.fails, 'slack=', _dec1625.slack, _dec1625.reason); await productiveWait(12000, 'Low health waiting for food source') }
           }
         }
-        await runSurvival('eat', () => eatIfNeeded()) // INTENT_V1/B2
+        if (countAny(FOODS) > 0) await runSurvival('eat', () => eatIfNeeded()) // INTENT_V1/B2; RECOVERY_PRIORITY_V2 no eat dispatch with nothing edible
         continue
       }
       if (!EMBEDDED && await runPlannerQueue()) continue // NATIVE: plan queue via ActionManager

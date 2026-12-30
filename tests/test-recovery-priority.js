@@ -94,3 +94,45 @@ assert.strictEqual(rp.respawnRepeatCost(25), +(6 * Math.exp(-25 / 30)).toFixed(2
 assert.ok(src.includes('lifeMins: memory.lastRespawnAtMs ?'), 'snapshot passes life age')
 
 console.log('test-recovery-priority PASS')
+
+// ---- RECOVERY_PRIORITY_V2 (2026-12-30) ----------------------------------
+// eat with nothing to eat (status.json 12/30: headline Eat, no food carried)
+const eq = (q, n) => rp.eatNeedsFoodOrder(q, n).map(t => t.id)
+assert.deepStrictEqual(eq([{ id: 'returnBase' }, { id: 'eat' }, { id: 'chestStore' }, { id: 'collectFood' }], 0), ['returnBase', 'chestStore', 'collectFood'], 'hp<=6 queue: eat dropped, food search kept')
+assert.deepStrictEqual(eq([{ id: 'nightShelter' }, { id: 'eat' }], 0), ['nightShelter', 'collectFood'], 'night queue eat becomes food search')
+assert.deepStrictEqual(eq([{ id: 'chestStore' }, { id: 'eat' }], 0), ['chestStore', 'eat'], 'eat after a chest trip stays')
+assert.deepStrictEqual(eq([{ id: 'eat' }, { id: 'gatherWood' }], 3), ['eat', 'gatherWood'], 'food carried: unchanged')
+assert.ok(src.includes('_recovery.eatNeedsFoodOrder(taskQueue, countAny(FOODS))'), 'refreshQueue applies it')
+assert.ok(src.includes("eat: async () => { if (countAny(FOODS) === 0 && bot.food < 18)") && src.includes("return markPolicyDefer('eat')"), 'PLAN_TASKS.eat defers instead of failing without food')
+assert.ok(!/\n\s+await runSurvival\('eat', \(\) => eatIfNeeded\(\)\) \/\/ INTENT_V1\/B2\n/.test(src), 'no unguarded eat dispatch in the food branch')
+
+// sealed flee spin (12/30 ~02:55 Taipei: an hour at y49 in daylight)
+const sp = rp.sealedFleeSpinDecision
+assert.strictEqual(sp({ fleeResult: true, digInNoop: true, enclosed: true, recentDamageMs: 60000 }).spin, true, 'no-op dig-in success while sealed is no action')
+assert.ok(sp({ fleeResult: true, digInNoop: true, enclosed: true, recentDamageMs: 60000 }).coolMs > 0)
+assert.strictEqual(sp({ fleeResult: true, digInNoop: true, enclosed: true, recentDamageMs: 3000 }).spin, false, 'being hurt still re-runs flee')
+assert.strictEqual(sp({ fleeResult: true, digInNoop: false, enclosed: true, recentDamageMs: 60000 }).spin, false, 'a real dig-in/flee is not a spin')
+assert.strictEqual(sp({ fleeResult: false, digInNoop: true, enclosed: true, recentDamageMs: 60000 }).spin, false, 'no-action result already falls through')
+assert.ok(src.includes('globalThis.__digInNoopCount = (globalThis.__digInNoopCount || 0) + 1; return true'), 'digIn counts its enclosed no-op')
+assert.ok(src.includes('_recovery.sealedFleeSpinDecision({ fleeResult: _fr'), 'main loop flee gate checks the spin')
+assert.ok(src.includes("fleeOrFight: Date.now() + _spin.coolMs"), 'spin cools fleeOrFight so fleeNoActionCoolingDecision skips it')
+// the cooling is read by the existing sealed skip
+const fseg = src.slice(src.indexOf('function fleeNoActionCoolingDecision'), src.indexOf('// AUDIT0855_LOWHP_PASSIVE_HUNT_V1'))
+const { fleeNoActionCoolingDecision } = new Function(fseg + ';return {fleeNoActionCoolingDecision}')()
+assert.strictEqual(fleeNoActionCoolingDecision({ cooling: true, enclosed: true, recentDamageMs: 60000, nearestDist: 9 }).skip, true, 'cooled sealed flee is skipped, slot goes to food/escape')
+
+// labels: daytime combat dig-in is not "for the night"
+assert.strictEqual(rp.digInGoalLabel(false), 'Dig in and seal against nearby hostile')
+assert.strictEqual(rp.digInGoalLabel(true), 'Dig in and seal for the night')
+assert.ok(src.includes("setGoal(isNight() ? 'dig emergency hole, seal top for night' : 'dig emergency hole, seal top against hostile')"))
+const hud = fs.readFileSync(path.join(__dirname, '../src/frontend/js/30-hud.js.html'), 'utf8')
+assert.ok(hud.includes("['dig emergency hole, seal top against hostile','挖緊急洞封頂躲怪']"), 'HUD translates the daytime label')
+
+// remembered herd gone (12/29-30: walked to a chicken group, no food)
+const kh = rp.knownHerdArrivalDecision
+assert.strictEqual(kh({ huntOk: false, distToHerd: 8, animalsSeen: 0, what: 'chicken' }).mark, true, 'empty remembered herd is forgotten')
+assert.strictEqual(kh({ huntOk: false, distToHerd: 8, animalsSeen: 3, what: 'chicken' }).mark, false, 'herd still there: keep')
+assert.strictEqual(kh({ huntOk: true, distToHerd: 8, animalsSeen: 0 }).mark, false, 'hunt got food: keep')
+assert.strictEqual(kh({ huntOk: false, distToHerd: 60, animalsSeen: 0 }).mark, false, 'did not reach it: unreachable path handles that')
+assert.ok(src.includes("aw().recordUnreachable(_known.pos, 'herd-gone')"), 'hunt forgets an empty remembered herd')
+console.log('test-recovery-priority V2 PASS')

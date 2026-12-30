@@ -116,3 +116,62 @@ module.exports = {
   sealedEscapeEscalationDecision, escapeTunnelGoal,
   respawnKillerRisk, respawnRepeatCost
 }
+
+// RECOVERY_PRIORITY_V2 (2026-12-30 live watch, deaths #272-#288).
+//
+// Eat with nothing to eat: planQueue pushed 'eat' at hp <= 6 and before
+// night work without checking that food was carried, and PLAN_TASKS.eat
+// then failed on every dispatch while hunger stayed 0 (status.json
+// 12/30: headline "Eat", inventory without any food). With nothing
+// edible carried, an 'eat' that is not preceded by a chest trip becomes
+// the food search itself.
+function eatNeedsFoodOrder (queue = [], carryEdible = 0, label) {
+  const q = (queue || []).slice()
+  if (carryEdible > 0) return q
+  const out = []
+  let chestBefore = false
+  for (const t of q) {
+    if (t.id === 'chestStore') chestBefore = true
+    if (t.id === 'eat' && !chestBefore) {
+      if (!out.some(x => x.id === 'collectFood') && !q.some(x => x.id === 'collectFood')) out.push({ id: 'collectFood', label: label || 'Find food (nothing edible carried)', tool: ['stone_sword'] })
+      continue
+    }
+    out.push(t)
+  }
+  return out.slice(0, 4)
+}
+
+// Sealed flee spin: when the bot is already enclosed, digInNow returns
+// true at once without doing anything, so fleeOrFight reported success
+// and the main loop went straight back to fleeOrFight every 300ms for as
+// long as any hostile stood within 24 blocks (a cave at noon: an hour
+// "dig emergency hole, seal top for night" at y49). A success whose only
+// act was that no-op, while enclosed and not being hurt, is no action:
+// cool fleeOrFight so food / escape / work get the slot. Recent damage
+// still re-runs flee at once.
+function sealedFleeSpinDecision (i = {}) {
+  const spin = !!(i.fleeResult && i.digInNoop && i.enclosed && (i.recentDamageMs ?? Infinity) >= 12000)
+  return { spin, coolMs: spin ? 30000 : 0, reason: spin ? 'flee "succeeded" only by a no-op dig-in while already sealed and unhurt' : 'flee acted or bot is hurt/exposed' }
+}
+
+// Goal text for a dig-in: the same digInNow runs for combat in daylight,
+// so do not tell viewers it is preparing for the night at noon.
+function digInGoalLabel (night) {
+  return night ? 'Dig in and seal for the night' : 'Dig in and seal against nearby hostile'
+}
+
+module.exports.eatNeedsFoodOrder = eatNeedsFoodOrder
+module.exports.sealedFleeSpinDecision = sealedFleeSpinDecision
+module.exports.digInGoalLabel = digInGoalLabel
+
+// Remembered herd gone: hunt walked to an animal group seen earlier, found
+// none there, and the memory kept the spot, so later hunts walked back to
+// the same empty place and came home with no food (12/29-12/30 watch).
+// Arriving near the spot and seeing none of that animal marks the spot
+// unreachable for the world model's TTL, so the next search goes elsewhere.
+function knownHerdArrivalDecision (i = {}) {
+  const near = (i.distToHerd ?? Infinity) <= 24
+  const mark = !i.huntOk && near && (i.animalsSeen ?? 0) === 0
+  return { mark, reason: mark ? 'reached remembered ' + (i.what || 'animal') + ' group, none there: forget the spot' : 'herd found or spot not reached' }
+}
+module.exports.knownHerdArrivalDecision = knownHerdArrivalDecision
