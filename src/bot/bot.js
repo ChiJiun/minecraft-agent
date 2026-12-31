@@ -3759,13 +3759,15 @@ function planQueue () { // FOOD_CORE_V1 planQueue
 function foodRelocateAllowedNow () { // RECOVERY_PRIORITY_V3
   try {
     return _recovery.foodRelocateAllowed({ weapon: inv().some(i => /_(sword|axe)$/.test(i.name)), hp: bot.health, food: bot.food, carryEdible: countAny(FOODS),
-      secondsToSpawn: nightRisk().secondsToSpawn, hostileNear: !!nearestHostile(12) })
+      secondsToSpawn: nightRisk().secondsToSpawn, hostileNear: !!nearestHostile(12), desertFails: _recovery.foodDesertFailsAt(memory.foodSearch, bot.entity.position) })
   } catch { return { ok: false, reason: 'unavailable' } }
 }
 function hungerFoodFirstNow () {
   try {
+    let _daylight = false; try { _daylight = !isNight() && nightRisk().secondsToSpawn > 300 } catch {}
     return _recovery.hungerFoodFirstDecision({ hp: bot.health, food: bot.food, carryEdible: countAny(FOODS),
-      cooldownActive: Date.now() < (globalThis.__foodFirstRetryAt || 0) })
+      cooldownActive: Date.now() < (globalThis.__foodFirstRetryAt || 0),
+      desertFails: _recovery.foodDesertFailsAt(memory.foodSearch, bot.entity.position), daylight: _daylight }) // RECOVERY_PRIORITY_V4
   } catch { return { foodFirst: false, reason: 'unavailable' } }
 }
 function refreshQueue (reason) {
@@ -23078,7 +23080,7 @@ async function collectFood () { // FOOD_INFO_V1 bounded food session; stock fact
     if (finalize && (r1.stock.depositScore >= 7 || r1.stock.retrieveScore >= 7) && chestFeasible()) { sources.push('chest'); await chestDepositWithdraw() } // FOOD_INFO_V1
     const r = foodReserve()
     memory.foodCore = { lastAt: new Date().toISOString(), sources, carryCooked: r.carryCooked, chestCooked: r.chestCooked, stock: r.stock } // FOOD_INFO_V1
-    try { const _g3 = progress(); if (_g3 || sources.length) { memory.foodSearch = _recovery.foodSearchUpdate(memory.foodSearch, { x: bot.entity.position.x, z: bot.entity.position.z, gained: _g3 }); if (!_g3) log('[food core] RECOVERY_PRIORITY_V3 no food this session; failed sessions in this area', memory.foodSearch.fails, 'next relocate', _recovery.foodRelocateDistance(memory.foodSearch), 'blocks') } } catch {}
+    try { const _g3 = progress(); if (_g3 || sources.length) { memory.foodSearch = _recovery.foodSearchUpdate(memory.foodSearch, { x: bot.entity.position.x, z: bot.entity.position.z, gained: _g3 }); if (!_g3) log('[food core] RECOVERY_PRIORITY_V3 no food this session; failed sessions in this area', memory.foodSearch.fails, 'next relocate', _recovery.foodRelocateDistance(memory.foodSearch, bot.entity.position), 'blocks') } } catch {}
     saveMemory()
     log('[food core end]', 'Source', sources.join('>') || 'none', 'Cooked carried', startReserve.carryCooked, '->', r.carryCooked, 'Chest cooked', startReserve.chestCooked, '->', r.chestCooked, 'Raw carried', r.carryRaw, r.stock.summary, 'Farm', !!memory.farm, 'animal pen', !!memory.animalPen) // FOOD_INFO_V1
     return progress()
@@ -23136,7 +23138,7 @@ async function collectFood () { // FOOD_INFO_V1 bounded food session; stock fact
     sources.push('relocate-food-source')
     globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {} // SURVIVAL_B_V1換區後舊區無動物冷卻失效
     const _relocFrom = bot.entity.position.clone()
-    const _desertAng = _recovery.foodDesertAwayAngle(memory.foodSearch, bot.entity.position); const _relocDist = _recovery.foodRelocateDistance(memory.foodSearch) // RECOVERY_PRIORITY_V3 food desert: farther each failed session, away from its center
+    const _desertAng = _recovery.foodDesertAwayAngle(memory.foodSearch, bot.entity.position); const _relocDist = _recovery.foodRelocateDistance(memory.foodSearch, bot.entity.position) // RECOVERY_PRIORITY_V3 food desert: farther each failed session, away from its center
     log('[food area switch] RECOVERY_PRIORITY_V3 relocate', _relocDist, 'blocks, failed sessions here', (memory.foodSearch && memory.foodSearch.fails) || 0, _desertAng !== null ? 'leaving food desert' : '')
     let moved = await explore(_relocDist, _desertAng !== null ? _desertAng : foodPlainsAngle(), 'relocate') // EXPLORE_DEPRIORITIZE_V1:定向找食物限距
     if (!moved && bot.entity.position.distanceTo(_relocFrom) >= 20) { moved = true; log('[food area switch] explore returned false but actually moved', bot.entity.position.distanceTo(_relocFrom).toFixed(1), 'blocks, treated as zone changed, keep hunting, do not return to distant farm') } // SURVIVAL_B_V1:04:13移動53格因敵對中止回false,跳過換區狩獵改跑53格外農場零進帳
@@ -23167,7 +23169,7 @@ async function collectFood () { // FOOD_INFO_V1 bounded food session; stock fact
   if (!progress() && outdoorWorkOk() && nightRisk().secondsToSpawn > 180 && bot.health >= 10 && !nearestHostile(12) && foodRelocateAllowedNow().ok && (memory.bed || memory.base || (beginnerAnchor().dist ?? 0) <= 32 || (bot.health >= 14 && nightRisk().secondsToSpawn > 300))) { // ARBITER_V1白天滿血有武器可換區,無錨點不再困死無動物區 // audit2055死亡#49:空背包無武器explore55換區入蜘蛛區被殺,先重建工具武器再換區
     sources.push('explore-new-chunk')
     globalThis.__huntNoAnimalUntil = 0; globalThis.__huntNoAnimalMap = {}
-    const _expFrom = bot.entity.position.clone(); const _desertAng2 = _recovery.foodDesertAwayAngle(memory.foodSearch, bot.entity.position); const _expOk = await explore(_recovery.foodRelocateDistance(memory.foodSearch), _desertAng2 !== null ? _desertAng2 : foodPlainsAngle(), 'relocate') // EXPLORE_DEPRIORITIZE_V1; RECOVERY_PRIORITY_V3 food desert distance
+    const _expFrom = bot.entity.position.clone(); const _desertAng2 = _recovery.foodDesertAwayAngle(memory.foodSearch, bot.entity.position); const _expOk = await explore(_recovery.foodRelocateDistance(memory.foodSearch, bot.entity.position), _desertAng2 !== null ? _desertAng2 : foodPlainsAngle(), 'relocate') // EXPLORE_DEPRIORITIZE_V1; RECOVERY_PRIORITY_V3 food desert distance
     if (_expOk || bot.entity.position.distanceTo(_expFrom) >= 20) { // SURVIVAL_B_V1位移判定同上
       sources.push('hunt-after-explore'); globalThis.__policyCancel = false; await hunt()
       if (!progress()) { sources.push('forage-after-explore'); await forageFood() }
@@ -23823,6 +23825,18 @@ async function mainLoop () {
         // collectFood failure streak, food income resets the streak.
         { const _p1625 = bot.entity.position; const _a1625 = globalThis.__lowHpHold1625; if (!_a1625 || Math.hypot(_p1625.x - _a1625.x, _p1625.y - _a1625.y, _p1625.z - _a1625.z) > 4) globalThis.__lowHpHold1625 = { x: _p1625.x, y: _p1625.y, z: _p1625.z, since: Date.now(), fails: 0 } }
         const bf = countAny(FOODS)
+        if (_foodFirst.desertLeave) { // RECOVERY_PRIORITY_V4: collectFood returns at once at full hunger (acquireScore < 2.8), so leave the desert directly
+          const _from4 = bot.entity.position.clone(); const _dist4 = _recovery.foodRelocateDistance(memory.foodSearch, bot.entity.position); const _ang4 = _recovery.foodDesertAwayAngle(memory.foodSearch, bot.entity.position)
+          log('[food first] RECOVERY_PRIORITY_V4 leaving food desert', _dist4, 'blocks', _foodFirst.reason, posStr())
+          await runSkill('explore', () => explore(_dist4, _ang4 !== null ? _ang4 : foodPlainsAngle(), 'relocate'))
+          const _moved4 = bot.entity.position.distanceTo(_from4)
+          if (_moved4 >= 20) { globalThis.__policyCancel = false; await runSkill('huntFood', () => hunt(), () => countAny(FOODS) > bf) }
+          const _gain4 = countAny(FOODS) > bf
+          try { memory.foodSearch = _recovery.foodSearchUpdate(memory.foodSearch, { x: bot.entity.position.x, z: bot.entity.position.z, gained: _gain4 }); saveMemory() } catch {} // food found clears only the area where it was found; the respawn desert stays known
+          if (!_gain4) globalThis.__foodFirstRetryAt = Date.now() + _recovery.FOOD_FIRST_RETRY_MS
+          log('[food first] RECOVERY_PRIORITY_V4 result moved', _moved4.toFixed(0), 'food gained', _gain4, posStr())
+          continue
+        }
         const hunted = await runSkill('collectFood', () => collectFood(), () => countAny(FOODS) > bf)
         if (hunted && globalThis.__lowHpHold1625) globalThis.__lowHpHold1625.fails = 0 // AUDIT1625 income resets failure evidence
         if (hunted) globalThis.__foodFirstRetryAt = 0

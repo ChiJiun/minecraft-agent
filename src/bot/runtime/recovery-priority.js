@@ -31,9 +31,15 @@ function hungerFoodFirstDecision (i = {}) {
   // The retry cooldown only lets a healthy bot make tools between searches;
   // at low hp the existing low-hp hold/relocate pricing owns the retries.
   if (i.cooldownActive && !lowHpNoRegen) return { foodFirst: false, reason: 'food search just failed, let tool/other work run before retrying' }
+  // RECOVERY_PRIORITY_V4: in a known food desert (two or more failed food
+  // sessions around here) a fresh life with full hunger leaves at once in
+  // daylight, while it can still sprint, instead of spending its hunger on
+  // tools in an area that has no food and starving there again.
+  const desertLeave = !cannotSprint && !lowHpNoRegen && (i.desertFails || 0) >= 2 && !!i.daylight && hp >= 14
+  if (desertLeave) return { foodFirst: true, desertLeave: true, reason: 'nothing edible carried, ' + i.desertFails + ' failed food searches around here (food desert): leave now while hunger is ' + food }
   const foodFirst = cannotSprint || lowHpNoRegen
   return {
-    foodFirst,
+    foodFirst, desertLeave: false,
     reason: foodFirst
       ? 'no edible food carried and ' + (cannotSprint ? 'hunger ' + food + ' <= 6 (cannot sprint, no regen)' : 'hp ' + hp + ' <= 8 with no regen') + ': food search goes before tools'
       : 'hunger ' + food + ' hp ' + hp + ' still workable'
@@ -189,14 +195,41 @@ module.exports.knownHerdArrivalDecision = knownHerdArrivalDecision
 // A failed food session near the same spot now counts as food-desert
 // evidence, and each one doubles the next relocate distance.
 const FOOD_DESERT_RADIUS = 48
+const FOOD_DESERT_TTL_MS = 6 * 3600000
+// State keeps up to 4 areas ({x, z, fails, at}) so finding food somewhere
+// new does not erase the desert around the respawn (V4). An old single
+// {x, z, fails, at} record is read as one area.
+function foodAreas (state, now = Date.now()) {
+  const list = !state ? [] : Array.isArray(state.areas) ? state.areas : (Number.isFinite(state.x) ? [state] : [])
+  return list.filter(a => a && Number.isFinite(a.x) && now - (a.at ?? now) <= FOOD_DESERT_TTL_MS)
+}
+function nearestFoodArea (state, pos, radius = FOOD_DESERT_RADIUS, now = Date.now()) {
+  if (!pos) return null
+  let best = null
+  for (const a of foodAreas(state, now)) { const d = Math.hypot(pos.x - a.x, pos.z - a.z); if (d <= radius && (!best || d < best.d)) best = { ...a, d } }
+  return best
+}
 function foodSearchUpdate (prev, i = {}) {
   const now = i.now ?? Date.now()
-  if (i.gained) return { x: i.x, z: i.z, fails: 0, at: now }
-  const same = prev && Number.isFinite(prev.x) && Math.hypot((i.x ?? 0) - prev.x, (i.z ?? 0) - prev.z) <= FOOD_DESERT_RADIUS && now - (prev.at || 0) < 6 * 3600000
-  return same ? { x: prev.x, z: prev.z, fails: (prev.fails || 0) + 1, at: now } : { x: i.x, z: i.z, fails: 1, at: now }
+  const pos = { x: i.x ?? 0, z: i.z ?? 0 }
+  let areas = foodAreas(prev, now).map(a => ({ x: a.x, z: a.z, fails: a.fails || 0, at: a.at }))
+  const near = nearestFoodArea({ areas }, pos, FOOD_DESERT_RADIUS, now)
+  if (i.gained) areas = areas.filter(a => Math.hypot(pos.x - a.x, pos.z - a.z) > FOOD_DESERT_RADIUS) // food here: this area is not a desert
+  else if (near) areas = areas.map(a => (a.x === near.x && a.z === near.z) ? { ...a, fails: a.fails + 1, at: now } : a)
+  else areas.push({ x: pos.x, z: pos.z, fails: 1, at: now })
+  areas.sort((p, q) => (q.at ?? now) - (p.at ?? now))
+  const here = nearestFoodArea({ areas }, pos, FOOD_DESERT_RADIUS, now)
+  return { areas: areas.slice(0, 4), x: pos.x, z: pos.z, fails: here ? here.fails : 0, at: now }
 }
-function foodRelocateDistance (state) {
-  const fails = Math.max(0, (state && state.fails) || 0)
+// Failed food sessions that count where the bot stands: the nearest area
+// within 96 blocks (the respawn sits in the same desert, so a fresh life
+// inherits it).
+function foodDesertFailsAt (state, pos, now = Date.now()) {
+  const a = nearestFoodArea(state, pos, 96, now)
+  return a ? (a.fails || 0) : 0
+}
+function foodRelocateDistance (state, pos) {
+  const fails = pos ? foodDesertFailsAt(state, pos) : Math.max(0, (state && state.fails) || 0)
   return Math.round(Math.min(160, 32 * Math.pow(2, Math.min(fails, 3))))
 }
 // Relocate for food: any sword/axe counts (a wooden one too); with no
@@ -208,17 +241,20 @@ function foodRelocateAllowed (i = {}) {
   if (i.weapon) return { ok: true, reason: 'armed' }
   const starving = (i.food ?? 20) <= 6 && (i.carryEdible ?? 0) === 0
   if (starving && (i.hp ?? 20) >= 12 && (i.secondsToSpawn ?? 0) > 300) return { ok: true, reason: 'unarmed but starving with nothing edible, daylight left' }
+  if ((i.desertFails || 0) >= 2 && (i.carryEdible ?? 0) === 0 && (i.hp ?? 20) >= 14 && (i.secondsToSpawn ?? 0) > 300) return { ok: true, reason: 'unarmed, nothing edible, food desert here: leave in daylight (RECOVERY_PRIORITY_V4)' }
   return { ok: false, reason: 'unarmed and not starving' }
 }
 // Leave the food desert: after two failed sessions, head away from its
 // center instead of back to the bed/base that sits inside it.
 function foodDesertAwayAngle (state, pos) {
-  if (!state || (state.fails || 0) < 2 || !pos) return null
-  const dx = pos.x - state.x; const dz = pos.z - state.z
-  if (Math.hypot(dx, dz) < 4) return ((state.fails || 0) * 1.3) % (Math.PI * 2) // at the center: rotate by failures
+  const a = nearestFoodArea(state, pos, 96)
+  if (!a || (a.fails || 0) < 2) return null
+  const dx = pos.x - a.x; const dz = pos.z - a.z
+  if (Math.hypot(dx, dz) < 4) return ((a.fails || 0) * 1.3) % (Math.PI * 2) // at the center: rotate by failures
   return Math.atan2(dz, dx)
 }
 module.exports.foodSearchUpdate = foodSearchUpdate
 module.exports.foodRelocateDistance = foodRelocateDistance
 module.exports.foodRelocateAllowed = foodRelocateAllowed
 module.exports.foodDesertAwayAngle = foodDesertAwayAngle
+module.exports.foodDesertFailsAt = foodDesertFailsAt

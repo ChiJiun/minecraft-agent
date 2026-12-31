@@ -164,7 +164,7 @@ assert.strictEqual(ra({ weapon: true, hp: 16, food: 5, secondsToSpawn: 600, host
 // wiring
 assert.ok(!src.includes("['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)) && (memory.bed"), 'stone/iron-only weapon gate gone from collectFood relocate')
 assert.strictEqual((src.match(/foodRelocateAllowedNow\(\)\.ok && \(memory\.bed/g) || []).length, 2, 'both relocate paths use the gate')
-assert.ok(src.includes('_recovery.foodRelocateDistance(memory.foodSearch)'), 'relocate distance grows')
+assert.ok(src.includes('_recovery.foodRelocateDistance(memory.foodSearch, bot.entity.position)'), 'relocate distance grows')
 assert.ok(src.includes("&& _desertAng === null) { // RECOVERY_PRIORITY_V3"), 'no walk back to the base inside the desert')
 assert.ok(src.includes('memory.foodSearch = _recovery.foodSearchUpdate(memory.foodSearch'), 'session outcome recorded')
 // satiety travel pricing: walking is free, the distance stands
@@ -177,3 +177,32 @@ const fed = tr({ hp: 20, food: 20, saturation: 5, distance: 64, carriedSatiety: 
 assert.ok(fed.recommendedDistance <= 64 && fed.recommendedDistance >= 8, 'sprint pricing still applies when sprinting')
 console.log('test-recovery-priority V3 PASS')
 
+// ---- RECOVERY_PRIORITY_V4 (2026-12-31 17:05Z: strategic reset, new life at
+// full hunger with nothing, back in the same spawn food desert) ----------
+// areas: food found elsewhere does not erase the respawn desert
+let st = rp.foodSearchUpdate(null, { x: 0, z: 850, gained: false, now: 1000 })
+st = rp.foodSearchUpdate(st, { x: 10, z: 860, gained: false, now: 2000 })
+assert.strictEqual(rp.foodDesertFailsAt(st, { x: 5, z: 855 }, 3000), 2, 'spawn desert has 2 failures')
+st = rp.foodSearchUpdate(st, { x: 160, z: 850, gained: true, now: 4000 })
+assert.strictEqual(rp.foodDesertFailsAt(st, { x: 5, z: 855 }, 5000), 2, 'food found 160 blocks away keeps the spawn desert')
+assert.strictEqual(rp.foodDesertFailsAt(st, { x: 160, z: 850 }, 5000), 0, 'the area with food is not a desert')
+st = rp.foodSearchUpdate(st, { x: 5, z: 855, gained: true, now: 6000 })
+assert.strictEqual(rp.foodDesertFailsAt(st, { x: 5, z: 855 }, 7000), 0, 'food found in the desert clears it')
+assert.strictEqual(rp.foodDesertFailsAt({ x: 0, z: 0, fails: 3, at: 1000 }, { x: 10, z: 0 }, 2000), 3, 'old single-record state still read')
+assert.strictEqual(rp.foodRelocateDistance({ areas: [{ x: 0, z: 0, fails: 2, at: Date.now() }] }, { x: 3, z: 0 }), 128, 'distance from the nearest area')
+// fresh life at full hunger in a known desert leaves at once in daylight
+const ffd = rp.hungerFoodFirstDecision
+const fresh = ffd({ hp: 20, food: 20, carryEdible: 0, desertFails: 2, daylight: true })
+assert.deepStrictEqual([fresh.foodFirst, fresh.desertLeave], [true, true], 'full-hunger fresh life leaves the desert')
+assert.strictEqual(ffd({ hp: 20, food: 20, carryEdible: 0, desertFails: 1, daylight: true }).foodFirst, false, 'one failure is not a desert')
+assert.strictEqual(ffd({ hp: 20, food: 20, carryEdible: 0, desertFails: 3, daylight: false }).foodFirst, false, 'not at night')
+assert.strictEqual(ffd({ hp: 20, food: 20, carryEdible: 2, desertFails: 3, daylight: true }).foodFirst, false, 'carrying food: no rush')
+assert.strictEqual(ffd({ hp: 20, food: 20, carryEdible: 0, desertFails: 3, daylight: true, cooldownActive: true }).foodFirst, false, 'retry cooldown after a failed leave')
+assert.strictEqual(ffd({ hp: 20, food: 4, carryEdible: 0, desertFails: 3, daylight: true }).desertLeave, false, 'starving uses the normal food search path')
+assert.strictEqual(rp.foodRelocateAllowed({ weapon: false, hp: 20, food: 20, carryEdible: 0, desertFails: 2, secondsToSpawn: 600 }).ok, true, 'unarmed fresh life may leave a desert in daylight')
+assert.strictEqual(rp.foodRelocateAllowed({ weapon: false, hp: 20, food: 20, carryEdible: 0, desertFails: 0, secondsToSpawn: 600 }).ok, false, 'no desert evidence: build a weapon first')
+// wiring
+assert.ok(src.includes('if (_foodFirst.desertLeave) {'), 'main loop leaves the desert directly (collectFood returns at full hunger)')
+assert.ok(src.includes("desertFails: _recovery.foodDesertFailsAt(memory.foodSearch, bot.entity.position), daylight: _daylight"), 'food-first gets desert evidence')
+assert.ok(src.indexOf('if (_foodFirst.desertLeave) {') < src.indexOf("const hunted = await runSkill('collectFood', () => collectFood()"), 'desert leave before the collectFood path')
+console.log('test-recovery-priority V4 PASS')
