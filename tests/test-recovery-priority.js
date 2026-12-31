@@ -136,3 +136,44 @@ assert.strictEqual(kh({ huntOk: true, distToHerd: 8, animalsSeen: 0 }).mark, fal
 assert.strictEqual(kh({ huntOk: false, distToHerd: 60, animalsSeen: 0 }).mark, false, 'did not reach it: unreachable path handles that')
 assert.ok(src.includes("aw().recordUnreachable(_known.pos, 'herd-gone')"), 'hunt forgets an empty remembered herd')
 console.log('test-recovery-priority V2 PASS')
+
+// ---- RECOVERY_PRIORITY_V3 (2026-12-31: every life ends at hunger 0) -----
+// food desert: failed sessions near the same spot double the relocate step
+let fs1 = rp.foodSearchUpdate(null, { x: -104, z: 989, gained: false, now: 1000 })
+assert.strictEqual(fs1.fails, 1)
+assert.strictEqual(rp.foodRelocateDistance(null), 32, 'first search unchanged')
+assert.strictEqual(rp.foodRelocateDistance(fs1), 64)
+fs1 = rp.foodSearchUpdate(fs1, { x: -90, z: 1000, gained: false, now: 2000 })
+assert.strictEqual(fs1.fails, 2, 'same area within 48 blocks')
+assert.strictEqual(rp.foodRelocateDistance(fs1), 128)
+assert.strictEqual(rp.foodRelocateDistance({ fails: 9 }), 160, 'capped')
+assert.strictEqual(rp.foodSearchUpdate(fs1, { x: -90, z: 1000, gained: true, now: 3000 }).fails, 0, 'food found resets')
+assert.strictEqual(rp.foodSearchUpdate(fs1, { x: 200, z: 1000, gained: false, now: 3000 }).fails, 1, 'new area starts over')
+assert.strictEqual(rp.foodSearchUpdate(fs1, { x: -90, z: 1000, gained: false, now: 2000 + 7 * 3600000 }).fails, 1, 'old evidence expires')
+// leave the desert, away from its center; bed/base fallback skipped
+assert.strictEqual(rp.foodDesertAwayAngle({ x: 0, z: 0, fails: 1 }, { x: 10, z: 0 }), null, 'one failure: normal direction choice')
+assert.ok(Math.abs(rp.foodDesertAwayAngle({ x: 0, z: 0, fails: 2 }, { x: 10, z: 0 })) < 1e-9, 'points away from the center (+x)')
+assert.ok(rp.foodDesertAwayAngle({ x: 0, z: 0, fails: 3 }, { x: 0, z: 1 }) !== null, 'at the center still picks a direction')
+// relocate gate: wooden weapons count, starving unarmed goes in daylight
+const ra = rp.foodRelocateAllowed
+assert.strictEqual(ra({ weapon: true, hp: 14, food: 10, secondsToSpawn: 600 }).ok, true, 'wooden sword counts (day-11 life had one)')
+assert.strictEqual(ra({ weapon: false, hp: 16, food: 5, carryEdible: 0, secondsToSpawn: 600 }).ok, true, 'starving unarmed relocates in daylight')
+assert.strictEqual(ra({ weapon: false, hp: 16, food: 15, carryEdible: 0, secondsToSpawn: 600 }).ok, false, 'not starving: build a weapon first (audit2055)')
+assert.strictEqual(ra({ weapon: true, hp: 16, food: 5, secondsToSpawn: 120 }).ok, false, 'dusk: no relocate')
+assert.strictEqual(ra({ weapon: true, hp: 16, food: 5, secondsToSpawn: 600, hostileNear: true }).ok, false)
+// wiring
+assert.ok(!src.includes("['stone_sword','iron_sword','stone_axe','iron_axe'].some(n => has(n)) && (memory.bed"), 'stone/iron-only weapon gate gone from collectFood relocate')
+assert.strictEqual((src.match(/foodRelocateAllowedNow\(\)\.ok && \(memory\.bed/g) || []).length, 2, 'both relocate paths use the gate')
+assert.ok(src.includes('_recovery.foodRelocateDistance(memory.foodSearch)'), 'relocate distance grows')
+assert.ok(src.includes("&& _desertAng === null) { // RECOVERY_PRIORITY_V3"), 'no walk back to the base inside the desert')
+assert.ok(src.includes('memory.foodSearch = _recovery.foodSearchUpdate(memory.foodSearch'), 'session outcome recorded')
+// satiety travel pricing: walking is free, the distance stands
+const tseg = src.slice(src.indexOf('const HUNGER_MECHANICS'), src.indexOf('function applySatietyMovements'))
+const tr = new Function(tseg + ';return audit1755SatietyTravelDecision')()
+const starvingWalk = tr({ hp: 16, food: 5, saturation: 0, distance: 128, carriedSatiety: 0, hostileDist: 999 })
+assert.strictEqual(starvingWalk.sprint, false, 'hunger 5 cannot sprint')
+assert.strictEqual(starvingWalk.recommendedDistance, 128, 'walking 128 blocks costs no hunger: not cut to 8')
+const fed = tr({ hp: 20, food: 20, saturation: 5, distance: 64, carriedSatiety: 0, hostileDist: 999 })
+assert.ok(fed.recommendedDistance <= 64 && fed.recommendedDistance >= 8, 'sprint pricing still applies when sprinting')
+console.log('test-recovery-priority V3 PASS')
+

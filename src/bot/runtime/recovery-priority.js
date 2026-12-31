@@ -175,3 +175,50 @@ function knownHerdArrivalDecision (i = {}) {
   return { mark, reason: mark ? 'reached remembered ' + (i.what || 'animal') + ' group, none there: forget the spot' : 'herd found or spot not reached' }
 }
 module.exports.knownHerdArrivalDecision = knownHerdArrivalDecision
+
+// RECOVERY_PRIORITY_V3 (2026-12-31 live watch, deaths #298-#304: every life
+// ends at hunger 0 with no food). After 1300+ world days and 300 deaths
+// around the same respawn, the animals near it are gone (passive mobs do
+// not come back to loaded chunks), and the food search kept looking where
+// there is nothing:
+//  - the relocate step was 32 blocks, and the satiety travel pricing cut
+//    it to 8 blocks once hunger was low, although walking costs no hunger;
+//  - relocate needed a stone/iron sword or axe, which a fresh life does
+//    not have, so it only hunted the empty area around the respawn;
+//  - a failed relocate walked back to the bed/base, inside that same area.
+// A failed food session near the same spot now counts as food-desert
+// evidence, and each one doubles the next relocate distance.
+const FOOD_DESERT_RADIUS = 48
+function foodSearchUpdate (prev, i = {}) {
+  const now = i.now ?? Date.now()
+  if (i.gained) return { x: i.x, z: i.z, fails: 0, at: now }
+  const same = prev && Number.isFinite(prev.x) && Math.hypot((i.x ?? 0) - prev.x, (i.z ?? 0) - prev.z) <= FOOD_DESERT_RADIUS && now - (prev.at || 0) < 6 * 3600000
+  return same ? { x: prev.x, z: prev.z, fails: (prev.fails || 0) + 1, at: now } : { x: i.x, z: i.z, fails: 1, at: now }
+}
+function foodRelocateDistance (state) {
+  const fails = Math.max(0, (state && state.fails) || 0)
+  return Math.round(Math.min(160, 32 * Math.pow(2, Math.min(fails, 3))))
+}
+// Relocate for food: any sword/axe counts (a wooden one too); with no
+// weapon, a hungry bot with nothing edible still goes in daylight with a
+// healthy margin, since staying in an empty area only ends one way.
+function foodRelocateAllowed (i = {}) {
+  if ((i.secondsToSpawn ?? 0) <= 180 || i.hostileNear) return { ok: false, reason: 'too close to night or hostile near' }
+  if ((i.hp ?? 20) < 10) return { ok: false, reason: 'hp below 10' }
+  if (i.weapon) return { ok: true, reason: 'armed' }
+  const starving = (i.food ?? 20) <= 6 && (i.carryEdible ?? 0) === 0
+  if (starving && (i.hp ?? 20) >= 12 && (i.secondsToSpawn ?? 0) > 300) return { ok: true, reason: 'unarmed but starving with nothing edible, daylight left' }
+  return { ok: false, reason: 'unarmed and not starving' }
+}
+// Leave the food desert: after two failed sessions, head away from its
+// center instead of back to the bed/base that sits inside it.
+function foodDesertAwayAngle (state, pos) {
+  if (!state || (state.fails || 0) < 2 || !pos) return null
+  const dx = pos.x - state.x; const dz = pos.z - state.z
+  if (Math.hypot(dx, dz) < 4) return ((state.fails || 0) * 1.3) % (Math.PI * 2) // at the center: rotate by failures
+  return Math.atan2(dz, dx)
+}
+module.exports.foodSearchUpdate = foodSearchUpdate
+module.exports.foodRelocateDistance = foodRelocateDistance
+module.exports.foodRelocateAllowed = foodRelocateAllowed
+module.exports.foodDesertAwayAngle = foodDesertAwayAngle
