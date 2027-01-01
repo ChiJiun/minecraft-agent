@@ -1,0 +1,926 @@
+{
+ "policy": {
+  "neverStop": true,
+  "note": {
+   "en": "Great Works never stop: on completion the runner advances immediately; when 2 or fewer works remain queued, the design process must append new works so the queue never empties.",
+   "zh": "偉大工程永不停：當前工程完成即自動推進下一件；排隊中剩 2 件（含）以下時，設計流程必須補入新工程，佇列不得見底。"
+  },
+  "replenishWhenQueuedAtMost": 2,
+  "siteGrid": {
+   "en": "One flat creative world; sites on a 400-block +X grid with non-overlapping bounding boxes, except the World Tree (origin 260,170,0) whose root bridge lands on the Sky Throne east isle (declared connectionOverlapWith); the Great Wall is linear and spans a double-width site.",
+   "zh": "同一創造世界沿 +X 每 400 格一格工地，bbox 互不重疊；例外：世界樹（origin 260,170,0）根橋落上雲端王座東島（已宣告 connectionOverlapWith）；長城為線性工地佔兩格寬。"
+  }
+ },
+ "version": 1,
+ "works": [
+  {
+   "bboxAbs": {
+    "max": [
+     78,
+     244,
+     80
+    ],
+    "min": [
+     -77,
+     137,
+     -79
+    ]
+   },
+   "completedAt": "2027-01-01T04:55:32+0000",
+   "evidence": "host /srv/minecraft/creative-build/progress.json pct=100 totalSent=20658/20658",
+   "id": "sky-throne",
+   "name": {
+    "en": "The Sky Throne — Floating Citadel of Muse",
+    "zh": "雲端王座・懸空城堡"
+   },
+   "order": 1,
+   "origin": {
+    "note": "main island plateau top",
+    "x": 0,
+    "y": 170,
+    "z": 0
+   },
+   "scale": {
+    "en": "~156x108x160 blocks, 137,158 blocks, 20,658 commands (measured)",
+    "zh": "約 156×108×160 格，137,158 方塊，20,658 指令（實測）"
+   },
+   "stages": [
+    {
+     "id": 1,
+     "name": {
+      "en": "The Floating Isle",
+      "zh": "懸空島嶼"
+     },
+     "slug": "floating-isle"
+    },
+    {
+     "id": 2,
+     "name": {
+      "en": "Plaza & Outer Ring",
+      "zh": "廣場與外環"
+     },
+     "slug": "plaza-outer-ring"
+    },
+    {
+     "id": 3,
+     "name": {
+      "en": "The Great Hall",
+      "zh": "王座大廳"
+     },
+     "slug": "great-hall"
+    },
+    {
+     "id": 4,
+     "name": {
+      "en": "Four Towers & Curtain Walls",
+      "zh": "四塔與城牆"
+     },
+     "slug": "towers-curtain-walls"
+    },
+    {
+     "id": 5,
+     "name": {
+      "en": "The Sky Throne Spire",
+      "zh": "雲端王座主塔"
+     },
+     "slug": "sky-throne-spire"
+    },
+    {
+     "id": 6,
+     "name": {
+      "en": "Sky Bridges & Satellite Isles",
+      "zh": "天橋與衛星島"
+     },
+     "slug": "sky-bridges-satellites"
+    },
+    {
+     "id": 7,
+     "name": {
+      "en": "Interiors",
+      "zh": "內部空間"
+     },
+     "slug": "interiors"
+    },
+    {
+     "id": 8,
+     "name": {
+      "en": "Lighting, Gardens & the Sky-Ship",
+      "zh": "燈光、花園與天空船"
+     },
+     "slug": "lighting-gardens-skyship"
+    }
+   ],
+   "status": "completed",
+   "theme": {
+    "en": "Floating-island citadel, oxidized-copper roofs, beacon spire, four satellite isles",
+    "zh": "懸空浮島城堡、氧化銅屋頂、信標主塔與四座衛星島"
+   }
+  },
+  {
+   "bboxAbs": {
+    "min": [
+     74,
+     139,
+     -61
+    ],
+    "max": [
+     314,
+     268,
+     59
+    ]
+   },
+   "id": "world-tree",
+   "name": {
+    "zh": "世界樹與樹冠之城",
+    "en": "The World Tree & Canopy City of Muse"
+   },
+   "order": 2,
+   "origin": {
+    "x": 260,
+    "y": 170,
+    "z": 0,
+    "note": "centre of root-isle plateau top, east of the Sky Throne (design origin)"
+   },
+   "scale": {
+    "en": "241x130x121 blocks (x74..314, y139..268, z-61..59), 131,486 blocks, 34,539 commands (measured)",
+    "zh": "約 241×130×121 格（x74..314、y139..268、z-61..59），131,486 方塊，34,539 指令（實測）"
+   },
+   "stages": [
+    {
+     "id": 1,
+     "slug": "root-isle",
+     "name": {
+      "zh": "根系浮島",
+      "en": "The Root Isle"
+     },
+     "goal": {
+      "zh": "凝聚一座浮島，巨根盤踞地表、垂入雲海，瀑布自島緣垂落",
+      "en": "Conjure a floating isle gripped by giant roots, waterfalls spilling from its rim"
+     }
+    },
+    {
+     "id": 2,
+     "slug": "colossal-trunk",
+     "name": {
+      "zh": "參天巨幹",
+      "en": "The Colossal Trunk"
+     },
+     "goal": {
+      "zh": "築起中空巨幹：樹皮紋理、苔蘚、扶壁根與內部螺旋梯",
+      "en": "Raise the hollow trunk: bark grain, moss, buttress roots and an inner spiral stair"
+     }
+    },
+    {
+     "id": 3,
+     "slug": "great-branches",
+     "name": {
+      "zh": "擎天巨枝",
+      "en": "The Great Branches"
+     },
+     "goal": {
+      "zh": "主枝與側枝向四方伸展，托起未來的樹冠村落",
+      "en": "Primary and secondary branches reach out to carry the coming canopy village"
+     }
+    },
+    {
+     "id": 4,
+     "slug": "canopy-village",
+     "name": {
+      "zh": "樹冠村落",
+      "en": "The Canopy Village"
+     },
+     "goal": {
+      "zh": "在枝椏間築平台、樹屋與繩橋，市集與旅店開張",
+      "en": "Build platforms, treehouses and rope bridges among the boughs; open the market and inn"
+     }
+    },
+    {
+     "id": 5,
+     "slug": "crown-canopy",
+     "name": {
+      "zh": "樹冠華蓋",
+      "en": "The Crown Canopy"
+     },
+     "goal": {
+      "zh": "層層樹葉如華蓋覆頂，垂掛燈籠、發光藤蔓與樹冠瀑布",
+      "en": "Layer the leafy crown overhead, with hanging lanterns, glow vines and canopy falls"
+     }
+    },
+    {
+     "id": 6,
+     "slug": "root-bridge",
+     "name": {
+      "zh": "根橋連城",
+      "en": "The Root Bridge to the Citadel"
+     },
+     "goal": {
+      "zh": "架起長長的根橋，跨越雲海連向雲端王座東島",
+      "en": "Span a long root bridge across the clouds to the Sky Throne east isle"
+     }
+    },
+    {
+     "id": 7,
+     "slug": "interiors",
+     "name": {
+      "zh": "樹心與室內",
+      "en": "The Heart & Interiors"
+     },
+     "goal": {
+      "zh": "點亮樹心核心，布置圖書室、煉金室與每間樹屋",
+      "en": "Light the heart core; furnish the library, alchemy room and every treehouse"
+     }
+    },
+    {
+     "id": 8,
+     "slug": "lighting-gardens",
+     "name": {
+      "zh": "燈火、螢光與花園",
+      "en": "Lanterns, Fireflies & Gardens"
+     },
+     "goal": {
+      "zh": "種下根島花園，點亮全樹燈火與螢光果實",
+      "en": "Plant the root-isle gardens; light every lantern and glow-fruit in the tree"
+     }
+    }
+   ],
+   "status": "next",
+   "theme": {
+    "zh": "懸空根島上的參天巨樹：中空巨幹與螺旋梯、樹冠村落、華蓋樹葉、根橋連向雲端王座東島",
+    "en": "A colossal tree on a floating root isle east of the Sky Throne: hollow trunk with spiral stair, canopy village, leafy crown, and a root bridge to the citadel"
+   },
+   "connectionOverlapWith": [
+    "sky-throne"
+   ],
+   "connectionNote": {
+    "zh": "根橋落點 x74..78 有意進入雲端王座東島 bbox 連接兩件工程；其餘工地 bbox 互不重疊",
+    "en": "Root-bridge landing x74..78 intentionally enters the Sky Throne east-isle bbox to connect the two works; all other site bboxes are disjoint"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     875,
+     20,
+     75
+    ],
+    "min": [
+     725,
+     -60,
+     -75
+    ]
+   },
+   "id": "deep-sea-crystal-palace",
+   "name": {
+    "en": "The Deep-Sea Crystal Palace",
+    "zh": "深海水晶宮殿"
+   },
+   "order": 3,
+   "origin": {
+    "note": "dome centre on flat ground; water filled inside dome only",
+    "x": 800,
+    "y": -60,
+    "z": 0
+   },
+   "scale": {
+    "en": "~150-block water body, ~70-block dome, est. 120k-200k blocks",
+    "zh": "水體直徑約 150 格、穹頂高約 70 格，估 12–20 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Seabed terrain, glass dome and water volume",
+      "zh": "海床地形、玻璃穹頂與水體"
+     },
+     "id": 1,
+     "name": {
+      "en": "Seabed & Dome",
+      "zh": "海床與穹頂"
+     },
+     "slug": "seabed-dome"
+    },
+    {
+     "goal": {
+      "en": "Amethyst spires and glowing geodes",
+      "zh": "紫水晶簇尖塔與發光晶洞"
+     },
+     "id": 2,
+     "name": {
+      "en": "Crystal Spires",
+      "zh": "水晶尖塔群"
+     },
+     "slug": "crystal-spires"
+    },
+    {
+     "goal": {
+      "en": "Prismarine hall and mother-of-pearl stairs",
+      "zh": "海晶石大廳、珍珠母階梯"
+     },
+     "id": 3,
+     "name": {
+      "en": "Palace Hall",
+      "zh": "宮殿大廳"
+     },
+     "slug": "palace-hall"
+    },
+    {
+     "goal": {
+      "en": "Coral reefs, kelp and sea-pickle lights",
+      "zh": "珊瑚礁、海草與海泡菜燈"
+     },
+     "id": 4,
+     "name": {
+      "en": "Coral Gardens",
+      "zh": "珊瑚花園"
+     },
+     "slug": "coral-gardens"
+    },
+    {
+     "goal": {
+      "en": "Sunken ship, vault and treasure display",
+      "zh": "沉船、金庫與寶藏展示"
+     },
+     "id": 5,
+     "name": {
+      "en": "Wreck Vault",
+      "zh": "沉船寶庫"
+     },
+     "slug": "wreck-vault"
+    },
+    {
+     "goal": {
+      "en": "Palace interiors, sea lanterns, finale",
+      "zh": "宮殿內部、海燈籠與竣工"
+     },
+     "id": 6,
+     "name": {
+      "en": "Interiors & Lighting",
+      "zh": "內部與燈光"
+     },
+     "slug": "interiors-lighting"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "Amethyst-and-prismarine palace inside an undersea glass dome, coral gardens and a wreck vault",
+    "zh": "海底玻璃穹頂內的紫水晶與海晶石宮殿，珊瑚花園與沉船寶庫"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     1270,
+     60,
+     70
+    ],
+    "min": [
+     1130,
+     -60,
+     -70
+    ]
+   },
+   "id": "nether-basalt-cathedral",
+   "name": {
+    "en": "The Nether Basalt Cathedral",
+    "zh": "地獄玄武岩大教堂"
+   },
+   "order": 4,
+   "origin": {
+    "note": "nave centre on flat ground",
+    "x": 1200,
+    "y": -60,
+    "z": 0
+   },
+   "scale": {
+    "en": "~140 blocks long, twin towers ~110 tall, est. 120k-180k blocks",
+    "zh": "長約 140 格、雙塔高約 110 格，估 12–18 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Basalt platform, lava river, obsidian bridge",
+      "zh": "玄武岩地台、熔岩河與黑曜石橋"
+     },
+     "id": 1,
+     "name": {
+      "en": "Lava Moat & Foundations",
+      "zh": "熔岩護城河與地基"
+     },
+     "slug": "lava-moat-foundations"
+    },
+    {
+     "goal": {
+      "en": "Lancet colonnades and flying buttresses",
+      "zh": "尖拱柱列與飛扶壁"
+     },
+     "id": 2,
+     "name": {
+      "en": "The Nave",
+      "zh": "中殿"
+     },
+     "slug": "nave"
+    },
+    {
+     "goal": {
+      "en": "Twin spires and soul-fire belfries",
+      "zh": "雙尖塔與靈魂火鐘樓"
+     },
+     "id": 3,
+     "name": {
+      "en": "Twin Towers",
+      "zh": "雙塔"
+     },
+     "slug": "twin-towers"
+    },
+    {
+     "goal": {
+      "en": "Soul-fire rose window, blackstone roof",
+      "zh": "靈魂火玫瑰窗、黑石屋頂"
+     },
+     "id": 4,
+     "name": {
+      "en": "Rose Window & Roof",
+      "zh": "玫瑰窗與屋頂"
+     },
+     "slug": "rose-window-roof"
+    },
+    {
+     "goal": {
+      "en": "Crypt, altar and organ wall",
+      "zh": "地窖、祭壇與管風琴牆"
+     },
+     "id": 5,
+     "name": {
+      "en": "Crypt & Interiors",
+      "zh": "地窖與內部"
+     },
+     "slug": "crypt-interiors"
+    },
+    {
+     "goal": {
+      "en": "Magma lighting, ember accents, finale",
+      "zh": "岩漿燈、餘燼粒子點與竣工"
+     },
+     "id": 6,
+     "name": {
+      "en": "Ember Lighting",
+      "zh": "餘燼燈火"
+     },
+     "slug": "ember-lighting"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "Basalt-and-blackstone gothic cathedral, lava moat, soul-fire rose window (built in the same world for camera continuity)",
+    "zh": "玄武岩與黑石哥德大教堂、熔岩護城河、靈魂火玫瑰窗（同世界建造以保鏡頭連續）"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     1690,
+     275,
+     90
+    ],
+    "min": [
+     1510,
+     190,
+     -90
+    ]
+   },
+   "id": "orbital-ring-station",
+   "name": {
+    "en": "The Orbital Ring Station",
+    "zh": "軌道光環太空站"
+   },
+   "order": 5,
+   "origin": {
+    "note": "hub centre; below build-height limit 319",
+    "x": 1600,
+    "y": 230,
+    "z": 0
+   },
+   "scale": {
+    "en": "~180-block ring diameter at y~230, est. 80k-140k blocks",
+    "zh": "環直徑約 180 格（y≈230），估 8–14 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Hub sphere and command deck",
+      "zh": "樞紐球體與指揮艙"
+     },
+     "id": 1,
+     "name": {
+      "en": "Central Hub",
+      "zh": "中央樞紐"
+     },
+     "slug": "hub"
+    },
+    {
+     "goal": {
+      "en": "Eight spoke corridors and lift shafts",
+      "zh": "八輻條通道與電梯井"
+     },
+     "id": 2,
+     "name": {
+      "en": "Spokes",
+      "zh": "輻條"
+     },
+     "slug": "spokes"
+    },
+    {
+     "goal": {
+      "en": "Ring habitat and viewing-window band",
+      "zh": "環形居住艙與觀景窗帶"
+     },
+     "id": 3,
+     "name": {
+      "en": "The Ring",
+      "zh": "光環軌道"
+     },
+     "slug": "ring"
+    },
+    {
+     "goal": {
+      "en": "Deep-blue solar wings and radiators",
+      "zh": "深藍太陽能板翼與散熱片"
+     },
+     "id": 4,
+     "name": {
+      "en": "Solar Wings",
+      "zh": "太陽能翼"
+     },
+     "slug": "solar-wings"
+    },
+    {
+     "goal": {
+      "en": "Docking ports, spacecraft and cargo pods",
+      "zh": "對接港、太空船與貨櫃"
+     },
+     "id": 5,
+     "name": {
+      "en": "Docks & Ships",
+      "zh": "對接港與飛船"
+     },
+     "slug": "docking-ships"
+    },
+    {
+     "goal": {
+      "en": "Nav lights, beacon and finale",
+      "zh": "紅綠航行燈、信標與竣工"
+     },
+     "id": 6,
+     "name": {
+      "en": "Navigation Lights & Finale",
+      "zh": "航行燈與竣工"
+     },
+     "slug": "lighting-finale"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "High-altitude ring station: halo track, spokes, central hub, solar wings and docking ports",
+    "zh": "高空環形太空站：光環軌道、輻條、中央樞紐、太陽能翼與對接港"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     2480,
+     30,
+     60
+    ],
+    "min": [
+     1920,
+     -60,
+     -60
+    ]
+   },
+   "id": "great-wall-beacons",
+   "name": {
+    "en": "The Great Wall and its Beacon Towers",
+    "zh": "萬里長城與烽火台群"
+   },
+   "order": 6,
+   "origin": {
+    "note": "pass gate centre; wall runs along X with z sine curve",
+    "x": 2200,
+    "y": -60,
+    "z": 0
+   },
+   "scale": {
+    "en": "~560-block linear site, 9 beacon towers, est. 100k-160k blocks",
+    "zh": "長約 560 格線性工地、烽火台 9 座，估 10–16 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Sculpted ridge and pine slopes",
+      "zh": "人工山脊與松林坡地"
+     },
+     "id": 1,
+     "name": {
+      "en": "Ridge Terrain",
+      "zh": "山脊地形"
+     },
+     "slug": "ridge-terrain"
+    },
+    {
+     "goal": {
+      "en": "Western wall, crenellations and rampart walk",
+      "zh": "西段牆體、垛口與馬道"
+     },
+     "id": 2,
+     "name": {
+      "en": "Western Wall",
+      "zh": "西段城牆"
+     },
+     "slug": "wall-west"
+    },
+    {
+     "goal": {
+      "en": "Eastern wall and steep-slope sections",
+      "zh": "東段牆體與陡坡段"
+     },
+     "id": 3,
+     "name": {
+      "en": "Eastern Wall",
+      "zh": "東段城牆"
+     },
+     "slug": "wall-east"
+    },
+    {
+     "goal": {
+      "en": "Nine beacon towers with fire basins",
+      "zh": "九座烽火台與烽火盆"
+     },
+     "id": 4,
+     "name": {
+      "en": "Beacon Towers",
+      "zh": "烽火台群"
+     },
+     "slug": "beacon-towers"
+    },
+    {
+     "goal": {
+      "en": "Pass fortress, gate tower and barbican",
+      "zh": "關城、城門樓與甕城"
+     },
+     "id": 5,
+     "name": {
+      "en": "Pass Gate",
+      "zh": "關隘城門"
+     },
+     "slug": "pass-gate"
+    },
+    {
+     "goal": {
+      "en": "Light the beacons, lanterns and finale",
+      "zh": "點燃烽火、燈籠與竣工巡禮"
+     },
+     "id": 6,
+     "name": {
+      "en": "Signal Fires & Finale",
+      "zh": "烽火與竣工"
+     },
+     "slug": "signal-fires-finale"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "A winding ridge-top great wall, beacon towers, a pass gate and signal fires",
+    "zh": "蜿蜒山脊長城、烽火台、關隘城門與烽火信標"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     2890,
+     25,
+     90
+    ],
+    "min": [
+     2710,
+     -60,
+     -90
+    ]
+   },
+   "id": "desert-pyramid-sphinx",
+   "name": {
+    "en": "The Desert Pyramid and Sphinx",
+    "zh": "沙漠金字塔與獅身人面像"
+   },
+   "order": 7,
+   "origin": {
+    "note": "pyramid centre on flat ground",
+    "x": 2800,
+    "y": -60,
+    "z": 0
+   },
+   "scale": {
+    "en": "~150-block pyramid base, ~75 tall, est. 120k-180k blocks",
+    "zh": "金字塔底邊約 150 格、高約 75 格，估 12–18 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Dune terrain, oasis lake and palms",
+      "zh": "沙丘地形、綠洲湖與棕櫚"
+     },
+     "id": 1,
+     "name": {
+      "en": "Dunes & Oasis",
+      "zh": "沙丘與綠洲"
+     },
+     "slug": "desert-dunes-oasis"
+    },
+    {
+     "goal": {
+      "en": "Sandstone pyramid with gilded capstone",
+      "zh": "砂岩金字塔與鍍金塔尖"
+     },
+     "id": 2,
+     "name": {
+      "en": "The Great Pyramid",
+      "zh": "大金字塔"
+     },
+     "slug": "pyramid"
+    },
+    {
+     "goal": {
+      "en": "Lion body, human face and paw temple",
+      "zh": "獅身、人面與前爪神殿"
+     },
+     "id": 3,
+     "name": {
+      "en": "The Sphinx",
+      "zh": "獅身人面像"
+     },
+     "slug": "sphinx"
+    },
+    {
+     "goal": {
+      "en": "Obelisks and sphinx avenue",
+      "zh": "方尖碑、獅身像大道"
+     },
+     "id": 4,
+     "name": {
+      "en": "Obelisk Avenue",
+      "zh": "方尖碑大道"
+     },
+     "slug": "obelisk-avenue"
+    },
+    {
+     "goal": {
+      "en": "Tomb passage, treasure room, decorative trap corridor",
+      "zh": "墓道、寶藏室與陷阱走廊（純裝飾）"
+     },
+     "id": 5,
+     "name": {
+      "en": "Tomb Chambers",
+      "zh": "地下墓室"
+     },
+     "slug": "tomb-chambers"
+    },
+    {
+     "goal": {
+      "en": "Torchlight, capstone beacon and finale",
+      "zh": "火把燈火、塔尖信標與竣工"
+     },
+     "id": 6,
+     "name": {
+      "en": "Torchlight & Finale",
+      "zh": "火光與竣工"
+     },
+     "slug": "torchlight-finale"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "Sandstone great pyramid, sphinx, obelisk avenue and underground tomb chambers",
+    "zh": "砂岩大金字塔、獅身人面像、方尖碑大道與地下墓室"
+   }
+  },
+  {
+   "bboxAbs": {
+    "max": [
+     3285,
+     215,
+     85
+    ],
+    "min": [
+     3115,
+     85,
+     -85
+    ]
+   },
+   "id": "sky-city-district",
+   "name": {
+    "en": "The Sky City District",
+    "zh": "天空城市街區"
+   },
+   "order": 8,
+   "origin": {
+    "note": "district plaza centre, floating slab y=120",
+    "x": 3200,
+    "y": 120,
+    "z": 0
+   },
+   "scale": {
+    "en": "~170x170 district, ~90-block clock tower, est. 140k-220k blocks",
+    "zh": "街區約 170×170 格、鐘樓高約 90 格，估 14–22 萬方塊"
+   },
+   "stages": [
+    {
+     "goal": {
+      "en": "Floating rock slab, canals and bridges",
+      "zh": "浮空岩盤、運河與橋樑"
+     },
+     "id": 1,
+     "name": {
+      "en": "Floating Slab & Canals",
+      "zh": "浮空基盤與運河"
+     },
+     "slug": "floating-slab-canals"
+    },
+    {
+     "goal": {
+      "en": "Shopping streets, stalls and street lamps",
+      "zh": "商店街、攤位與街燈"
+     },
+     "id": 2,
+     "name": {
+      "en": "Market Streets",
+      "zh": "市場街道"
+     },
+     "slug": "market-streets"
+    },
+    {
+     "goal": {
+      "en": "Clock tower, clock face and spire",
+      "zh": "鐘樓、鐘面與尖頂"
+     },
+     "id": 3,
+     "name": {
+      "en": "Clock Tower",
+      "zh": "鐘樓"
+     },
+     "slug": "clock-tower"
+    },
+    {
+     "goal": {
+      "en": "Colourful houses and rooftop gardens",
+      "zh": "彩色民居與屋頂花園"
+     },
+     "id": 4,
+     "name": {
+      "en": "Houses & Rooftop Gardens",
+      "zh": "民居與屋頂花園"
+     },
+     "slug": "houses-rooftops"
+    },
+    {
+     "goal": {
+      "en": "Elevated tram loop and stations",
+      "zh": "環區高架電車軌道與車站"
+     },
+     "id": 5,
+     "name": {
+      "en": "Sky Tram",
+      "zh": "空中電車"
+     },
+     "slug": "sky-tram"
+    },
+    {
+     "goal": {
+      "en": "Shops, homes and tower interior",
+      "zh": "商店、住所與鐘樓內部"
+     },
+     "id": 6,
+     "name": {
+      "en": "Interiors",
+      "zh": "內部空間"
+     },
+     "slug": "interiors"
+    },
+    {
+     "goal": {
+      "en": "District night lights and finale",
+      "zh": "全區夜燈與竣工巡禮"
+     },
+     "id": 7,
+     "name": {
+      "en": "Night Lights & Finale",
+      "zh": "夜燈與竣工"
+     },
+     "slug": "night-lights-finale"
+    }
+   ],
+   "status": "queued",
+   "theme": {
+    "en": "A floating city district: canals, market, clock tower, sky tram and rooftop gardens",
+    "zh": "浮空街區：運河、市場、鐘樓、空中電車與屋頂花園"
+   }
+  }
+ ]
+}

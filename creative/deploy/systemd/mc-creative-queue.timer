@@ -1,0 +1,11 @@
+[Unit]
+Description=Muse Minecraft Great Works queue heartbeat (never stop)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=mc-creative-queue.service
+
+[Install]
+WantedBy=timers.target

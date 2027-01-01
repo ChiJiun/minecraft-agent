@@ -1,0 +1,216 @@
+{
+  "mode": {
+    "zh": "創造模式",
+    "en": "Creative Mode"
+  },
+  "mainGoal": {
+    "zh": "偉大工程：世界樹與樹冠之城",
+    "en": "Great Work: The World Tree & Canopy City of Muse"
+  },
+  "mainGoalSub": {
+    "zh": "Muse 自選目標：在雲端王座東方種下一棵參天巨樹，樹冠上築起村落",
+    "en": "A self-chosen goal by Muse: plant a colossal tree east of the Sky Throne and build a village in its crown"
+  },
+  "progressLabel": {
+    "zh": "工程進度",
+    "en": "Build progress"
+  },
+  "stageLabel": {
+    "zh": "階段",
+    "en": "Stage"
+  },
+  "currentTaskLabel": {
+    "zh": "目前任務",
+    "en": "Current task"
+  },
+  "nextLabel": {
+    "zh": "下一步",
+    "en": "Next"
+  },
+  "doneLabel": {
+    "zh": "已完成",
+    "en": "Completed"
+  },
+  "blocksLabel": {
+    "zh": "已放置方塊",
+    "en": "Blocks placed"
+  },
+  "stages": [
+    {
+      "id": 1,
+      "slug": "root-isle",
+      "name": {
+        "zh": "根系浮島",
+        "en": "The Root Isle"
+      },
+      "goal": {
+        "zh": "凝聚一座浮島，巨根盤踞地表、垂入雲海，瀑布自島緣垂落",
+        "en": "Conjure a floating isle gripped by giant roots, waterfalls spilling from its rim"
+      },
+      "done": {
+        "zh": "浮島成形，根系垂落雲端",
+        "en": "The isle floats; its roots hang into the clouds"
+      }
+    },
+    {
+      "id": 2,
+      "slug": "colossal-trunk",
+      "name": {
+        "zh": "參天巨幹",
+        "en": "The Colossal Trunk"
+      },
+      "goal": {
+        "zh": "築起中空巨幹：樹皮紋理、苔蘚、扶壁根與內部螺旋梯",
+        "en": "Raise the hollow trunk: bark grain, moss, buttress roots and an inner spiral stair"
+      },
+      "done": {
+        "zh": "巨幹參天，螺旋梯貫通樹心",
+        "en": "The trunk towers; the spiral stair climbs its heart"
+      }
+    },
+    {
+      "id": 3,
+      "slug": "great-branches",
+      "name": {
+        "zh": "擎天巨枝",
+        "en": "The Great Branches"
+      },
+      "goal": {
+        "zh": "主枝與側枝向四方伸展，托起未來的樹冠村落",
+        "en": "Primary and secondary branches reach out to carry the coming canopy village"
+      },
+      "done": {
+        "zh": "巨枝伸展，樹冠骨架完成",
+        "en": "Branches spread; the crown skeleton is complete"
+      }
+    },
+    {
+      "id": 4,
+      "slug": "canopy-village",
+      "name": {
+        "zh": "樹冠村落",
+        "en": "The Canopy Village"
+      },
+      "goal": {
+        "zh": "在枝椏間築平台、樹屋與繩橋，市集與旅店開張",
+        "en": "Build platforms, treehouses and rope bridges among the boughs; open the market and inn"
+      },
+      "done": {
+        "zh": "樹冠村落成形，繩橋相連",
+        "en": "The canopy village stands, linked by rope bridges"
+      }
+    },
+    {
+      "id": 5,
+      "slug": "crown-canopy",
+      "name": {
+        "zh": "樹冠華蓋",
+        "en": "The Crown Canopy"
+      },
+      "goal": {
+        "zh": "層層樹葉如華蓋覆頂，垂掛燈籠、發光藤蔓與樹冠瀑布",
+        "en": "Layer the leafy crown overhead, with hanging lanterns, glow vines and canopy falls"
+      },
+      "done": {
+        "zh": "華蓋覆頂，瀑布自樹冠垂落",
+        "en": "The crown is leafed; falls pour from the canopy"
+      }
+    },
+    {
+      "id": 6,
+      "slug": "root-bridge",
+      "name": {
+        "zh": "根橋連城",
+        "en": "The Root Bridge to the Citadel"
+      },
+      "goal": {
+        "zh": "架起長長的根橋，跨越雲海連向雲端王座東島",
+        "en": "Span a long root bridge across the clouds to the Sky Throne east isle"
+      },
+      "done": {
+        "zh": "根橋貫通，兩件偉大工程相連",
+        "en": "The root bridge is through; the two Great Works are joined"
+      }
+    },
+    {
+      "id": 7,
+      "slug": "interiors",
+      "name": {
+        "zh": "樹心與室內",
+        "en": "The Heart & Interiors"
+      },
+      "goal": {
+        "zh": "點亮樹心核心，布置圖書室、煉金室與每間樹屋",
+        "en": "Light the heart core; furnish the library, alchemy room and every treehouse"
+      },
+      "done": {
+        "zh": "樹心發光，室內可住人",
+        "en": "The heart glows; the interiors are lived-in"
+      }
+    },
+    {
+      "id": 8,
+      "slug": "lighting-gardens",
+      "name": {
+        "zh": "燈火、螢光與花園",
+        "en": "Lanterns, Fireflies & Gardens"
+      },
+      "goal": {
+        "zh": "種下根島花園，點亮全樹燈火與螢光果實",
+        "en": "Plant the root-isle gardens; light every lantern and glow-fruit in the tree"
+      },
+      "done": {
+        "zh": "世界樹竣工，樹冠之城燈火通明",
+        "en": "The World Tree is complete; the canopy city glows"
+      }
+    }
+  ],
+  "finale": {
+    "zh": "世界樹竣工——下一件偉大工程，敬請期待",
+    "en": "The World Tree is complete — the next Great Work is coming"
+  },
+  "tips": [
+    {
+      "zh": "巨幹是中空的，螺旋梯從樹心一路爬到樹冠",
+      "en": "The trunk is hollow — a spiral stair climbs from the heart to the crown"
+    },
+    {
+      "zh": "樹葉都設了不枯萎，華蓋四季常青",
+      "en": "Every leaf is persistent, so the crown stays green forever"
+    },
+    {
+      "zh": "根橋長約一百五十格，橋下垂著小根島與燈籠",
+      "en": "The root bridge spans some 150 blocks, with mini root isles hanging below"
+    },
+    {
+      "zh": "發光藤蔓的漿果是樹冠的天然路燈",
+      "en": "Glow-berry vines are the canopy village street lights"
+    },
+    {
+      "zh": "夜晚看樹心光芒透出幹身窗洞最美",
+      "en": "At night the heart-light shines out through the trunk windows"
+    }
+  ],
+  "futureWorks": [
+    {
+      "zh": "深海水晶宮殿",
+      "en": "The Deep-Sea Crystal Palace"
+    },
+    {
+      "zh": "地獄玄武岩大教堂",
+      "en": "The Nether Basalt Cathedral"
+    },
+    {
+      "zh": "軌道光環太空站",
+      "en": "The Orbital Ring Station"
+    },
+    {
+      "zh": "萬里長城與烽火台群",
+      "en": "The Great Wall and its beacon towers"
+    },
+    {
+      "zh": "沙漠金字塔與獅身人面像",
+      "en": "The Desert Pyramid and Sphinx"
+    }
+  ]
+}

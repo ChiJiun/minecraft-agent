@@ -1,0 +1,1809 @@
+{
+  "project": {
+    "zh": "世界樹與樹冠之城",
+    "en": "The World Tree & Canopy City of Muse",
+    "mode": "creative",
+    "minecraftVersion": "1.21.4",
+    "author": "Muse"
+  },
+  "origin": {
+    "x": 260,
+    "y": 170,
+    "z": 0,
+    "note": "centre of root-isle plateau top (local y=0), east of the Sky Throne"
+  },
+  "connection": {
+    "to": "The Sky Throne east satellite isle (library tower)",
+    "bridgeLocalX": [
+      -36,
+      -186
+    ],
+    "castleBbox": {
+      "min": [
+        -77,
+        137,
+        -79
+      ],
+      "max": [
+        78,
+        244,
+        80
+      ]
+    },
+    "bridgeLandingZone": {
+      "minX": 72,
+      "maxAbsZ": 5,
+      "minY": 168,
+      "maxY": 184
+    },
+    "note": "only the root-bridge landing enters the castle bbox"
+  },
+  "bboxLocal": {
+    "min": [
+      -186,
+      -31,
+      -61
+    ],
+    "max": [
+      54,
+      98,
+      59
+    ]
+  },
+  "bboxAbs": {
+    "min": [
+      74,
+      139,
+      -61
+    ],
+    "max": [
+      314,
+      268,
+      59
+    ]
+  },
+  "totals": {
+    "uniqueBlocksFinal": 131486,
+    "blocksPlacedAllStages": 137030,
+    "airCarved": 0,
+    "commands": 34539,
+    "estMinutesAt10PerSec": 57.6,
+    "estMinutesAt25PerSec": 23
+  },
+  "materialsFinal": [
+    {
+      "block": "stone",
+      "count": 25811
+    },
+    {
+      "block": "oak_leaves",
+      "count": 18266
+    },
+    {
+      "block": "oak_wood",
+      "count": 15270
+    },
+    {
+      "block": "deepslate",
+      "count": 12601
+    },
+    {
+      "block": "dark_oak_wood",
+      "count": 5425
+    },
+    {
+      "block": "jungle_leaves",
+      "count": 4145
+    },
+    {
+      "block": "flowering_azalea_leaves",
+      "count": 3813
+    },
+    {
+      "block": "azalea_leaves",
+      "count": 3244
+    },
+    {
+      "block": "moss_block",
+      "count": 3225
+    },
+    {
+      "block": "dark_oak_planks",
+      "count": 3124
+    },
+    {
+      "block": "spruce_wood",
+      "count": 2959
+    },
+    {
+      "block": "cherry_leaves",
+      "count": 2872
+    },
+    {
+      "block": "grass_block",
+      "count": 2112
+    },
+    {
+      "block": "jungle_wood",
+      "count": 1833
+    },
+    {
+      "block": "stripped_oak_log",
+      "count": 1732
+    },
+    {
+      "block": "cobbled_deepslate",
+      "count": 1670
+    },
+    {
+      "block": "spruce_leaves",
+      "count": 1313
+    },
+    {
+      "block": "tuff",
+      "count": 1286
+    },
+    {
+      "block": "oak_planks",
+      "count": 1268
+    },
+    {
+      "block": "dark_oak_log",
+      "count": 1252
+    },
+    {
+      "block": "spruce_planks",
+      "count": 1150
+    },
+    {
+      "block": "chain",
+      "count": 1013
+    },
+    {
+      "block": "dirt",
+      "count": 922
+    },
+    {
+      "block": "spruce_log",
+      "count": 910
+    },
+    {
+      "block": "stripped_jungle_log",
+      "count": 848
+    },
+    {
+      "block": "mangrove_leaves",
+      "count": 841
+    },
+    {
+      "block": "water",
+      "count": 761
+    },
+    {
+      "block": "andesite",
+      "count": 735
+    },
+    {
+      "block": "mangrove_wood",
+      "count": 643
+    },
+    {
+      "block": "coarse_dirt",
+      "count": 640
+    },
+    {
+      "block": "dark_oak_leaves",
+      "count": 617
+    },
+    {
+      "block": "spruce_fence",
+      "count": 605
+    },
+    {
+      "block": "jungle_planks",
+      "count": 539
+    },
+    {
+      "block": "stripped_dark_oak_log",
+      "count": 473
+    },
+    {
+      "block": "dark_oak_fence",
+      "count": 426
+    },
+    {
+      "block": "lantern",
+      "count": 401
+    },
+    {
+      "block": "stripped_spruce_log",
+      "count": 394
+    },
+    {
+      "block": "shroomlight",
+      "count": 391
+    },
+    {
+      "block": "cave_vines_plant",
+      "count": 389
+    },
+    {
+      "block": "mossy_cobblestone",
+      "count": 344
+    },
+    {
+      "block": "mud",
+      "count": 330
+    },
+    {
+      "block": "podzol",
+      "count": 305
+    },
+    {
+      "block": "hanging_roots",
+      "count": 263
+    },
+    {
+      "block": "lime_stained_glass",
+      "count": 259
+    },
+    {
+      "block": "green_stained_glass",
+      "count": 240
+    },
+    {
+      "block": "spruce_stairs",
+      "count": 233
+    },
+    {
+      "block": "oak_stairs",
+      "count": 221
+    },
+    {
+      "block": "yellow_stained_glass",
+      "count": 217
+    },
+    {
+      "block": "dark_oak_stairs",
+      "count": 203
+    },
+    {
+      "block": "dirt_path",
+      "count": 195
+    },
+    {
+      "block": "cave_vines",
+      "count": 192
+    },
+    {
+      "block": "end_rod",
+      "count": 184
+    },
+    {
+      "block": "ochre_froglight",
+      "count": 175
+    },
+    {
+      "block": "birch_planks",
+      "count": 148
+    },
+    {
+      "block": "spruce_slab",
+      "count": 125
+    },
+    {
+      "block": "pearlescent_froglight",
+      "count": 125
+    },
+    {
+      "block": "calcite",
+      "count": 108
+    },
+    {
+      "block": "dark_oak_slab",
+      "count": 102
+    },
+    {
+      "block": "amethyst_block",
+      "count": 99
+    },
+    {
+      "block": "mangrove_planks",
+      "count": 98
+    },
+    {
+      "block": "oak_log",
+      "count": 90
+    },
+    {
+      "block": "oak_slab",
+      "count": 76
+    },
+    {
+      "block": "soul_lantern",
+      "count": 75
+    },
+    {
+      "block": "bookshelf",
+      "count": 68
+    },
+    {
+      "block": "stone_bricks",
+      "count": 61
+    },
+    {
+      "block": "short_grass",
+      "count": 60
+    },
+    {
+      "block": "spore_blossom",
+      "count": 58
+    },
+    {
+      "block": "farmland",
+      "count": 45
+    },
+    {
+      "block": "white_wool",
+      "count": 45
+    },
+    {
+      "block": "cherry_log",
+      "count": 44
+    },
+    {
+      "block": "chiseled_bookshelf",
+      "count": 43
+    },
+    {
+      "block": "moss_carpet",
+      "count": 40
+    },
+    {
+      "block": "red_mushroom_block",
+      "count": 38
+    },
+    {
+      "block": "orange_stained_glass",
+      "count": 36
+    },
+    {
+      "block": "amethyst_cluster",
+      "count": 30
+    },
+    {
+      "block": "fern",
+      "count": 28
+    },
+    {
+      "block": "verdant_froglight",
+      "count": 25
+    },
+    {
+      "block": "green_wool",
+      "count": 20
+    },
+    {
+      "block": "red_wool",
+      "count": 20
+    },
+    {
+      "block": "yellow_wool",
+      "count": 20
+    },
+    {
+      "block": "lime_wool",
+      "count": 20
+    },
+    {
+      "block": "wheat",
+      "count": 18
+    },
+    {
+      "block": "poppy",
+      "count": 18
+    },
+    {
+      "block": "green_carpet",
+      "count": 17
+    },
+    {
+      "block": "barrel",
+      "count": 17
+    },
+    {
+      "block": "potatoes",
+      "count": 17
+    },
+    {
+      "block": "light_blue_stained_glass",
+      "count": 16
+    },
+    {
+      "block": "oak_door",
+      "count": 16
+    },
+    {
+      "block": "birch_log",
+      "count": 16
+    },
+    {
+      "block": "orange_wool",
+      "count": 15
+    },
+    {
+      "block": "pointed_dripstone",
+      "count": 14
+    },
+    {
+      "block": "small_amethyst_bud",
+      "count": 14
+    },
+    {
+      "block": "flowering_azalea",
+      "count": 14
+    },
+    {
+      "block": "azure_bluet",
+      "count": 13
+    },
+    {
+      "block": "oxeye_daisy",
+      "count": 13
+    },
+    {
+      "block": "bee_nest",
+      "count": 10
+    },
+    {
+      "block": "cornflower",
+      "count": 9
+    },
+    {
+      "block": "chest",
+      "count": 9
+    },
+    {
+      "block": "campfire",
+      "count": 9
+    },
+    {
+      "block": "blue_orchid",
+      "count": 9
+    },
+    {
+      "block": "mushroom_stem",
+      "count": 9
+    },
+    {
+      "block": "carrots",
+      "count": 9
+    },
+    {
+      "block": "white_candle",
+      "count": 8
+    },
+    {
+      "block": "honeycomb_block",
+      "count": 8
+    },
+    {
+      "block": "oak_fence",
+      "count": 8
+    },
+    {
+      "block": "dandelion",
+      "count": 7
+    },
+    {
+      "block": "pink_tulip",
+      "count": 7
+    },
+    {
+      "block": "lily_pad",
+      "count": 7
+    },
+    {
+      "block": "orange_tulip",
+      "count": 7
+    },
+    {
+      "block": "lily_of_the_valley",
+      "count": 7
+    },
+    {
+      "block": "green_candle",
+      "count": 6
+    },
+    {
+      "block": "red_mushroom",
+      "count": 6
+    },
+    {
+      "block": "sea_lantern",
+      "count": 6
+    },
+    {
+      "block": "hay_block",
+      "count": 5
+    },
+    {
+      "block": "sweet_berry_bush",
+      "count": 5
+    },
+    {
+      "block": "melon",
+      "count": 5
+    },
+    {
+      "block": "pumpkin",
+      "count": 5
+    },
+    {
+      "block": "red_tulip",
+      "count": 4
+    },
+    {
+      "block": "azalea",
+      "count": 4
+    },
+    {
+      "block": "green_bed",
+      "count": 4
+    },
+    {
+      "block": "allium",
+      "count": 4
+    },
+    {
+      "block": "red_bed",
+      "count": 4
+    },
+    {
+      "block": "brown_mushroom",
+      "count": 3
+    },
+    {
+      "block": "red_carpet",
+      "count": 3
+    },
+    {
+      "block": "light_blue_carpet",
+      "count": 3
+    },
+    {
+      "block": "pink_carpet",
+      "count": 3
+    },
+    {
+      "block": "lime_carpet",
+      "count": 3
+    },
+    {
+      "block": "yellow_carpet",
+      "count": 3
+    },
+    {
+      "block": "orange_carpet",
+      "count": 3
+    },
+    {
+      "block": "white_carpet",
+      "count": 3
+    },
+    {
+      "block": "brown_mushroom_block",
+      "count": 3
+    },
+    {
+      "block": "composter",
+      "count": 2
+    },
+    {
+      "block": "green_wall_banner",
+      "count": 2
+    },
+    {
+      "block": "cartography_table",
+      "count": 2
+    },
+    {
+      "block": "lectern",
+      "count": 2
+    },
+    {
+      "block": "enchanting_table",
+      "count": 2
+    },
+    {
+      "block": "lime_bed",
+      "count": 2
+    },
+    {
+      "block": "yellow_bed",
+      "count": 2
+    },
+    {
+      "block": "orange_bed",
+      "count": 2
+    },
+    {
+      "block": "white_bed",
+      "count": 2
+    },
+    {
+      "block": "light_blue_bed",
+      "count": 2
+    },
+    {
+      "block": "pink_bed",
+      "count": 2
+    },
+    {
+      "block": "beehive",
+      "count": 1
+    },
+    {
+      "block": "big_dripleaf",
+      "count": 1
+    },
+    {
+      "block": "smoker",
+      "count": 1
+    },
+    {
+      "block": "brewing_stand",
+      "count": 1
+    },
+    {
+      "block": "grindstone",
+      "count": 1
+    },
+    {
+      "block": "crafting_table",
+      "count": 1
+    },
+    {
+      "block": "loom",
+      "count": 1
+    },
+    {
+      "block": "cauldron",
+      "count": 1
+    },
+    {
+      "block": "fletching_table",
+      "count": 1
+    },
+    {
+      "block": "cake",
+      "count": 1
+    },
+    {
+      "block": "jack_o_lantern",
+      "count": 1
+    }
+  ],
+  "stages": [
+    {
+      "id": 1,
+      "slug": "root-isle",
+      "name": {
+        "zh": "根系浮島",
+        "en": "The Root Isle"
+      },
+      "goal": {
+        "zh": "凝聚一座浮島，巨根盤踞地表、垂入雲海，瀑布自島緣垂落",
+        "en": "Conjure a floating isle gripped by giant roots, waterfalls spilling from its rim"
+      },
+      "done": {
+        "zh": "浮島成形，根系垂落雲端",
+        "en": "The isle floats; its roots hang into the clouds"
+      },
+      "blocksPlaced": 49382,
+      "commands": 5874,
+      "estMinutesAt10PerSec": 9.8,
+      "estMinutesAt25PerSec": 3.9,
+      "substeps": [
+        {
+          "id": "root-isle-rock",
+          "task": {
+            "zh": "凝聚根系浮島岩體",
+            "en": "Conjuring the root isle rock"
+          },
+          "blocks": 44779,
+          "commands": 4089,
+          "centroidAbs": [
+            260,
+            162.9,
+            0
+          ],
+          "camera": {
+            "position": [
+              345,
+              193,
+              62
+            ],
+            "lookAt": [
+              260,
+              162.9,
+              0
+            ]
+          }
+        },
+        {
+          "id": "surface-roots",
+          "task": {
+            "zh": "巨根盤踞島面",
+            "en": "Giant roots gripping the isle surface"
+          },
+          "blocks": 3053,
+          "commands": 1001,
+          "centroidAbs": [
+            260.6,
+            172,
+            -0.8
+          ],
+          "camera": {
+            "position": [
+              277,
+              202,
+              103
+            ],
+            "lookAt": [
+              260.6,
+              172,
+              -0.8
+            ]
+          }
+        },
+        {
+          "id": "hanging-roots",
+          "task": {
+            "zh": "垂根、紫水晶與發光藤蔓垂入雲海",
+            "en": "Hanging roots, amethyst and glow vines into the clouds"
+          },
+          "blocks": 1319,
+          "commands": 750,
+          "centroidAbs": [
+            257,
+            155.8,
+            -0.3
+          ],
+          "camera": {
+            "position": [
+              195,
+              186,
+              85
+            ],
+            "lookAt": [
+              257,
+              155.8,
+              -0.3
+            ]
+          }
+        },
+        {
+          "id": "isle-waterfalls",
+          "task": {
+            "zh": "引瀑布自島緣垂落",
+            "en": "Releasing waterfalls from the isle rim"
+          },
+          "blocks": 231,
+          "commands": 34,
+          "centroidAbs": [
+            262.9,
+            163.6,
+            3.1
+          ],
+          "camera": {
+            "position": [
+              159,
+              194,
+              20
+            ],
+            "lookAt": [
+              262.9,
+              163.6,
+              3.1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "slug": "colossal-trunk",
+      "name": {
+        "zh": "參天巨幹",
+        "en": "The Colossal Trunk"
+      },
+      "goal": {
+        "zh": "築起中空巨幹：樹皮紋理、苔蘚、扶壁根與內部螺旋梯",
+        "en": "Raise the hollow trunk: bark grain, moss, buttress roots and an inner spiral stair"
+      },
+      "done": {
+        "zh": "巨幹參天，螺旋梯貫通樹心",
+        "en": "The trunk towers; the spiral stair climbs its heart"
+      },
+      "blocksPlaced": 13278,
+      "commands": 4534,
+      "estMinutesAt10PerSec": 7.6,
+      "estMinutesAt25PerSec": 3,
+      "substeps": [
+        {
+          "id": "trunk-lower",
+          "task": {
+            "zh": "築巨幹下段與樹心廳",
+            "en": "Raising the lower trunk and heart chamber"
+          },
+          "blocks": 4115,
+          "commands": 1583,
+          "centroidAbs": [
+            259.9,
+            183.1,
+            -0.1
+          ],
+          "camera": {
+            "position": [
+              175,
+              213,
+              -62
+            ],
+            "lookAt": [
+              259.9,
+              183.1,
+              -0.1
+            ]
+          }
+        },
+        {
+          "id": "trunk-upper",
+          "task": {
+            "zh": "巨幹直入雲霄",
+            "en": "The trunk pierces the clouds"
+          },
+          "blocks": 4127,
+          "commands": 1186,
+          "centroidAbs": [
+            260,
+            220.4,
+            0
+          ],
+          "camera": {
+            "position": [
+              244,
+              250,
+              -104
+            ],
+            "lookAt": [
+              260,
+              220.4,
+              0
+            ]
+          }
+        },
+        {
+          "id": "buttress-roots",
+          "task": {
+            "zh": "扶壁根撐起巨幹",
+            "en": "Buttress roots bracing the trunk"
+          },
+          "blocks": 4309,
+          "commands": 1302,
+          "centroidAbs": [
+            260.2,
+            179,
+            0.6
+          ],
+          "camera": {
+            "position": [
+              322,
+              209,
+              -84
+            ],
+            "lookAt": [
+              260.2,
+              179,
+              0.6
+            ]
+          }
+        },
+        {
+          "id": "trunk-doors-stair",
+          "task": {
+            "zh": "開幹身門洞，築螺旋梯",
+            "en": "Cutting trunk doorways; building the spiral stair"
+          },
+          "blocks": 727,
+          "commands": 463,
+          "centroidAbs": [
+            259.9,
+            208.1,
+            0.4
+          ],
+          "camera": {
+            "position": [
+              364,
+              238,
+              -16
+            ],
+            "lookAt": [
+              259.9,
+              208.1,
+              0.4
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "slug": "great-branches",
+      "name": {
+        "zh": "擎天巨枝",
+        "en": "The Great Branches"
+      },
+      "goal": {
+        "zh": "主枝與側枝向四方伸展，托起未來的樹冠村落",
+        "en": "Primary and secondary branches reach out to carry the coming canopy village"
+      },
+      "done": {
+        "zh": "巨枝伸展，樹冠骨架完成",
+        "en": "Branches spread; the crown skeleton is complete"
+      },
+      "blocksPlaced": 12509,
+      "commands": 5106,
+      "estMinutesAt10PerSec": 8.5,
+      "estMinutesAt25PerSec": 3.4,
+      "substeps": [
+        {
+          "id": "primary-branches",
+          "task": {
+            "zh": "主枝向四方伸展",
+            "en": "Primary branches reaching to the four winds"
+          },
+          "blocks": 6925,
+          "commands": 1993,
+          "centroidAbs": [
+            259.9,
+            217.1,
+            -0.3
+          ],
+          "camera": {
+            "position": [
+              345,
+              247,
+              61
+            ],
+            "lookAt": [
+              259.9,
+              217.1,
+              -0.3
+            ]
+          }
+        },
+        {
+          "id": "secondary-branches",
+          "task": {
+            "zh": "側枝分叉，托起樹冠",
+            "en": "Secondary branches forking to hold the crown"
+          },
+          "blocks": 5197,
+          "commands": 2830,
+          "centroidAbs": [
+            260,
+            228.7,
+            -0.9
+          ],
+          "camera": {
+            "position": [
+              276,
+              259,
+              103
+            ],
+            "lookAt": [
+              260,
+              228.7,
+              -0.9
+            ]
+          }
+        },
+        {
+          "id": "branch-vines",
+          "task": {
+            "zh": "垂藤與苔蘚掛滿枝椏",
+            "en": "Vines and moss dressing the boughs"
+          },
+          "blocks": 387,
+          "commands": 283,
+          "centroidAbs": [
+            261.2,
+            219.8,
+            -0.7
+          ],
+          "camera": {
+            "position": [
+              199,
+              250,
+              84
+            ],
+            "lookAt": [
+              261.2,
+              219.8,
+              -0.7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "slug": "canopy-village",
+      "name": {
+        "zh": "樹冠村落",
+        "en": "The Canopy Village"
+      },
+      "goal": {
+        "zh": "在枝椏間築平台、樹屋與繩橋，市集與旅店開張",
+        "en": "Build platforms, treehouses and rope bridges among the boughs; open the market and inn"
+      },
+      "done": {
+        "zh": "樹冠村落成形，繩橋相連",
+        "en": "The canopy village stands, linked by rope bridges"
+      },
+      "blocksPlaced": 12828,
+      "commands": 4869,
+      "estMinutesAt10PerSec": 8.1,
+      "estMinutesAt25PerSec": 3.2,
+      "substeps": [
+        {
+          "id": "canopy-platforms",
+          "task": {
+            "zh": "築樹冠平台與支撐根柱",
+            "en": "Building canopy platforms on root struts"
+          },
+          "blocks": 8060,
+          "commands": 2942,
+          "centroidAbs": [
+            261.2,
+            221.3,
+            -1.9
+          ],
+          "camera": {
+            "position": [
+              157,
+              251,
+              15
+            ],
+            "lookAt": [
+              261.2,
+              221.3,
+              -1.9
+            ]
+          }
+        },
+        {
+          "id": "treehouses",
+          "task": {
+            "zh": "築樹屋村落",
+            "en": "Raising the treehouse village"
+          },
+          "blocks": 2596,
+          "commands": 675,
+          "centroidAbs": [
+            255.8,
+            229.3,
+            -1.2
+          ],
+          "camera": {
+            "position": [
+              171,
+              259,
+              -63
+            ],
+            "lookAt": [
+              255.8,
+              229.3,
+              -1.2
+            ]
+          }
+        },
+        {
+          "id": "market-commons",
+          "task": {
+            "zh": "市集攤位與村落廣場",
+            "en": "Market stalls and the village commons"
+          },
+          "blocks": 402,
+          "commands": 187,
+          "centroidAbs": [
+            295.5,
+            221.1,
+            4.9
+          ],
+          "camera": {
+            "position": [
+              279,
+              251,
+              -99
+            ],
+            "lookAt": [
+              295.5,
+              221.1,
+              4.9
+            ]
+          }
+        },
+        {
+          "id": "rope-bridges",
+          "task": {
+            "zh": "繩橋連起樹冠村落",
+            "en": "Rope bridges linking the canopy village"
+          },
+          "blocks": 1770,
+          "commands": 1065,
+          "centroidAbs": [
+            258.9,
+            223.5,
+            -3
+          ],
+          "camera": {
+            "position": [
+              321,
+              254,
+              -88
+            ],
+            "lookAt": [
+              258.9,
+              223.5,
+              -3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "slug": "crown-canopy",
+      "name": {
+        "zh": "樹冠華蓋",
+        "en": "The Crown Canopy"
+      },
+      "goal": {
+        "zh": "層層樹葉如華蓋覆頂，垂掛燈籠、發光藤蔓與樹冠瀑布",
+        "en": "Layer the leafy crown overhead, with hanging lanterns, glow vines and canopy falls"
+      },
+      "done": {
+        "zh": "華蓋覆頂，瀑布自樹冠垂落",
+        "en": "The crown is leafed; falls pour from the canopy"
+      },
+      "blocksPlaced": 36090,
+      "commands": 8912,
+      "estMinutesAt10PerSec": 14.9,
+      "estMinutesAt25PerSec": 5.9,
+      "substeps": [
+        {
+          "id": "crown-leaves",
+          "task": {
+            "zh": "層層樹葉覆蓋樹冠",
+            "en": "Layering leaves over the crown"
+          },
+          "blocks": 34776,
+          "commands": 8231,
+          "centroidAbs": [
+            260.6,
+            244.4,
+            -0.8
+          ],
+          "camera": {
+            "position": [
+              364,
+              274,
+              -17
+            ],
+            "lookAt": [
+              260.6,
+              244.4,
+              -0.8
+            ]
+          }
+        },
+        {
+          "id": "hanging-lanterns-vines",
+          "task": {
+            "zh": "垂掛燈籠與發光藤蔓",
+            "en": "Hanging lanterns and glow vines"
+          },
+          "blocks": 780,
+          "commands": 611,
+          "centroidAbs": [
+            261.1,
+            237,
+            -0.6
+          ],
+          "camera": {
+            "position": [
+              346,
+              267,
+              61
+            ],
+            "lookAt": [
+              261.1,
+              237,
+              -0.6
+            ]
+          }
+        },
+        {
+          "id": "canopy-waterfalls",
+          "task": {
+            "zh": "樹冠瀑布垂落雲海",
+            "en": "Canopy waterfalls pouring into the clouds"
+          },
+          "blocks": 534,
+          "commands": 70,
+          "centroidAbs": [
+            259.1,
+            195.2,
+            -1.6
+          ],
+          "camera": {
+            "position": [
+              276,
+              225,
+              102
+            ],
+            "lookAt": [
+              259.1,
+              195.2,
+              -1.6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "slug": "root-bridge",
+      "name": {
+        "zh": "根橋連城",
+        "en": "The Root Bridge to the Citadel"
+      },
+      "goal": {
+        "zh": "架起長長的根橋，跨越雲海連向雲端王座東島",
+        "en": "Span a long root bridge across the clouds to the Sky Throne east isle"
+      },
+      "done": {
+        "zh": "根橋貫通，兩件偉大工程相連",
+        "en": "The root bridge is through; the two Great Works are joined"
+      },
+      "blocksPlaced": 10310,
+      "commands": 3590,
+      "estMinutesAt10PerSec": 6,
+      "estMinutesAt25PerSec": 2.4,
+      "substeps": [
+        {
+          "id": "bridge-root-arches",
+          "task": {
+            "zh": "根拱跨越雲海",
+            "en": "Root arches spanning the clouds"
+          },
+          "blocks": 7886,
+          "commands": 2689,
+          "centroidAbs": [
+            145,
+            162.1,
+            0.1
+          ],
+          "camera": {
+            "position": [
+              104,
+              192,
+              57
+            ],
+            "lookAt": [
+              145,
+              162.1,
+              0.1
+            ]
+          }
+        },
+        {
+          "id": "bridge-deck",
+          "task": {
+            "zh": "鋪設根橋橋面",
+            "en": "Laying the root bridge deck"
+          },
+          "blocks": 1299,
+          "commands": 529,
+          "centroidAbs": [
+            149,
+            174.5,
+            0
+          ],
+          "camera": {
+            "position": [
+              80,
+              205,
+              11
+            ],
+            "lookAt": [
+              149,
+              174.5,
+              0
+            ]
+          }
+        },
+        {
+          "id": "bridge-rails-lanterns",
+          "task": {
+            "zh": "根橋欄杆與燈籠",
+            "en": "Root bridge rails and lanterns"
+          },
+          "blocks": 606,
+          "commands": 232,
+          "centroidAbs": [
+            149.3,
+            176.1,
+            0
+          ],
+          "camera": {
+            "position": [
+              93,
+              206,
+              -41
+            ],
+            "lookAt": [
+              149.3,
+              176.1,
+              0
+            ]
+          }
+        },
+        {
+          "id": "bridge-landing",
+          "task": {
+            "zh": "根橋落上雲端王座東島",
+            "en": "Landing the root bridge on the Sky Throne east isle"
+          },
+          "blocks": 519,
+          "commands": 140,
+          "centroidAbs": [
+            166.1,
+            173.7,
+            0
+          ],
+          "camera": {
+            "position": [
+              155,
+              204,
+              -69
+            ],
+            "lookAt": [
+              166.1,
+              173.7,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "slug": "interiors",
+      "name": {
+        "zh": "樹心與室內",
+        "en": "The Heart & Interiors"
+      },
+      "goal": {
+        "zh": "點亮樹心核心，布置圖書室、煉金室與每間樹屋",
+        "en": "Light the heart core; furnish the library, alchemy room and every treehouse"
+      },
+      "done": {
+        "zh": "樹心發光，室內可住人",
+        "en": "The heart glows; the interiors are lived-in"
+      },
+      "blocksPlaced": 635,
+      "commands": 453,
+      "estMinutesAt10PerSec": 0.8,
+      "estMinutesAt25PerSec": 0.3,
+      "substeps": [
+        {
+          "id": "heart-core",
+          "task": {
+            "zh": "點亮樹心核心",
+            "en": "Lighting the heart core"
+          },
+          "blocks": 370,
+          "commands": 256,
+          "centroidAbs": [
+            260,
+            177.5,
+            0
+          ],
+          "camera": {
+            "position": [
+              322,
+              208,
+              -85
+            ],
+            "lookAt": [
+              260,
+              177.5,
+              0
+            ]
+          }
+        },
+        {
+          "id": "trunk-rooms",
+          "task": {
+            "zh": "布置幹內圖書室與煉金室",
+            "en": "Furnishing the trunk library and alchemy room"
+          },
+          "blocks": 153,
+          "commands": 105,
+          "centroidAbs": [
+            259.7,
+            205.6,
+            0
+          ],
+          "camera": {
+            "position": [
+              363,
+              236,
+              -16
+            ],
+            "lookAt": [
+              259.7,
+              205.6,
+              0
+            ]
+          }
+        },
+        {
+          "id": "treehouse-interiors",
+          "task": {
+            "zh": "布置每間樹屋",
+            "en": "Furnishing every treehouse"
+          },
+          "blocks": 112,
+          "commands": 92,
+          "centroidAbs": [
+            256.8,
+            227.3,
+            0.7
+          ],
+          "camera": {
+            "position": [
+              342,
+              257,
+              62
+            ],
+            "lookAt": [
+              256.8,
+              227.3,
+              0.7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "slug": "lighting-gardens",
+      "name": {
+        "zh": "燈火、螢光與花園",
+        "en": "Lanterns, Fireflies & Gardens"
+      },
+      "goal": {
+        "zh": "種下根島花園，點亮全樹燈火與螢光果實",
+        "en": "Plant the root-isle gardens; light every lantern and glow-fruit in the tree"
+      },
+      "done": {
+        "zh": "世界樹竣工，樹冠之城燈火通明",
+        "en": "The World Tree is complete; the canopy city glows"
+      },
+      "blocksPlaced": 1998,
+      "commands": 1201,
+      "estMinutesAt10PerSec": 2,
+      "estMinutesAt25PerSec": 0.8,
+      "substeps": [
+        {
+          "id": "root-gardens",
+          "task": {
+            "zh": "種下根島花園與菜園",
+            "en": "Planting the root-isle gardens and crops"
+          },
+          "blocks": 1243,
+          "commands": 480,
+          "centroidAbs": [
+            263.9,
+            174,
+            0.9
+          ],
+          "camera": {
+            "position": [
+              280,
+              204,
+              105
+            ],
+            "lookAt": [
+              263.9,
+              174,
+              0.9
+            ]
+          }
+        },
+        {
+          "id": "fireflies-glowfruit",
+          "task": {
+            "zh": "螢光果實與螢火蟲點亮樹冠",
+            "en": "Glow-fruit and fireflies lighting the crown"
+          },
+          "blocks": 609,
+          "commands": 607,
+          "centroidAbs": [
+            256.1,
+            234.9,
+            -1
+          ],
+          "camera": {
+            "position": [
+              194,
+              265,
+              84
+            ],
+            "lookAt": [
+              256.1,
+              234.9,
+              -1
+            ]
+          }
+        },
+        {
+          "id": "final-lighting",
+          "task": {
+            "zh": "點亮全樹燈火",
+            "en": "Lighting every lantern in the tree"
+          },
+          "blocks": 146,
+          "commands": 114,
+          "centroidAbs": [
+            260.4,
+            200.2,
+            -0.6
+          ],
+          "camera": {
+            "position": [
+              157,
+              230,
+              16
+            ],
+            "lookAt": [
+              260.4,
+              200.2,
+              -0.6
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "hud": {
+    "mode": {
+      "zh": "創造模式",
+      "en": "Creative Mode"
+    },
+    "mainGoal": {
+      "zh": "偉大工程：世界樹與樹冠之城",
+      "en": "Great Work: The World Tree & Canopy City of Muse"
+    },
+    "mainGoalSub": {
+      "zh": "Muse 自選目標：在雲端王座東方種下一棵參天巨樹，樹冠上築起村落",
+      "en": "A self-chosen goal by Muse: plant a colossal tree east of the Sky Throne and build a village in its crown"
+    },
+    "progressLabel": {
+      "zh": "工程進度",
+      "en": "Build progress"
+    },
+    "stageLabel": {
+      "zh": "階段",
+      "en": "Stage"
+    },
+    "currentTaskLabel": {
+      "zh": "目前任務",
+      "en": "Current task"
+    },
+    "nextLabel": {
+      "zh": "下一步",
+      "en": "Next"
+    },
+    "doneLabel": {
+      "zh": "已完成",
+      "en": "Completed"
+    },
+    "blocksLabel": {
+      "zh": "已放置方塊",
+      "en": "Blocks placed"
+    },
+    "stages": [
+      {
+        "id": 1,
+        "slug": "root-isle",
+        "name": {
+          "zh": "根系浮島",
+          "en": "The Root Isle"
+        },
+        "goal": {
+          "zh": "凝聚一座浮島，巨根盤踞地表、垂入雲海，瀑布自島緣垂落",
+          "en": "Conjure a floating isle gripped by giant roots, waterfalls spilling from its rim"
+        },
+        "done": {
+          "zh": "浮島成形，根系垂落雲端",
+          "en": "The isle floats; its roots hang into the clouds"
+        }
+      },
+      {
+        "id": 2,
+        "slug": "colossal-trunk",
+        "name": {
+          "zh": "參天巨幹",
+          "en": "The Colossal Trunk"
+        },
+        "goal": {
+          "zh": "築起中空巨幹：樹皮紋理、苔蘚、扶壁根與內部螺旋梯",
+          "en": "Raise the hollow trunk: bark grain, moss, buttress roots and an inner spiral stair"
+        },
+        "done": {
+          "zh": "巨幹參天，螺旋梯貫通樹心",
+          "en": "The trunk towers; the spiral stair climbs its heart"
+        }
+      },
+      {
+        "id": 3,
+        "slug": "great-branches",
+        "name": {
+          "zh": "擎天巨枝",
+          "en": "The Great Branches"
+        },
+        "goal": {
+          "zh": "主枝與側枝向四方伸展，托起未來的樹冠村落",
+          "en": "Primary and secondary branches reach out to carry the coming canopy village"
+        },
+        "done": {
+          "zh": "巨枝伸展，樹冠骨架完成",
+          "en": "Branches spread; the crown skeleton is complete"
+        }
+      },
+      {
+        "id": 4,
+        "slug": "canopy-village",
+        "name": {
+          "zh": "樹冠村落",
+          "en": "The Canopy Village"
+        },
+        "goal": {
+          "zh": "在枝椏間築平台、樹屋與繩橋，市集與旅店開張",
+          "en": "Build platforms, treehouses and rope bridges among the boughs; open the market and inn"
+        },
+        "done": {
+          "zh": "樹冠村落成形，繩橋相連",
+          "en": "The canopy village stands, linked by rope bridges"
+        }
+      },
+      {
+        "id": 5,
+        "slug": "crown-canopy",
+        "name": {
+          "zh": "樹冠華蓋",
+          "en": "The Crown Canopy"
+        },
+        "goal": {
+          "zh": "層層樹葉如華蓋覆頂，垂掛燈籠、發光藤蔓與樹冠瀑布",
+          "en": "Layer the leafy crown overhead, with hanging lanterns, glow vines and canopy falls"
+        },
+        "done": {
+          "zh": "華蓋覆頂，瀑布自樹冠垂落",
+          "en": "The crown is leafed; falls pour from the canopy"
+        }
+      },
+      {
+        "id": 6,
+        "slug": "root-bridge",
+        "name": {
+          "zh": "根橋連城",
+          "en": "The Root Bridge to the Citadel"
+        },
+        "goal": {
+          "zh": "架起長長的根橋，跨越雲海連向雲端王座東島",
+          "en": "Span a long root bridge across the clouds to the Sky Throne east isle"
+        },
+        "done": {
+          "zh": "根橋貫通，兩件偉大工程相連",
+          "en": "The root bridge is through; the two Great Works are joined"
+        }
+      },
+      {
+        "id": 7,
+        "slug": "interiors",
+        "name": {
+          "zh": "樹心與室內",
+          "en": "The Heart & Interiors"
+        },
+        "goal": {
+          "zh": "點亮樹心核心，布置圖書室、煉金室與每間樹屋",
+          "en": "Light the heart core; furnish the library, alchemy room and every treehouse"
+        },
+        "done": {
+          "zh": "樹心發光，室內可住人",
+          "en": "The heart glows; the interiors are lived-in"
+        }
+      },
+      {
+        "id": 8,
+        "slug": "lighting-gardens",
+        "name": {
+          "zh": "燈火、螢光與花園",
+          "en": "Lanterns, Fireflies & Gardens"
+        },
+        "goal": {
+          "zh": "種下根島花園，點亮全樹燈火與螢光果實",
+          "en": "Plant the root-isle gardens; light every lantern and glow-fruit in the tree"
+        },
+        "done": {
+          "zh": "世界樹竣工，樹冠之城燈火通明",
+          "en": "The World Tree is complete; the canopy city glows"
+        }
+      }
+    ],
+    "finale": {
+      "zh": "世界樹竣工——下一件偉大工程，敬請期待",
+      "en": "The World Tree is complete — the next Great Work is coming"
+    },
+    "tips": [
+      {
+        "zh": "巨幹是中空的，螺旋梯從樹心一路爬到樹冠",
+        "en": "The trunk is hollow — a spiral stair climbs from the heart to the crown"
+      },
+      {
+        "zh": "樹葉都設了不枯萎，華蓋四季常青",
+        "en": "Every leaf is persistent, so the crown stays green forever"
+      },
+      {
+        "zh": "根橋長約一百五十格，橋下垂著小根島與燈籠",
+        "en": "The root bridge spans some 150 blocks, with mini root isles hanging below"
+      },
+      {
+        "zh": "發光藤蔓的漿果是樹冠的天然路燈",
+        "en": "Glow-berry vines are the canopy village street lights"
+      },
+      {
+        "zh": "夜晚看樹心光芒透出幹身窗洞最美",
+        "en": "At night the heart-light shines out through the trunk windows"
+      }
+    ],
+    "futureWorks": [
+      {
+        "zh": "深海水晶宮殿",
+        "en": "The Deep-Sea Crystal Palace"
+      },
+      {
+        "zh": "地獄玄武岩大教堂",
+        "en": "The Nether Basalt Cathedral"
+      },
+      {
+        "zh": "軌道光環太空站",
+        "en": "The Orbital Ring Station"
+      },
+      {
+        "zh": "萬里長城與烽火台群",
+        "en": "The Great Wall and its beacon towers"
+      },
+      {
+        "zh": "沙漠金字塔與獅身人面像",
+        "en": "The Desert Pyramid and Sphinx"
+      }
+    ]
+  }
+}

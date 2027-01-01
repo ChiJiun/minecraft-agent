@@ -1,0 +1,17 @@
+[Unit]
+Description=Muse Minecraft Great Works continuous queue runner (creative profile only)
+After=mc-server.service
+Wants=mc-server.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/srv/minecraft/creative-build/queue
+ExecStart=/usr/bin/python3 /srv/minecraft/creative-build/queue/queue-runner.py --allow-generator --rate 12
+Nice=10
+TimeoutStartSec=infinity
+StandardOutput=append:/srv/minecraft/creative-build/queue/runner.log
+StandardError=append:/srv/minecraft/creative-build/queue/runner.log
+
+[Install]
+WantedBy=multi-user.target
